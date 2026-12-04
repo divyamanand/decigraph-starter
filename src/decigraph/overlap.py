@@ -188,14 +188,19 @@ def duplicate_pairs(decisions: list[Decision]) -> list[tuple[Decision, Decision]
 
     Between two accepted decisions only the newer one is reported, so each pair appears once.
     """
+    # Group the accepted decisions by normalised title once, so only same-title decisions are ever compared.
+    normal = {id(item): normalise_title(item.title) for item in decisions}
+    accepted_by_title: dict[str, list[Decision]] = {}
+    for twin in decisions:
+        if twin.status == "accepted":
+            accepted_by_title.setdefault(normal[id(twin)], []).append(twin)
     pairs = []
     for item in decisions:
-        if item.status not in LIVE_STATUSES or not normalise_title(item.title):
+        title = normal[id(item)]
+        if item.status not in LIVE_STATUSES or not title:
             continue
-        for twin in decisions:
-            if twin.status != "accepted" or twin.id == item.id:
-                continue
-            if normalise_title(item.title) != normalise_title(twin.title):
+        for twin in accepted_by_title.get(title, ()):
+            if twin.id == item.id:
                 continue
             if item.status == "accepted" and (item.created_at, item.id) < (twin.created_at, twin.id):
                 continue

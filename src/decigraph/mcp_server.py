@@ -190,7 +190,7 @@ def decision_overview() -> dict[str, Any]:
         decisions, edges = service._load()
         policy = service.policy()
         report = service.validate(check_files=True, check_integrity=True)
-        conflicts = [item for item in MergeAnalyzer().analyze(decisions, edges).findings
+        conflicts = [item for item in MergeAnalyzer().analyze(decisions, edges, overlaps=False).findings
                      if item.code == "accepted_decisions_conflict"]
         return {
             "counts": {name: sum(1 for item in decisions if item.status == name)

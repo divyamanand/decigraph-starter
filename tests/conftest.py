@@ -79,3 +79,13 @@ def git_repo(tmp_path, monkeypatch):
     git(tmp_path, "config", "user.name", "Asha Rao")
     git(tmp_path, "config", "commit.gpgsign", "false")
     return tmp_path
+
+
+@pytest.fixture(autouse=True)
+def _isolated_parse_cache(tmp_path_factory, monkeypatch):
+    """Keep the parse cache out of the user home and out of other tests."""
+    from decigraph import index_cache
+    monkeypatch.setenv("DECIGRAPH_CACHE_DIR", str(tmp_path_factory.mktemp("parse-cache")))
+    index_cache.reset()
+    yield
+    index_cache.reset()

@@ -157,5 +157,5 @@ def trace_file(service: DecisionService, path: str | Path) -> FileTrace:
         segments.append(Segment(start=line.line, end=line.line, commit=line.commit, author=line.author,
                                 email=line.email, date=when, summary=line.summary,
                                 decision_ids=list(resolved), unresolved=list(unresolved)))
-    return FileTrace(path=relative, tracked=bool(blamed), file_decisions=service.applicable(relative),
+    return FileTrace(path=relative, tracked=bool(blamed), file_decisions=service.applicable(relative, decisions=decisions),
                      segments=segments, decisions=by_id)

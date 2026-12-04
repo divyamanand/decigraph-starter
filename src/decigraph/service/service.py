@@ -9,7 +9,7 @@ from typing import Any, Callable, Iterable
 
 from pydantic import ValidationError
 
-from decigraph import overlap, paths as scope_paths
+from decigraph import index_cache, overlap, path_index, paths as scope_paths
 from decigraph.diagnose import describe_validation_error, unreadable_reason
 from decigraph.integrity import content_hash
 from decigraph.graph.builder import GraphBuilder
@@ -380,18 +380,52 @@ class DecisionService:
         ranked.sort(key=lambda item: item[:3], reverse=True)
         return [item[3] for item in ranked[:query.limit]]
 
-    def applicable(self, path: str, *, statuses: Iterable[str] = ("accepted",)) -> list[ApplicableDecision]:
-        """Decisions whose scope covers this file or folder, most specific first."""
+    def applicable(self, path: str, *, statuses: Iterable[str] = ("accepted",),
+                   decisions: list[Decision] | None = None) -> list[ApplicableDecision]:
+        """Decisions whose scope covers this file or folder, most specific first.
+
+        ``decisions`` are the already-loaded records when the caller has them (saves a second read).
+        """
         wanted = set(statuses)
-        decisions, _ = self._load()
-        found = []
-        for decision in decisions:
-            if decision.status not in wanted:
-                continue
-            matched = scope_paths.best_match(decision.scope.paths, path)
-            if matched is not None:
-                found.append(ApplicableDecision(decision=decision, matched=matched))
+        found = self._applicable_fast(path) if wanted == {"accepted"} and decisions is None else None
+        if found is None:
+            own_load = decisions is None
+            tree = path_index.fingerprint(self.decisions.storage_dir)     # before reading, so a change meanwhile shows
+            if own_load:
+                decisions, _ = self._load()
+            found = []
+            for decision in decisions:
+                if decision.status not in wanted:
+                    continue
+                matched = scope_paths.best_match(decision.scope.paths, path)
+                if matched is not None:
+                    found.append(ApplicableDecision(decision=decision, matched=matched))
+            if wanted == {"accepted"} and own_load:
+                path_index.PathIndex({d.id: list(d.scope.paths) for d in decisions if d.status == "accepted"}
+                                     ).save(self.repository_root, tree)
         found.sort(key=lambda item: (scope_paths.specificity(item.matched), item.decision.updated_at), reverse=True)
+        return found
+
+    def _applicable_fast(self, path: str) -> list[ApplicableDecision] | None:
+        """``applicable`` for accepted decisions from the path index, or None when it is missing or out of date.
+
+        Only the candidate decisions are read, and each is checked again with the real matcher, so the
+        result equals a full scan. Any surprise (a candidate that no longer matches) falls back to the scan.
+        """
+        index = path_index.PathIndex.load_fresh(self.repository_root, self.decisions.storage_dir)
+        if index is None:
+            return None
+        found = []
+        try:
+            for identifier in sorted(index.candidates(path)):
+                decision = self.decisions.get(identifier)
+                if decision is None or decision.status != "accepted" or list(decision.scope.paths) != index.entries[identifier]:
+                    return None
+                matched = scope_paths.best_match(decision.scope.paths, path)
+                if matched is not None:
+                    found.append(ApplicableDecision(decision=decision, matched=matched))
+        except Exception:
+            return None
         return found
 
     def related(self, decision_id: str, *, relation: RelationType | str | None = None,
@@ -624,6 +658,7 @@ class DecisionService:
                     continue
                 if record is not None:
                     records.append(record)
+        index_cache.flush(self.repository_root, prune=True)
         if too_new:
             raise too_new
         if unreadable:

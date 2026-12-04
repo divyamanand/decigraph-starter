@@ -52,24 +52,35 @@ def events_changing(events: list[HashedEvent], decision_id: str) -> list[HashedE
     return [item for item in ordered(events) if decision_change(item.event, decision_id) is not None]
 
 
-def recorded_hash(events: list[HashedEvent], decision_id: str) -> str | None:
+def changes_index(events: list[HashedEvent]) -> dict[str, list[HashedEvent]]:
+    """decision id -> the events that wrote its file, oldest first: ``events_changing`` for every decision in one pass."""
+    index: dict[str, list[HashedEvent]] = {}
+    for item in ordered(events):
+        for decision_id in dict.fromkeys(c.record_id for c in item.event.changes if c.kind == "decision"):
+            index.setdefault(decision_id, []).append(item)
+    return index
+
+
+def recorded_hash(events: list[HashedEvent], decision_id: str, index: dict[str, list[HashedEvent]] | None = None) -> str | None:
     """The after_hash of the newest event that wrote the decision and recorded one (legacy events have none)."""
-    for item in reversed(events_changing(events, decision_id)):
+    writers = index.get(decision_id, []) if index is not None else events_changing(events, decision_id)
+    for item in reversed(writers):
         change = decision_change(item.event, decision_id)
         if change is not None and change.after_hash:
             return change.after_hash
     return None
 
 
-def check_record(events: list[HashedEvent], decision_id: str, current_hash: str | None) -> str:
+def check_record(events: list[HashedEvent], decision_id: str, current_hash: str | None,
+                 index: dict[str, list[HashedEvent]] | None = None) -> str:
     """Compare a decision file with the events that wrote it.
 
     Returns 'unjournaled' (no event wrote it), 'unverified' (only legacy events, no hash to
     compare), 'ok' or 'mismatch'.
     """
-    if not events_changing(events, decision_id):
+    if not (index.get(decision_id) if index is not None else events_changing(events, decision_id)):
         return "unjournaled"
-    expected = recorded_hash(events, decision_id)
+    expected = recorded_hash(events, decision_id, index)
     if expected is None:
         return "unverified"
     return "ok" if expected == current_hash else "mismatch"
@@ -228,10 +239,11 @@ def verify_history(events: list[HashedEvent], decision_hashes: dict[str, str],
     for issue in check_relinks(events):
         title = titles.get(issue.decision_ids[0], issue.decision_ids[0])
         result.issues.append(Issue(issue.code, issue.level, f"'{title}': {issue.message}", issue.decision_ids))
+    index = changes_index(events)
     for decision_id, current in sorted(decision_hashes.items()):
         result.records += 1
         title = titles.get(decision_id, decision_id)
-        status = check_record(events, decision_id, current)
+        status = check_record(events, decision_id, current, index)
         if status == "ok":
             result.records_verified += 1
             continue
@@ -247,7 +259,7 @@ def verify_history(events: list[HashedEvent], decision_hashes: dict[str, str],
                                        f"'{title}' has no journal event, so it cannot be verified.", (decision_id,)))
     named = {change.record_id for item in events for change in item.event.changes if change.kind == "decision"}
     for decision_id in sorted(named - set(decision_hashes)):
-        if recorded_hash(events, decision_id):
+        if recorded_hash(events, decision_id, index):
             result.issues.append(Issue(
                 "decision_missing", "error",
                 f"Decision {decision_id} is in the journal but its file is gone.", (decision_id,)))

@@ -10,7 +10,7 @@ import json
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from decigraph import authorship, candidates, gitio, verify
+from decigraph import authorship, candidates, gitio, index_cache, verify
 from decigraph.integrity import content_hash
 from decigraph.diagnose import unreadable_reason
 from decigraph import paths as scope_paths
@@ -56,6 +56,8 @@ class State:
     # Canonical content hashes of the record files as read: decision id and event id -> hash.
     decision_hashes: dict[str, str] = field(default_factory=dict)
     event_hashes: dict[str, str] = field(default_factory=dict)
+    # Where the parse cache for this repository lives (None: parse every file).
+    cache_root: Path | None = None
 
     def hashed_events(self) -> list[verify.HashedEvent]:
         return [verify.HashedEvent(event, self.event_hashes[event.event_id]) for event in self.events]
@@ -122,7 +124,8 @@ def _absorb(state: State, kind: str, shown_path: str, text: str) -> None:
     stem = shown_path.rsplit("/", 1)[-1].rsplit(".", 1)[0]
     try:
         if kind == "decision":
-            decision = parse_markdown(text)
+            decision = (index_cache.parse_decision(state.cache_root, text) if state.cache_root is not None
+                        else parse_markdown(text))
             if decision.id != stem:
                 raise ValueError("file name does not match the decision ID")
             state.decisions[decision.id] = decision
@@ -143,7 +146,7 @@ def _absorb(state: State, kind: str, shown_path: str, text: str) -> None:
 
 def worktree_state(root: str | Path, directory: str = ".decisions") -> State:
     """Records as they are on disk; unparseable files are listed, not raised."""
-    state = State()
+    state = State(cache_root=Path(root))
     base = Path(root) / directory
     if not base.is_dir():
         return state
@@ -158,6 +161,7 @@ def worktree_state(root: str | Path, directory: str = ".decisions") -> State:
             state.unreadable.append(f"{directory}/{relative}")
             continue
         _absorb(state, kind, f"{directory}/{relative}", text)
+    index_cache.flush(root, prune=True)
     state.events.sort(key=lambda event: (event.timestamp, event.event_id))
     return state
 
@@ -180,14 +184,18 @@ def check_ref(ref: str) -> None:
 def state_at(root: str | Path, ref: str, directory: str = ".decisions") -> State:
     """Records as committed at a Git ref. "root" may be a subfolder of the repository."""
     check_ref(ref)
-    state = State()
+    state = State(cache_root=Path(root))
     directory = directory.strip("/")
     # ls-tree takes paths relative to "root", but "ref:path" needs them from the top of the repository.
     top = gitio.run(root, "rev-parse", "--show-prefix").strip() + directory + "/"
-    listing = gitio.run(root, "ls-tree", "-r", "--name-only", "--full-name", "-z", ref, "--", directory)
-    wanted: list[tuple[str, str, str]] = []
-    for name in listing.split("\0"):
-        if not name.startswith(top):
+    # Object ids come with the listing: asking cat-file for "ref:path" makes Git walk the folder for every
+    # file (quadratic with thousands of records), while an object id is one lookup.
+    listing = gitio.run(root, "ls-tree", "-r", "--full-name", "-z", ref, "--", directory)
+    wanted: list[tuple[str, str, str, str]] = []
+    for entry in listing.split("\0"):
+        meta, _, name = entry.partition("\t")
+        fields = meta.split(" ")
+        if len(fields) != 3 or not name.startswith(top):
             continue
         kind = _kind(name[len(top):])
         if kind is None:
@@ -196,13 +204,13 @@ def state_at(root: str | Path, ref: str, directory: str = ".decisions") -> State
         if "\n" in name:
             state.unreadable.append(shown)   # cannot be asked for in a line-based batch, and is never ours
             continue
-        wanted.append((name, shown, kind))
+        wanted.append((name, shown, kind, fields[2]))
     if not wanted:
         return state
-    request = "".join(f"{ref}:{name}\n" for name, _, _ in wanted).encode("utf-8")
+    request = "".join(f"{object_id}\n" for _, _, _, object_id in wanted).encode("utf-8")
     output = gitio.run_bytes(root, "cat-file", "--batch", stdin=request)
     position = 0
-    for _, shown, kind in wanted:
+    for _, shown, kind, _ in wanted:
         end = output.index(b"\n", position)
         header = output[position:end].decode("utf-8", "replace").split(" ")
         position = end + 1
@@ -218,6 +226,7 @@ def state_at(root: str | Path, ref: str, directory: str = ".decisions") -> State
             state.unreadable.append(shown)
             continue
         _absorb(state, kind, shown, text)
+    index_cache.flush(root)
     state.events.sort(key=lambda event: (event.timestamp, event.event_id))
     return state
 
@@ -838,7 +847,8 @@ def review(root: str | Path, base: str, head: str | None = None, *, directory: s
 
     validator = GraphValidator()
     before_report = validator.validate(list(before.decisions.values()), list(before.edges.values()))
-    after_analysis = MergeAnalyzer(validator).analyze(list(after.decisions.values()), list(after.edges.values()))
+    after_analysis = MergeAnalyzer(validator).analyze(list(after.decisions.values()), list(after.edges.values()),
+                                                      overlaps=touched)
     known = {(issue.code, issue.decision_ids, issue.edge_id) for issue in before_report.issues}
     for issue in after_analysis.validation.errors:
         message = issue.message
@@ -854,7 +864,8 @@ def review(root: str | Path, base: str, head: str | None = None, *, directory: s
                 issue.code, "warning",
                 f"'{title}' was accepted by an AI agent and no person has confirmed it yet", issue.decision_ids))
 
-    before_analysis = MergeAnalyzer(validator).analyze(list(before.decisions.values()), list(before.edges.values()))
+    before_analysis = MergeAnalyzer(validator).analyze(list(before.decisions.values()), list(before.edges.values()),
+                                                       overlaps=False)
     known_conflicts = {_pair_key(item.decision_ids) for item in before_analysis.findings
                        if item.code == "accepted_decisions_conflict"}
     conflicting = {_pair_key(item.decision_ids) for item in after_analysis.findings
