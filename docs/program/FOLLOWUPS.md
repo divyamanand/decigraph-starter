@@ -23,3 +23,14 @@
 - Backdating an accept before a policy raise can claim quorum grandfathering (only backdating checks flag it).
 - `clock_skew_tolerance_minutes` missing from the `init` config template comments.
 - Bulk import skips the overlap check that `propose` does; cross-path candidates only run in review.
+
+## Wave 10 follow-ups
+- Contradiction recall on the one never-tuned batch is 75%; reviewers measured 40-60% before; expect 50-75% real. Still structural: lexicon + rules, not semantic.
+- `triage waive --query/--all-pairs-in` untested; bulk waiver writes one edge file per pair (19,000-pair case not benchmarked).
+- Octopus `git merge a b c` is refused by git when drivers are needed; docs say merge one at a time. Driver notes are per-clone.
+- Case-insensitive matching covers path_approvers/component_paths only; `paths.covers`/`best_match` remain case-sensitive.
+- Journal witness for newest-event edits is local cache only (fresh clone: only review/anchor catch it).
+- `decigraph commit` is exactly as strong as setting user.email; fails signer_mismatch under require_signed_commits.
+- `.gitignore`/`.gitattributes` differing from canonical in old repos only flagged when changed in a PR.
+- `validate --overlaps` super-linear (16s at 10,000).
+- Meta-file change (`decision_meta_file_changed`) has no CODEOWNER-approval path.

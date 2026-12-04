@@ -125,5 +125,4 @@ Everything that adds approvers goes through a pull request approved by a CODEOWN
 
 ## Recovering after a merge
 
-<!-- merge-recovery: the merge section is written separately and replaces this paragraph -->
-After two branches that both changed a decision are merged, `decigraph verify` may report `hash_mismatch` or `chain_broken`; run `decigraph repair` (see the table above) and the merge section of the README.
+See [After a merge](#after-a-merge) above: merge branches one at a time, run `decigraph repair` (use `--dry-run` first), and expect `chain_forked` and `merge_dropped_change_recorded` as lasting information. Install the merge driver in every clone with `decigraph doctor --fix`.

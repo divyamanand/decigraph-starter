@@ -9,6 +9,7 @@ change is defined in [docs/semver-policy.md](docs/semver-policy.md).
 ## [Unreleased]
 
 ### Added
+- Contradiction detection (H40): about 35 new lexicon categories and rule-based negation handling (TLS library, libc, argument parser, async runtime, tuner, markup, docs generator, error format, snapshot semantics, region, CI service, purpose clauses, "without", "remove retries", counts and schedules as numbers), ADR boilerplate ignored, three round-5 false positives fixed. On the author-written corpus (290 contradicting, 408 consistent pairs) 264 of 290 are flagged with 0 false positives; the one never-tuned batch scores 75%, so expect 50-75% on real decisions.
 - `decigraph commit [--final-message MSG] [--dry-run]` (H47): commits uncommitted journal events one commit per person
   (author set from the event's person via `GIT_AUTHOR_NAME`/`GIT_AUTHOR_EMAIL`, committer stays you), refusing when a
   person's e-mail cannot be determined or is not a known person; non-decision changes wait for a final commit you
