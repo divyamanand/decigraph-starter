@@ -85,6 +85,10 @@ class DecisionPolicy(StrictModel):
     # candidate conflict with an accepted one: link the pair (conflicts_with, supersedes, depends_on, related_to
     # with a note such as "independent: ...") to resolve it.
     required_triage: StrictBool = False
+    # Minutes an event may be dated before the event it follows before that counts as backdating (H31). Colleagues'
+    # clocks differ; within this window the finding is info (event_clock_skew), beyond it event_out_of_order /
+    # chain_broken stay errors.
+    clock_skew_tolerance_minutes: Annotated[StrictInt, Field(ge=0, le=1440)] = 5
     # Seconds a writer waits for the repository write lock (DECIGRAPH_LOCK_TIMEOUT overrides it).
     lock_timeout_seconds: Annotated[float, Field(gt=0, le=3600)] = 60.0
     identities: dict[StrictStr, StrictStr] = Field(default_factory=dict)
@@ -282,6 +286,9 @@ class DecisionPolicy(StrictModel):
             found.append((False, "approvers emptied, so everyone may decide"))
         elif old_listed and new_listed - old_listed:
             found.append((True, "approvers widened by " + ", ".join(sorted(new_listed - old_listed))))
+        if new.clock_skew_tolerance_minutes > self.clock_skew_tolerance_minutes:
+            found.append((False, f"clock_skew_tolerance_minutes raised from {self.clock_skew_tolerance_minutes} "
+                                 f"to {new.clock_skew_tolerance_minutes}"))
         if new.allow_self_approval and not self.allow_self_approval:
             found.append((False, "allow_self_approval turned on"))
         if new.allow_agent_accept and not self.allow_agent_accept:
@@ -322,6 +329,11 @@ class DecisionPolicy(StrictModel):
                 found.append((True, "lead_approvers widened by "
                               + ", ".join(sorted(set(new.lead_approvers) - set(self.lead_approvers)))))
         return found
+
+    @property
+    def clock_skew(self) -> "timedelta":
+        from datetime import timedelta
+        return timedelta(minutes=self.clock_skew_tolerance_minutes)
 
     def config_warnings(self) -> list[str]:
         """Settings that are legal but weaken the rules in a way people tend to miss."""

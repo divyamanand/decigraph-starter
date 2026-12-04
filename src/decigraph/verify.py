@@ -10,6 +10,7 @@ never failures: they are skipped and counted as unverified.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from datetime import timedelta
 
 from decigraph.service.journal import JournalEvent, RecordChange
 
@@ -99,7 +100,11 @@ def _reaches(group: list[HashedEvent], position: dict[str, int], start: int, goa
     return False
 
 
-def check_chain(base_events: list[HashedEvent], new_events: list[HashedEvent]) -> list[Issue]:
+DEFAULT_SKEW = timedelta(minutes=5)
+
+
+def check_chain(base_events: list[HashedEvent], new_events: list[HashedEvent],
+                skew: timedelta = DEFAULT_SKEW) -> list[Issue]:
     """The new events must hang off each decision's existing events: the chain is a DAG over ``prev_hash``.
 
     Each event's ``prev_hash`` is the file hash of an earlier event of its primary decision
@@ -116,6 +121,10 @@ def check_chain(base_events: list[HashedEvent], new_events: list[HashedEvent]) -
     Issues: ``chain_broken`` (error) for an insert, a reorder, a missing link or a rewrite, and
     ``chain_forked`` (info) for an event that shares its ``prev_hash`` with an earlier one.
     Legacy (schema 1.0) events carry no chain; the event after one links to its file.
+
+    Clock skew (H31): two honest colleagues' clocks may differ by minutes, so an event dated up to ``skew`` before
+    the event it follows is not a broken chain: it is ``event_clock_skew`` (info). Backdating beyond ``skew``
+    stays ``chain_broken`` (error).
     """
     issues: list[Issue] = []
     seen: set[str] = set()
@@ -145,12 +154,19 @@ def check_chain(base_events: list[HashedEvent], new_events: list[HashedEvent]) -
             if not prev:
                 if index == 0:
                     continue
+                if all(item.event.timestamp - earlier.event.timestamp <= skew and _reaches(group, position, index, before)
+                       for before, earlier in enumerate(group[:index])):
+                    issues.append(_skew_issue(name, item, primary))
+                    continue
                 detail = "it claims to be the first event of this decision, but earlier events exist"
             elif prev not in position:
                 detail = "its prev_hash does not name any event of this decision"
             elif position[prev] == index or _reaches(group, position, index, position[prev]):
                 detail = "its prev_hash leads back to itself (a cyclic link)"
             elif position[prev] > index and not group[position[prev]].legacy:
+                if group[position[prev]].event.timestamp - item.event.timestamp <= skew:
+                    issues.append(_skew_issue(name, item, primary))
+                    continue
                 detail = "its prev_hash names an event that is not earlier than it (a reordered or backdated link)"
             elif fork_of is not None:
                 if primary in relinked and relinked[primary] > item.event.timestamp:
@@ -170,6 +186,14 @@ def check_chain(base_events: list[HashedEvent], new_events: list[HashedEvent]) -
                 f"Journal event {name} ({item.event.action}) breaks this decision's journal chain: {detail}. "
                 "An event was inserted, reordered, removed or hand-written.", (primary,)))
     return issues
+
+
+def _skew_issue(name: str, item: HashedEvent, primary: str) -> Issue:
+    return Issue(
+        "event_clock_skew", "info",
+        f"Journal event {name} ({item.event.action}) is dated slightly before the event it follows, within the "
+        "clock-skew tolerance (policy clock_skew_tolerance_minutes). Colleagues' clocks differ; not an error.",
+        (primary,))
 
 
 RELINK = "relink"
@@ -342,7 +366,7 @@ class VerifyResult:
 
 def verify_history(events: list[HashedEvent], decision_hashes: dict[str, str],
                    titles: dict[str, str] | None = None, unreadable: list[str] | None = None,
-                   stray: list[str] | None = None) -> VerifyResult:
+                   stray: list[str] | None = None, skew: timedelta = DEFAULT_SKEW) -> VerifyResult:
     """Check a whole working tree: every decision against its newest hashed event, and every chain from the start.
 
     Legacy events are counted as unverified, never as failures. Fails (errors) on: a decision file whose hash
@@ -356,7 +380,7 @@ def verify_history(events: list[HashedEvent], decision_hashes: dict[str, str],
                                    f"{path} cannot be read, so it cannot be verified.", path=path))
     for path in stray or []:
         result.issues.append(Issue("stray_decision_file", "error", stray_message(path), path=path))
-    for issue in check_chain([], events):
+    for issue in check_chain([], events, skew):
         title = titles.get(issue.decision_ids[0], issue.decision_ids[0])
         result.issues.append(Issue(issue.code, issue.level, f"'{title}': {issue.message}", issue.decision_ids))
     for issue in check_relinks(events):

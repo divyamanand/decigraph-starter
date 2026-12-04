@@ -69,7 +69,7 @@ def test_agent_accept_is_unconfirmed_not_an_error(svc, capsys):
     decision = propose(service, actor=BOT)
     service.accept(decision.id, actor=BOT)
     code, data = validate(capsys)
-    assert code == 0 and data["quorum"] == {"checked": 1, "unverified": 0, "unconfirmed": 1}
+    assert code == 0 and data["quorum"] == {"checked": 1, "unverified": 0, "unconfirmed": 1, "grandfathered": 0}
     service.confirm(decision.id, actor=ASHA)
     code, data = validate(capsys)
     assert code == 0 and data["quorum"]["unconfirmed"] == 0
@@ -180,7 +180,7 @@ def test_legacy_decisions_are_exempt_and_counted_unverified(svc, capsys):
         event.write_text(json.dumps(data), encoding="utf-8")
     config(repo, "required_approvals: 3\n")        # a quorum the legacy decision could never show
     code, data = validate(capsys)
-    assert code == 0 and data["quorum"] == {"checked": 0, "unverified": 1, "unconfirmed": 0}
+    assert code == 0 and data["quorum"] == {"checked": 0, "unverified": 1, "unconfirmed": 0, "grandfathered": 0}
 
 
 def test_decision_with_no_events_is_exempt(svc, capsys):

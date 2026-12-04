@@ -172,8 +172,18 @@ def verify_worktree(root: str | Path, directory: str = ".decisions") -> verify.V
     """Whole-history integrity check of the records on disk (see decigraph.verify)."""
     state = worktree_state(root, directory)
     titles = {identifier: decision.title for identifier, decision in state.decisions.items()}
-    result = verify.verify_history(state.hashed_events(), state.decision_hashes, titles, state.unreadable, sorted(state.stray))
+    from decigraph import quorum
+    from decigraph.service.policy import DecisionPolicy
+    try:
+        policy = DecisionPolicy.load(Path(root) / directory)
+    except Exception:
+        policy = DecisionPolicy()
+    result = verify.verify_history(state.hashed_events(), state.decision_hashes, titles, state.unreadable,
+                                   sorted(state.stray), policy.clock_skew)
     result.issues.extend(verify.approval_issues(state.decisions))
+    # H23: the quorum cross-check (approvals vs journal, approvers, no self-approval, agent-accept ban).
+    result.issues.extend(quorum.check_accepted(
+        state.decisions, state.events, policy, required_at=quorum.required_history(root, directory)).issues)
     return result
 
 
@@ -458,6 +468,28 @@ def _policy_violations(policy: DecisionPolicy, events: list[JournalEvent], after
                              f"{policy.required_approvals} "
                              "approvals the project requires")
     return list(found.values())
+
+
+def _quorum_findings(root: Path, base_commit: str, directory: str, policy: DecisionPolicy, before: State,
+                     after: State, new_events: list[JournalEvent]) -> list[Finding]:
+    """H23: every touched accepted decision is cross-checked against its own journal and the base policy.
+
+    A decision file written already accepted (forged approvals, a hand-edited propose event) has hashes that
+    match and no approve event, so the hash checks pass; only this comparison catches it.
+    """
+    from decigraph import quorum
+    touched = {identifier for identifier, digest in after.decision_hashes.items()
+               if before.decision_hashes.get(identifier) != digest}
+    touched |= {decision_id for event in new_events for decision_id in event.decision_ids}
+    touched &= set(after.decisions)
+    if not touched:
+        return []
+    newly = frozenset(identifier for identifier in touched
+                      if before.decisions.get(identifier) is None or before.decisions[identifier].status != "accepted")
+    result = quorum.check_accepted(after.decisions, after.events, policy,
+                                   required_at=quorum.required_history(root, directory, base_commit),
+                                   strict=newly, only=touched)
+    return [Finding(issue.code, issue.level, issue.message, issue.decision_ids) for issue in result.issues]
 
 
 def _path_violations(policy: DecisionPolicy, events: list[JournalEvent], after: State, before: State) -> list[Finding]:
@@ -961,7 +993,7 @@ def review(root: str | Path, base: str, head: str | None = None, *, directory: s
     report.findings.extend(policy_findings)
     report.findings.extend(_journal_findings(root, base_commit, head, directory))
     report.findings.extend(_quorum_reach_findings(root, base_commit, head, directory, policy, after))
-    for issue in verify.check_chain(before.hashed_events(), new_hashed):
+    for issue in verify.check_chain(before.hashed_events(), new_hashed, policy.clock_skew):
         title = report.titles.get(issue.decision_ids[0], issue.decision_ids[0])
         report.findings.append(Finding(issue.code, issue.level, f"'{title}': {issue.message}", issue.decision_ids))
     report.findings.extend(Finding(issue.code, issue.level,
@@ -969,6 +1001,7 @@ def review(root: str | Path, base: str, head: str | None = None, *, directory: s
                                    issue.decision_ids)
                            for issue in verify.check_relinks(after.hashed_events(), {e.event_id for e in new_events}))
     report.findings.extend(_policy_violations(policy, new_events, after, before))
+    report.findings.extend(_quorum_findings(root, base_commit, directory, policy, before, after, new_events))
     report.findings.extend(_path_violations(policy, new_events, after, before))
     for warning in policy.config_warnings():
         report.findings.append(Finding("approvers_empty", "warning", warning, path=f"{directory}/{CONFIG_FILENAME}"))

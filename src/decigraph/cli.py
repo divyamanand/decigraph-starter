@@ -475,8 +475,10 @@ def cmd_validate(args: argparse.Namespace) -> None:
     state = review_module.worktree_state(service.repository_root, DIRECTORY)
     integrity = verify_module.verify_history(
         state.hashed_events(), state.decision_hashes,
-        {identifier: item.title for identifier, item in state.decisions.items()}, state.unreadable, sorted(state.stray))
-    quorum = quorum_module.check_accepted(state.decisions, state.events, service.policy())
+        {identifier: item.title for identifier, item in state.decisions.items()}, state.unreadable, sorted(state.stray),
+        service.policy().clock_skew)
+    quorum = quorum_module.check_accepted(state.decisions, state.events, service.policy(),
+                                          required_at=quorum_module.required_history(service.repository_root, DIRECTORY))
     integrity.issues.extend(quorum.issues)
     # One tally over everything printed, integrity and quorum errors included.
     levels = [item.severity for item in shown] + [issue.level for issue in integrity.issues]
@@ -484,7 +486,8 @@ def cmd_validate(args: argparse.Namespace) -> None:
     counts = {"errors": tally["error"], "warnings": tally["warning"], "notes": tally["info"]}
     data = {"valid": report.is_valid and integrity.ok, "issues": [serialize.issue(item) for item in shown],
             "counts": counts, "verify": integrity.to_dict(),
-            "quorum": {"checked": quorum.checked, "unverified": quorum.unverified, "unconfirmed": quorum.unconfirmed}}
+            "quorum": {"checked": quorum.checked, "unverified": quorum.unverified, "unconfirmed": quorum.unconfirmed,
+                          "grandfathered": quorum.grandfathered}}
     lines = [f"{item.severity:<8} {item.code}: {item.message}" for item in shown]
     lines += [f"{issue.level:<8} {issue.code}: {issue.message}" for issue in integrity.issues]
     lines.append("The decision graph is valid." if report.is_valid and integrity.ok else "The decision graph has errors.")

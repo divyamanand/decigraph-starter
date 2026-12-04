@@ -43,7 +43,7 @@ Someone on the `approvers` list (not the proposer, if `allow_self_approval: fals
 decigraph approve dec_3fa9c1d2 -m "Agreed, see the load test"     # or: decigraph accept
 ```
 
-With `required_approvals: 2` the decision stays proposed until two different people have approved. An AI agent can propose, but by default it cannot accept; a person confirms with `decigraph confirm`. With `verify_approvals: true` an approval counts only if that person's GitHub account also approved the pull request.
+With `required_approvals: 2` the decision stays proposed until two different people have approved. An AI agent can propose, but by default it cannot accept; a person confirms with `decigraph confirm`. Raising `required_approvals` later is safe: decisions accepted before the raise stay valid (they are judged by the number in force when they were accepted, read from the history of `config.yaml`); only new accepts need the new number. With `verify_approvals: true` an approval counts only if that person's GitHub account also approved the pull request.
 
 ## 5. Fix a typo in an accepted decision
 

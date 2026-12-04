@@ -15,6 +15,16 @@ For every ACCEPTED decision:
       (``allow_agent_accept`` false or ``required_approvals`` above 1) and no human has confirmed it, or
       it claims a confirmation that no journalled human ``confirm`` event backs.
   An agent accept that is allowed and unconfirmed is counted as ``unconfirmed``, not an error.
+* ``decision_born_accepted`` (error): the decision's FIRST journal event already leaves it accepted. ``propose``
+  always writes ``proposed``, so such an event was written or edited by hand (a forged accepted decision).
+
+Approvals only count when the approver is allowed to approve under the policy (``approvers``) and, unless
+``allow_self_approval`` is true, is not the person the decision was proposed by or for.
+
+Grandfathering (H32): raising ``required_approvals`` does not invalidate decisions accepted under the older, lower
+number. ``required_history`` reads the committed ``config.yaml`` history; a decision whose accepting event is dated
+before a raise needs only what was required then (counted as ``grandfathered``). Decisions accepted by the change
+under review are never grandfathered. Without Git history the current number applies.
 
 Legacy decisions (no journal event at all, or only schema 1.0 events) carry no evidence either way.
 They are exempt and counted as ``unverified``, exactly as ``decigraph verify`` does.
@@ -26,7 +36,11 @@ per-decision hash chain holds.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Callable
 
+from decigraph import gitio
 from decigraph.schema import Decision
 from decigraph.service.journal import JournalEvent
 from decigraph.service.policy import DecisionPolicy
@@ -41,6 +55,7 @@ class QuorumResult:
     checked: int = 0
     unverified: int = 0       # accepted decisions with only legacy evidence
     unconfirmed: int = 0      # agent-accepted, allowed, no human confirmation yet
+    grandfathered: int = 0    # accepted under a lower required_approvals than the policy now has
 
     @property
     def errors(self) -> list[Issue]:
@@ -48,7 +63,25 @@ class QuorumResult:
 
     def summary(self) -> str:
         return (f"quorum: {self.checked} accepted decisions checked, {self.unverified} unverified (legacy), "
-                f"{self.unconfirmed} agent-accepted and unconfirmed, {len(self.errors)} errors")
+                f"{self.unconfirmed} agent-accepted and unconfirmed, {self.grandfathered} grandfathered, "
+                f"{len(self.errors)} errors")
+
+
+def _may_count(label: str, actors: dict, decision: Decision, policy: DecisionPolicy) -> bool:
+    """An approval counts when the person may approve (``approvers``) and is not the proposer (unless allowed)."""
+    actor = actors.get(label)
+    if actor is None:
+        return False
+    if not policy.is_approver(actor):
+        return False
+    if not policy.allow_self_approval:
+        proposer = (decision.proposed_by or "").lower()
+        principal = (decision.proposed_for or "").lower()
+        if not principal and proposer.startswith("human:"):
+            principal = proposer[len("human:"):]
+        if proposer == actor.label() or (principal and principal == actor.principal()):
+            return False
+    return True
 
 
 def _status_after(event: JournalEvent, decision_id: str) -> tuple[bool, str | None]:
@@ -58,8 +91,44 @@ def _status_after(event: JournalEvent, decision_id: str) -> tuple[bool, str | No
     return False, None
 
 
+def required_history(root: str | Path, directory: str = ".decisions", ref: str = "HEAD") -> Callable[[datetime], int]:
+    """A function: moment -> the ``required_approvals`` the committed config.yaml had then (default 1).
+
+    Reads the commits of ``<directory>/config.yaml`` reachable from ``ref``. Anything unreadable (no Git, no
+    history, an unparsable version) yields a function that answers None-like strictness: it is skipped, so the
+    caller falls back to the current policy.
+    """
+    versions: list[tuple[datetime, int]] = []
+    try:
+        top = gitio.run(root, "rev-parse", "--show-prefix").strip()
+        path = f"{top}{directory.strip('/')}/config.yaml"
+        listing = gitio.run(root, "log", "--format=%H %aI", ref, "--", path)
+        for line in listing.splitlines():
+            commit, _, stamp = line.partition(" ")
+            try:
+                when = datetime.fromisoformat(stamp)
+                text = gitio.run(root, "show", f"{commit}:{path}")
+                found = DecisionPolicy.parse(text).required_approvals
+            except Exception:
+                continue
+            versions.append((when if when.tzinfo else when.replace(tzinfo=timezone.utc), found))
+    except gitio.GitError:
+        versions = []
+    versions.sort(key=lambda item: item[0])
+
+    def required_at(moment: datetime) -> int:
+        moment = moment if moment.tzinfo else moment.replace(tzinfo=timezone.utc)
+        known = [found for when, found in versions if when <= moment]
+        return known[-1] if known else (1 if versions else 0)
+    return required_at
+
+
 def check_accepted(decisions: dict[str, Decision], events: list[JournalEvent],
-                   policy: DecisionPolicy) -> QuorumResult:
+                   policy: DecisionPolicy, *, required_at: Callable[[datetime], int] | None = None,
+                   strict: frozenset[str] | set[str] = frozenset(),
+                   only: set[str] | None = None) -> QuorumResult:
+    """``only`` limits the check to those decision ids (review: the decisions this change touches).
+    ``strict`` ids are never grandfathered (decisions this change accepts)."""
     result = QuorumResult()
     by_decision: dict[str, list[JournalEvent]] = {}
     for event in sorted(events, key=lambda e: (e.timestamp, e.event_id)):
@@ -67,13 +136,30 @@ def check_accepted(decisions: dict[str, Decision], events: list[JournalEvent],
             by_decision.setdefault(decision_id, []).append(event)
 
     for decision_id, decision in sorted(decisions.items()):
-        if decision.status != "accepted":
+        if decision.status != "accepted" or (only is not None and decision_id not in only):
             continue
         history = by_decision.get(decision_id, [])
         if all(event.schema_version == "1.0" for event in history):
             result.unverified += 1
             continue
         result.checked += 1
+        for first in history:
+            if first.schema_version == "1.0" or first.prev_hash or not first.decision_ids \
+                    or first.decision_ids[0] != decision_id:
+                continue        # only a decision's chain-starting event can claim to create it
+            created = next((c for c in first.changes if c.kind == "decision" and c.record_id == decision_id), None)
+            replaces = first.action == "supersede" and any(
+                c.kind == "decision" and c.record_id != decision_id and c.after_status == "superseded"
+                for c in first.changes)         # the one honest way to be created accepted: replacing another
+            if (created is not None and created.before_status is None and created.after_status == "accepted"
+                    and not replaces):
+                result.issues.append(Issue(
+                    "decision_born_accepted", "error",
+                    f"'{decision.title}': the journal event that creates it ({first.event_id}, {first.action} by "
+                    f"{first.actor.display()}) already leaves it accepted. Proposing always records "
+                    "'proposed'; the file and the event were written or edited by hand, so the approvals in "
+                    "the file are not evidence.", (decision_id,)))
+                break
 
         def fail(code: str, message: str) -> None:
             result.issues.append(Issue(code, "error", f"'{decision.title}' {message}", (decision_id,)))
@@ -94,6 +180,7 @@ def check_accepted(decisions: dict[str, Decision], events: list[JournalEvent],
             continue
 
         journalled_humans: set[str] = set()
+        actors = {}
         agent_accepts = 0
         confirmers: set[str] = set()
         for event in history:
@@ -104,6 +191,7 @@ def check_accepted(decisions: dict[str, Decision], events: list[JournalEvent],
             if event.action in _APPROVING and present and after in ("proposed", "accepted"):
                 if human:
                     journalled_humans.add(event.actor.label())
+                    actors[event.actor.label()] = event.actor
                 elif event.action in ("accept", "supersede") and after == "accepted":
                     agent_accepts += 1
             elif event.action == "confirm" and human and present:
@@ -112,12 +200,22 @@ def check_accepted(decisions: dict[str, Decision], events: list[JournalEvent],
         approval = decision.approval
         if approval.mode == "human":
             recorded = {signoff.by.lower() for signoff in decision.approvals}
-            counted = recorded & journalled_humans
-            if len(counted) < policy.required_approvals:
+            counted = {label for label in recorded & journalled_humans if _may_count(label, actors, decision, policy)}
+            required = policy.required_approvals
+            if required_at is not None and decision_id not in strict:
+                accepted_at = max((event.timestamp for event in history
+                                   if _status_after(event, decision_id)[1] == "accepted"), default=None)
+                then = min(required, required_at(accepted_at)) if accepted_at is not None else required
+                if 0 < then < required:
+                    required = then
+                    result.grandfathered += 1
+            if len(counted) < required:
                 fail("accepted_without_quorum",
                      f"is accepted with {len(counted)} verified human approval{'s' * (len(counted) != 1)} "
-                     f"({len(recorded)} recorded in the file, {len(journalled_humans)} in the journal); "
-                     f"the project requires {policy.required_approvals}.")
+                     f"({len(recorded)} recorded in the file, {len(journalled_humans)} in the journal"
+                     + (f", {len(recorded & journalled_humans) - len(counted)} not allowed to approve here"
+                        if len(recorded & journalled_humans) != len(counted) else "")
+                     + f"); the project requires {required}.")
         else:
             confirmed = approval.confirmed_by.lower() if approval.confirmed_by else None
             if agent_accepts == 0:

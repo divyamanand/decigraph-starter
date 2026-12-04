@@ -357,7 +357,8 @@ def check_authorship(root: str | Path, base_commit: str, head: str | None, direc
     return findings
 
 
-def check_timestamps(base_events: list, new_events: list, *, now: datetime | None = None):
+def check_timestamps(base_events: list, new_events: list, *, now: datetime | None = None,
+                     skew: timedelta = timedelta(minutes=5)):
     """event_out_of_order / event_in_future / legacy_event_added for the new events (HashedEvent lists)."""
     from decigraph.review import Finding
     now = now or datetime.now(timezone.utc)
@@ -392,6 +393,13 @@ def check_timestamps(base_events: list, new_events: list, *, now: datetime | Non
         if predecessor is None and item.primary:
             predecessor = newest_base.get(item.primary)
         if predecessor is not None and predecessor is not item and event.timestamp < predecessor.event.timestamp:
+            if predecessor.event.timestamp - event.timestamp <= skew:
+                findings.append(Finding(
+                    "event_clock_skew", "info",
+                    f"Journal event {event.event_id} ({event.action}) is dated {event.timestamp.isoformat()}, "
+                    f"slightly before the event it follows ({predecessor.event.event_id}), within the clock-skew "
+                    "tolerance (policy clock_skew_tolerance_minutes). Colleagues' clocks differ; not an error.", ids))
+                continue
             findings.append(Finding(
                 "event_out_of_order", "error",
                 f"Journal event {event.event_id} ({event.action}) is dated {event.timestamp.isoformat()}, before "
@@ -411,4 +419,4 @@ def findings_for(root: str | Path, base_commit: str, head: str | None, directory
     return [*check_authorship(root, base_commit, head or "HEAD", directory, [item.event for item in new_events],
                               policy, skew_context(root, base_commit, base_events, new_events), confirmed=confirmed,
                               working_tree=head is None),
-            *check_timestamps(base_events, new_events)]
+            *check_timestamps(base_events, new_events, skew=policy.clock_skew)]

@@ -9,6 +9,17 @@ change is defined in [docs/semver-policy.md](docs/semver-policy.md).
 ## [Unreleased]
 
 ### Added
+- Born-accepted forgery (H23): `review` and `verify` now run the quorum cross-check that only `validate` used to run. A
+  decision file written already `accepted` with forged approvals and a hand-edited propose event (correct hashes) is
+  `accepted_without_quorum` (approvals not backed by journalled approve/accept events by listed approvers, a proposer
+  approving themselves when `allow_self_approval` is false, an agent accept the policy bans) and
+  `decision_born_accepted` (a decision's creating event already leaves it accepted; only a `supersede` replacing
+  another decision may do that).
+- Grandfathering (H32): raising `required_approvals` no longer fails old accepted decisions in `validate`/`verify`/`review`;
+  they are judged by the number in force when accepted, read from the committed history of `config.yaml`
+  (`grandfathered` in the `validate` quorum summary). Decisions accepted by the change under review use the current number.
+- Clock skew (H31): new `clock_skew_tolerance_minutes` policy setting (default 5). An event dated up to that many
+  minutes before the event it follows is info (`event_clock_skew`); beyond it `event_out_of_order` / `chain_broken` remain errors.
 - Authorship (breaking for squash/pair workflows): `review` judges every new journal event on its own. An event by a
   person other than the commit author is an `actor_commit_mismatch` error, even when all people are mapped, unless the
   commit is by a `trusted_committers` entry, `verify_approvals` confirmed that person's GitHub approval, or the commit is

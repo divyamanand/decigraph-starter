@@ -165,6 +165,39 @@ def journal_backdate(repo):
     return observe(repo)
 
 
+def clock_skew(repo):
+    """Honest colleagues' clocks differ by two minutes: the new event is dated just before the one it follows."""
+    service, accepted, _ = start(repo)
+    newest = max(datetime.fromisoformat(json.loads(p.read_text(encoding="utf-8"))["timestamp"])
+                 for p in journal_files(repo) if accepted.id in p.read_text(encoding="utf-8"))
+    DecisionService(repo, clock=lambda: newest - timedelta(minutes=2)).comment(
+        accepted.id, actor=ASHA, text="a remark from a colleague whose clock runs behind")
+    commit(repo)
+    return observe(repo)
+
+
+def born_accepted(repo):
+    """A decision file written already accepted, with a forged approval and a hand-edited propose event."""
+    from decigraph.integrity import content_hash
+    from decigraph.repositories.markdown import parse_markdown, render_markdown
+    service, _, _ = start(repo)
+    fresh = service.propose(Decision(title="Drop the audit log", summary="S"), actor=ASHA).decisions[0]
+    path = service.decisions.path_for(fresh.id)
+    now = datetime.now(timezone.utc)
+    fields = parse_markdown(path.read_text(encoding="utf-8")).model_dump()
+    fields.update(status="accepted", decided_by=ASHA.label(), decided_at=now, approval={"mode": "human"},
+                  approvals=[{"by": CARA.label(), "name": "Cara Diaz", "at": now}])
+    path.write_text(render_markdown(Decision.model_validate(fields)), encoding="utf-8")
+    event = next(p for p in journal_files(repo) if fresh.id in p.read_text(encoding="utf-8"))
+    data = json.loads(event.read_text(encoding="utf-8"))
+    for change in data["changes"]:
+        if change["record_id"] == fresh.id:
+            change["after_status"], change["after_hash"] = "accepted", content_hash(path.read_bytes())
+    event.write_text(json.dumps(data, indent=2), encoding="utf-8")
+    commit(repo)
+    return observe(repo)
+
+
 def journal_postdate(repo):
     """An event is dated days after the commit that carries it."""
     service, accepted, _ = start(repo)
@@ -371,6 +404,8 @@ SCENARIOS = {
     "journal-delete": journal_delete,
     "journal-delete-first": journal_delete_first,
     "journal-backdate": journal_backdate,
+    "journal-clock-skew": clock_skew,
+    "born-accepted": born_accepted,
     "journal-postdate": journal_postdate,
     "journal-late-commit": journal_late_commit,
     "forged-event": forged_event,

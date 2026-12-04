@@ -141,7 +141,9 @@ def test_pure_chain_check():
     assert verify.check_chain([first], [second, third]) == []
     assert [i.code for i in verify.check_chain([first], [third])] == ["chain_broken"]
     swapped = _hashed(2, "dec_a", first.file_hash, at=0)                # claims to be older than the event it follows
-    assert [i.code for i in verify.check_chain([], [first, swapped])] == ["chain_broken", "chain_broken"]
+    assert [i.code for i in verify.check_chain([], [first, swapped], timedelta(0))] == ["chain_broken", "chain_broken"]
+    # one second of skew is within the default window: info, not an error (H31)
+    assert {(i.code, i.level) for i in verify.check_chain([], [first, swapped])} == {("event_clock_skew", "info")}
     fork = _hashed(4, "dec_a", first.file_hash)
     assert [(i.code, i.level) for i in verify.check_chain([first], [second, fork])] == [("chain_forked", "info")]
     other_primary = _hashed(5, "dec_b", None)
