@@ -50,6 +50,14 @@ allow_self_approval: true
 # identities:
 #   dev@example.com: octocat
 
+# Candidate conflicts: `decigraph review` compares each new decision with accepted ones that cover the same
+# scope (heuristic = built-in word-level check, off = disabled). With required_triage every unresolved candidate
+# is an error until the pair is linked (conflicts_with, supersedes, or a HUMAN's
+# `decigraph link A related_to B -m "independent: why"`; an agent's related_to is ignored).
+# Written by `decigraph init`; a repository set up earlier should add these two lines to opt in.
+candidate_check: heuristic
+required_triage: true
+
 # Per-path ownership: who may decide on decisions whose scope touches a path. `decigraph review`
 # replays every approve/accept/reject/deprecate/supersede/confirm and re-scope against these rules.
 # path_approvers:
