@@ -667,7 +667,8 @@ def cmd_migrate(args: argparse.Namespace) -> None:
     root = find_root(args.root)
     if not (root / DIRECTORY).is_dir():
         raise CliError(f"No decisions in {root} yet. Run: decigraph init")
-    result = migrate(root, dry_run=args.dry_run)
+    actor = None if args.dry_run else current_actor(root, agent_id=args.as_agent)
+    result = migrate(root, dry_run=args.dry_run, actor=actor)
     data = result.to_json()
     changed = result.would_migrate or result.migrated
     if not changed:

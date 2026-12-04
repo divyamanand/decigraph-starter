@@ -155,13 +155,17 @@ def search_decisions(
     path: Annotated[str | None, Field(description="Only decisions whose scope touches this path")] = None,
     tag: str | None = None,
     component: str | None = None,
-    limit: Annotated[int, Field(ge=1, le=50)] = 10,
+    limit: Annotated[int, Field(ge=1, le=1000)] = 10,
 ) -> dict[str, Any]:
-    """Find decisions by words in their title, summary, reasoning or scope. Best match first."""
+    """Find decisions by words in their title, summary, reasoning or scope. Best match first.
+
+    The result says how many decisions matched (total) and whether the list was cut (truncated)."""
     def run():
         filters = DecisionQuery(statuses=set(status) if status else None, tags=[tag] if tag else [],
-                                component=component, path=path, limit=limit)
-        return {"decisions": [serialize.brief(item) for item in _service().search(query, filters)]}
+                                component=component, path=path, limit=1_000_000)
+        matches = _service().search(query, filters)
+        return {"decisions": [serialize.brief(item) for item in matches[:limit]],
+                "total": len(matches), "truncated": len(matches) > limit}
     return _guard(run)
 
 

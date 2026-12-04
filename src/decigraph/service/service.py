@@ -495,6 +495,8 @@ class DecisionService:
             entry["actions"] += 1
 
         for event in events:
+            if event.action == "migrate":
+                continue        # a schema migration is bookkeeping: it does not make the migrator a participant
             actor = event.actor
             note(actor.label(), actor.kind, actor.id, actor.name,
                  _ROLE_BY_ACTION.get(event.action, event.action), event.timestamp)

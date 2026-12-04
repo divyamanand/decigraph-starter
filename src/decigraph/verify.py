@@ -255,8 +255,10 @@ def verify_history(events: list[HashedEvent], decision_hashes: dict[str, str],
             continue
         result.records_unverified += 1
         if status == "unjournaled":
-            result.issues.append(Issue("unjournaled_record", "warning",
-                                       f"'{title}' has no journal event, so it cannot be verified.", (decision_id,)))
+            result.issues.append(Issue(
+                "unjournaled_record", "error",
+                f"'{title}' has no journal event. Every decision file must be backed by at least one journal event; "
+                "its events were deleted or it was written by hand.", (decision_id,)))
     named = {change.record_id for item in events for change in item.event.changes if change.kind == "decision"}
     for decision_id in sorted(named - set(decision_hashes)):
         if recorded_hash(events, decision_id, index):

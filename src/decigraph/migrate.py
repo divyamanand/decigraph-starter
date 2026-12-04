@@ -2,24 +2,31 @@
 
 Only decision files are rewritten, in one all-or-nothing UnitOfWork. Records are
 read with the normal upgrade-on-read path and written back unchanged apart from
-``schema_version`` (revision and timestamps are kept). The journal is append-only
-and is never touched; no journal event is written either, because a ``migrate``
-event would make the migrating person a "participant" of every decision in
-``who``/history.
+``schema_version`` (revision and timestamps are kept). Existing journal events are
+never touched. For every rewritten record one new ``migrate`` event is appended
+(hash chain intact, ``after_hash`` of the new file) by an actor the policy lets
+change accepted decisions; ``who``/history ignore ``migrate`` events, so the
+migrating person is not listed as a participant. ``review`` reports a migration
+whose content is unchanged as info.
 
 Nothing is written unless every decision file is either current or upgradable.
 """
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
 from pathlib import Path
 
 import yaml
 
+from decigraph.integrity import content_hash
 from decigraph.repositories.markdown import parse_markdown, render_markdown
 from decigraph.schema import READABLE_SCHEMA_VERSIONS, SCHEMA_VERSION, is_newer_schema
+from decigraph.service.actors import Actor
 from decigraph.service.errors import ServiceError
+from decigraph.service.journal import JournalEvent, JournalRepository, RecordChange, serialize_event
 from decigraph.service.lock import ActionLock
+from decigraph.service.policy import DecisionPolicy
 from decigraph.service.unit_of_work import UnitOfWork
 
 
@@ -49,7 +56,16 @@ def _raw_version(text: str) -> object:
     return payload.get("schema_version")
 
 
-def migrate(repository_root: str | Path, *, dry_run: bool = False, directory_name: str = ".decisions") -> MigrationResult:
+MIGRATE = "migrate"
+
+
+def migrate(repository_root: str | Path, *, dry_run: bool = False, directory_name: str = ".decisions",
+            actor: Actor | None = None) -> MigrationResult:
+    """Rewrite old-schema decision files and journal one ``migrate`` event per file.
+
+    ``actor`` defaults to the person running the command. Raises PolicyViolation (nothing written) when the
+    policy does not let that actor change accepted decisions (the same rule as re-scoping one).
+    """
     root = Path(repository_root).expanduser().resolve()
     base = root / directory_name
     storage = base / "decisions"
@@ -98,9 +114,23 @@ def migrate(repository_root: str | Path, *, dry_run: bool = False, directory_nam
             result.would_migrate = ids
             return result
         if writes:
+            if actor is None:
+                from decigraph.identity import current_actor
+                actor = current_actor(root)
+            DecisionPolicy.load(base).check("rescope", actor)
+            journal = JournalRepository(base)
+            stamp = datetime.now(timezone.utc)
             unit = UnitOfWork()
             for path, content in writes.items():
+                decision = parse_markdown(content)
+                event = JournalEvent(
+                    timestamp=stamp, actor=actor, action=MIGRATE, decision_ids=[decision.id],
+                    changes=[RecordChange(record_id=decision.id, kind="decision", change="updated",
+                                          after_revision=decision.revision, after_status=decision.status,
+                                          after_hash=content_hash(content))],
+                    note=f"schema migrated to {SCHEMA_VERSION}", prev_hash=journal.previous_hash(decision.id))
                 unit.write(path, content)
+                unit.write(journal.path_for(event), serialize_event(event))
             unit.commit()
         result.migrated = ids
         return result

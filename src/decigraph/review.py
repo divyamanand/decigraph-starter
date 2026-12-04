@@ -281,6 +281,15 @@ def _owner_approval(root: Path, base_commit: str, directory: str, platform) -> s
     return next((login for login in report.approvers if f"@{login}".lower() in listed), None)
 
 
+def _base_has_decisions_dir(root: Path, base_commit: str, directory: str) -> bool:
+    try:
+        top = gitio.run(root, "rev-parse", "--show-prefix").strip()
+        return bool(gitio.run(root, "ls-tree", "-r", "--name-only", base_commit, "--",
+                              top + directory.strip("/")).strip())
+    except gitio.GitError:
+        return False
+
+
 def _policy_findings(root: Path, base_commit: str, head: str | None, directory: str,
                      platform=None) -> tuple[DecisionPolicy, list[Finding]]:
     """The policy to judge this change by (the base's), plus findings about changes to the policy itself.
@@ -293,6 +302,10 @@ def _policy_findings(root: Path, base_commit: str, head: str | None, directory: 
     base_text = _config_text(root, base_commit, directory)
     head_text = _config_text(root, head, directory)
     base_policy = _parse_policy(base_text)
+    if base_text is None and _base_has_decisions_dir(root, base_commit, directory):
+        # A repository that already records decisions but has no config.yaml is governed by the defaults.
+        # The head's config must not become its own base policy (it could add aliases or loosen rules).
+        base_policy = DecisionPolicy()
     findings: list[Finding] = []
     if head_text is None:
         head_policy: DecisionPolicy | None = DecisionPolicy()     # no file: built-in defaults apply
@@ -303,7 +316,7 @@ def _policy_findings(root: Path, base_commit: str, head: str | None, directory: 
             head_policy = None
             findings.append(Finding("policy_invalid", "error", f"{path} cannot be used: {error}", path=path))
     if base_policy is None:
-        # A new repository, or a base whose settings are unusable: nothing to compare with.
+        # A repository with no .decisions at all, or a base whose settings are unusable: nothing to compare with.
         return head_policy or DecisionPolicy(), findings
     if head_policy is None:
         return base_policy, findings
@@ -655,25 +668,18 @@ def _accepted_content_findings(policy: DecisionPolicy, before: State, after: Sta
                                new_events: list[JournalEvent], directory: str) -> list[Finding]:
     """X1: every decision accepted at the merge-base is compared by CONTENT with head.
 
-    Text changes are always errors (unless the decision was superseded in this change). Every other change
+    Text changes are always errors, even when the decision is superseded in this change (a supersede changes status only). Every other change
     is classified by what it actually does (deprecate, supersede, rescope, confirm, implement) and needs a
     journaled event with the matching action by an actor the BASE policy permits for that effect, whatever
     label the hand-written event claims.
     """
     found: list[Finding] = []
-    new_supersedes = {edge.target_id for edge in after.edges.values()
-                      if edge.relation.value == "supersedes" and edge.edge_id not in before.edges
-                      and after.decisions.get(edge.source_id) is not None
-                      and after.decisions[edge.source_id].status == "accepted"}
     for identifier, previous in before.decisions.items():
         current = after.decisions.get(identifier)
         if previous.status != "accepted" or current is None or previous == current:
             continue
         path = f"{directory}/decisions/{identifier}.md"
         effects, forbidden = _effects(previous, current)
-        if (forbidden and current.status == "superseded" and identifier in new_supersedes
-                and all("text of an accepted" in item for item in forbidden)):
-            forbidden = []                                   # replaced in this change: the rewrite is moot
         if forbidden:
             found.append(Finding(
                 "accepted_content_changed", "error",
@@ -702,6 +708,46 @@ def _accepted_content_findings(policy: DecisionPolicy, before: State, after: Sta
                     f"'{effect}', but no journaled '{labels[0]}' event by an actor the base branch's "
                     f"{CONFIG_FILENAME} permits records it. The effect of the file change is judged, not the "
                     "label on the event.", (identifier,), path))
+    return found
+
+
+def _migrate_findings(policy: DecisionPolicy, new_events: list[JournalEvent], before: State, after: State,
+                      directory: str) -> list[Finding]:
+    """A journaled ``migrate`` event (decigraph migrate) is fine when it only upgrades the schema.
+
+    Pure migration (the record read at the head equals the base's, so text and every other field are unchanged,
+    only the stored schema_version differs): info. A migrate event on a record whose content did change is an error
+    (it cannot launder an edit), and the actor must be one the BASE policy lets change accepted decisions.
+    """
+    migrated: list[str] = []
+    found: list[Finding] = []
+    for event in new_events:
+        if event.action != "migrate":
+            continue
+        for decision_id in event.decision_ids:
+            previous, current = before.decisions.get(decision_id), after.decisions.get(decision_id)
+            title = (current or previous).title if (current or previous) else decision_id
+            path = f"{directory}/decisions/{decision_id}.md"
+            try:
+                policy.check("rescope", event.actor)
+            except PolicyViolation as error:
+                found.append(Finding(
+                    "policy_violation", "error",
+                    f"'{title}': migrate by {event.actor.display()} is not allowed: {error} "
+                    f"(rules from the base branch's {CONFIG_FILENAME})", (decision_id,), path))
+                continue
+            if previous is None or current is None or previous != current:
+                found.append(Finding(
+                    "migrate_not_pure", "error",
+                    f"'{title}': a migrate event is recorded, but the record's content changed. Migration may only "
+                    "change the schema version, never the text or any other field.", (decision_id,), path))
+            else:
+                migrated.append(decision_id)
+    if migrated:
+        found.append(Finding(
+            "schema_migrated", "info",
+            f"{len(migrated)} decision file(s) were migrated to a newer schema version; content is unchanged.",
+            tuple(sorted(set(migrated)))))
     return found
 
 
@@ -840,6 +886,7 @@ def review(root: str | Path, base: str, head: str | None = None, *, directory: s
     _flag_removed_conflicts(report, before, after, policy, new_events)
     report.findings.extend(_accepted_content_findings(policy, before, after, new_events, directory))
     report.findings.extend(_approval_binding_findings(before, after, directory))
+    report.findings.extend(_migrate_findings(policy, new_events, before, after, directory))
     report.findings.extend(_rename_findings(root, base_commit, head, after))
     report.findings.extend(_supersede_scope_findings(report, after))
     report.findings.extend(Finding(item.code, item.level, item.message, item.decision_ids)

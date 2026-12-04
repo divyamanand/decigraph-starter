@@ -1,0 +1,30 @@
+{
+  "action": "propose",
+  "actor": {
+    "id": "wave6",
+    "kind": "agent",
+    "name": null,
+    "on_behalf_of": "noreply@anthropic.com"
+  },
+  "changes": [
+    {
+      "after_hash": "sha256:def691bb7a4e66a2159a21192cf95d027ceac34d5f23b9ff8e6f012816a28395",
+      "after_revision": 1,
+      "after_status": "proposed",
+      "before_revision": null,
+      "before_status": null,
+      "change": "created",
+      "kind": "decision",
+      "record_id": "dec_ffabdc3b799742ebb1df065121571431"
+    }
+  ],
+  "decision_ids": [
+    "dec_ffabdc3b799742ebb1df065121571431"
+  ],
+  "edge_ids": [],
+  "event_id": "evt_05dcf056556d405eb4000c93e72ad75e",
+  "note": "",
+  "prev_hash": null,
+  "schema_version": "1.1",
+  "timestamp": "2026-12-04T19:59:24.497943Z"
+}

@@ -12,6 +12,14 @@ from decigraph.service import Actor, DecisionService
 from decigraph.service import unit_of_work
 
 
+@pytest.fixture(autouse=True)
+def person(monkeypatch):
+    """migrate journals its work as the person running it (an agent may not change accepted decisions)."""
+    for name in ("DECIGRAPH_AGENT", "CLAUDECODE", "CURSOR_AGENT"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("DECIGRAPH_ACTOR", "human:asha")
+
+
 @pytest.fixture
 def repo(tmp_path, make_decision):
     """A repository with three decisions and a journal."""
@@ -54,7 +62,11 @@ def test_migrates_old_files_and_preserves_content(repo):
         text = (decisions_dir(root) / f"{i}.md").read_text(encoding="utf-8")
         assert "schema_version: '1.4'" in text
         assert parse_markdown(text) == before[i]          # every field identical, incl. revision and timestamps
-    assert journal_files(root) == journal                 # journal never touched, no event added
+    after = journal_files(root)
+    assert {n: b for n, b in after.items() if n in journal} == journal       # existing events never touched
+    added = [json.loads(b) for n, b in after.items() if n not in journal]
+    assert sorted(e["decision_ids"][0] for e in added) == sorted(ids[:2])    # one journaled migrate event each
+    assert {e["action"] for e in added} == {"migrate"}
     assert stray_files(root) == []
 
 
