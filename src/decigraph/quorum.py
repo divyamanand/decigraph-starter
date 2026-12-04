@@ -126,6 +126,33 @@ def required_history(root: str | Path, directory: str = ".decisions", ref: str =
     return required_at
 
 
+def policy_history(root: str | Path, directory: str = ".decisions", ref: str = "HEAD") -> Callable[[datetime], DecisionPolicy | None]:
+    """A function: moment -> the committed ``config.yaml`` policy in force then, or None when no committed version is
+    that old (or there is no usable history). Used to judge an old approval by the rules of its day (H53)."""
+    versions: list[tuple[datetime, DecisionPolicy]] = []
+    try:
+        top = gitio.run(root, "rev-parse", "--show-prefix").strip()
+        path = f"{top}{directory.strip('/')}/config.yaml"
+        for line in gitio.run(root, "log", "--format=%H %aI", ref, "--", path).splitlines():
+            commit, _, stamp = line.partition(" ")
+            try:
+                when = datetime.fromisoformat(stamp)
+                found = DecisionPolicy.parse(gitio.run(root, "show", f"{commit}:{path}"))
+            except Exception:
+                continue
+            versions.append((when if when.tzinfo else when.replace(tzinfo=timezone.utc), found))
+    except gitio.GitError:
+        versions = []
+    versions.reverse()
+    versions.sort(key=lambda item: item[0])
+
+    def policy_at(moment: datetime) -> DecisionPolicy | None:
+        moment = moment if moment.tzinfo else moment.replace(tzinfo=timezone.utc)
+        known = [found for when, found in versions if when <= moment]
+        return known[-1] if known else None
+    return policy_at
+
+
 def check_accepted(decisions: dict[str, Decision], events: list[JournalEvent],
                    policy: DecisionPolicy, *, required_at: Callable[[datetime], int] | None = None,
                    strict: frozenset[str] | set[str] = frozenset(),

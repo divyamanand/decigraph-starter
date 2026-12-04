@@ -241,7 +241,7 @@ def cmd_commit(args: argparse.Namespace) -> None:
     service = open_service(args)
     try:
         data = commit_helper.run(service.repository_root, service.policy(), final_message=args.final_message,
-                                 dry_run=args.dry_run)
+                                 dry_run=args.dry_run, as_me=args.as_me, paths=args.path)
     except commit_helper.CommitRefused as error:
         raise CliError(str(error)) from None
     emit(args, data, commit_helper.to_text(data))
@@ -622,6 +622,7 @@ def cmd_validate(args: argparse.Namespace) -> None:
     integrity.issues.extend(verify_module.edge_issues(
         state.edges, state.edge_hashes, state.hashed_events(),
         {identifier: item.title for identifier, item in state.decisions.items()}))
+    integrity.issues.extend(review_module.replay_issues(service.repository_root, DIRECTORY, state, service.policy()))
     # One tally over everything printed, integrity and quorum errors included.
     levels = [item.severity for item in shown] + [issue.level for issue in integrity.issues]
     tally = {level: levels.count(level) for level in ("error", "warning", "info")}
@@ -936,6 +937,11 @@ def build_parser() -> argparse.ArgumentParser:
     sub = add("commit", cmd_commit, "Commit uncommitted journal events one commit per person, authored by that person")
     sub.add_argument("--final-message", "-m", metavar="MSG",
                      help="also commit all other changes in one final commit (as you) with this message; without it they are left alone")
+    sub.add_argument("--path", action="append", metavar="PATH",
+                     help="include this file or folder (also if untracked) in the final commit; repeatable. Without it the "
+                          "final commit holds only tracked changes, and untracked files outside .decisions/ are listed and left alone")
+    sub.add_argument("--as-me", action="store_true",
+                     help="with require_signed_commits + signing_keys: commit events that all belong to you (the current signer)")
     sub.add_argument("--dry-run", action="store_true", help="show the commits that would be made; write nothing")
 
     sub = add("propose", cmd_propose, "Propose a new decision")

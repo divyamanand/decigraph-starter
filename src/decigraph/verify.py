@@ -571,6 +571,18 @@ def edge_issues(edges: dict, edge_hashes: dict[str, str], events: list[HashedEve
                 if change.change != "deleted":
                     writers.setdefault(change.record_id, set()).add(item.event.actor.label())
     issues: list[Issue] = []
+    if only is None:
+        # Whole tree (no base): an edge the journal says exists (its newest event is not a delete) but has no file was
+        # deleted by hand. Review has a base to compare with; this is what verify can say without one.
+        for edge_id, item in sorted(index.items()):
+            change = edge_change(item.event, edge_id)
+            if edge_id not in edges and change is not None and change.change != "deleted":
+                issues.append(Issue(
+                    "edge_file_missing", "error",
+                    f"Edge {edge_id} is in the journal (event {item.event.event_id}, {item.event.action} by "
+                    f"{item.event.actor.display()}) but its file is gone and no later event deletes it. Links are removed "
+                    "with `decigraph unlink`; a hand-deleted edge file can hide a conflicts_with link.",
+                    tuple(item.event.decision_ids[:2]), f".decisions/graph/edges/{edge_id}.json"))
     for edge_id, edge in sorted(edges.items()):
         if only is not None and edge_id not in only:
             continue

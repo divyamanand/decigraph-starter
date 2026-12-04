@@ -9,6 +9,16 @@ change is defined in [docs/semver-policy.md](docs/semver-policy.md).
 ## [Unreleased]
 
 ### Added
+- H52: `decigraph commit` refuses under `require_signed_commits` with `signing_keys` (its per-person commits are signed by
+  the committer, so review judges them `signer_mismatch`), explains the supported routes (each person signs their own
+  commits; a signing bot under `trusted_committers`), and offers `--as-me` for events that all belong to you. `doctor`
+  warns when signing is required and the helper is in use. The final commit no longer sweeps in untracked files outside
+  `.decisions/` (they are listed as left alone; `--path` names files to include), and author names come from git history.
+- H53: whole-tree `verify` / `validate` report `edge_file_missing` (a journaled edge whose file was deleted by hand) and
+  replay every journaled deciding event against `approvers`, `path_approvers` and self-approval by principal (a second
+  agent id of the proposer), using the committed `config.yaml` of the event's day (error) or the current one (warning;
+  self-approval stays an error). `review` reports `governance_file_removed` (error) when a pull request removes the
+  CODEOWNERS entry for `.decisions/`, the workflow that runs `decigraph review`, or the `identities` map.
 - Contradiction detection (H40): about 35 new lexicon categories and rule-based negation handling (TLS library, libc, argument parser, async runtime, tuner, markup, docs generator, error format, snapshot semantics, region, CI service, purpose clauses, "without", "remove retries", counts and schedules as numbers), ADR boilerplate ignored, three round-5 false positives fixed. On the author-written corpus (290 contradicting, 408 consistent pairs) 264 of 290 are flagged with 0 false positives; the one never-tuned batch scores 75%, so expect 50-75% on real decisions.
 - `decigraph commit [--final-message MSG] [--dry-run]` (H47): commits uncommitted journal events one commit per person
   (author set from the event's person via `GIT_AUTHOR_NAME`/`GIT_AUTHOR_EMAIL`, committer stays you), refusing when a

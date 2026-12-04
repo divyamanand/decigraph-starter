@@ -54,7 +54,7 @@ def shared_checkout(git_repo):
 
 def test_commit_splits_events_into_one_commit_per_person(cli):
     shared_checkout(cli.repo)
-    out = cli("commit", "--final-message", "app code")
+    out = cli("commit", "--final-message", "app code", "--path", "app.py")
     log = git(cli.repo, "log", "--format=%an <%ae> | %cn <%ce> | %s", "-4").splitlines()
     assert log[0].startswith("Asha Rao <asha@example.com> | Asha Rao <asha@example.com> | app code")
     authors = {line.split(" | ")[0] for line in log[1:3]}
@@ -71,7 +71,7 @@ def test_non_decision_changes_wait_for_the_named_final_commit(cli):
     shared_checkout(cli.repo)
     cli("commit")
     assert "app.py" in git(cli.repo, "status", "--porcelain")
-    cli("commit", "--final-message", "add app")
+    cli("commit", "--final-message", "add app", "--path", "app.py")
     assert git(cli.repo, "status", "--porcelain").strip() == ""
 
 

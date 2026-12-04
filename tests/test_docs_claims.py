@@ -397,6 +397,21 @@ def workflow_edit(repo):
     return observe(repo)
 
 
+def governance_file_removed(repo):
+    """The pull request deletes the workflow that runs `decigraph review` and drops the CODEOWNERS entry for .decisions/."""
+    workflows = repo / ".github" / "workflows"
+    workflows.mkdir(parents=True)
+    (workflows / "decisions.yml").write_text(
+        "name: Decision review\non: pull_request\njobs:\n  r:\n    runs-on: ubuntu-latest\n"
+        "    steps:\n      - run: decigraph review --base origin/main\n", encoding="utf-8")
+    (repo / ".github" / "CODEOWNERS").write_text("/.decisions/ @owners\n/.github/ @owners\n", encoding="utf-8")
+    start(repo)
+    (workflows / "decisions.yml").unlink()
+    (repo / ".github" / "CODEOWNERS").write_text("/.github/ @owners\n", encoding="utf-8")
+    commit(repo, "remove the gate")
+    return observe(repo)
+
+
 def correct_meaning_flip(repo):
     """`correct` flips one word of the rationale ("Mature" -> "Immature"); a second approver then signs it."""
     service, accepted, _ = start(repo, config="approvers: [asha@example.com, cara@example.com]\n")
@@ -534,6 +549,7 @@ SCENARIOS = {
     "second-agent-id": second_agent_id,
     "base-config-invalid": base_config_invalid,
     "workflow-edit": workflow_edit,
+    "governance-file-removed": governance_file_removed,
     "correct-meaning-flip": correct_meaning_flip,
     "correct-one-approver": correct_one_approver,
     "edge-hand-added": edge_hand_added,
