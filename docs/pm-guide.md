@@ -55,6 +55,8 @@ decigraph correct dec_3fa9c1d2 --field summary --value "Orders live in PostgreSQ
 
 Fields are `title`, `summary`, `rationale`, `context`. It is journaled, and approvals given for the old wording are re-collected (with one required approval you become the approval; with more, the decision goes back to proposed until the others approve). To change what was decided, use `decigraph supersede` instead.
 
+Who may run it: a **person** (never an agent, and there is no MCP tool for it) who is listed under `approvers` in `.decisions/config.yaml`, and, when the policy has `path_approvers`, who is listed for every rule that covers the decision's scope. It is refused for a decision that is not accepted (use `amend` for a proposal), and the person who proposed it may not correct it if `allow_self_approval` is false. In a pull request, review accepts a changed accepted text only when `correct` events by people allowed to decide lead from the base text to the new text; a plain file edit stays `accepted_content_changed`. A refusal names the rule and the fix.
+
 ## 6. What fails the check, and why
 
 | You see | Meaning | What to do |
@@ -80,3 +82,5 @@ Run the same check before you push: `decigraph review --base main --head HEAD` (
 - **A decision touching two rules with no common approver.** Narrow its scope to one area, or add a shared approver to both rules.
 
 Everything that adds approvers goes through a pull request approved by a CODEOWNER: it is how the project keeps its owners honest.
+
+**CODEOWNERS with a team.** If `.github/CODEOWNERS` names `@your-org/decision-owners` (a team) rather than people, the check has to ask GitHub who is in that team, and the default `GITHUB_TOKEN` of a workflow cannot read teams. Without a token that can (a fine-grained token or GitHub App token with read access to organisation members, passed to the Action as `github-token`), the check fails closed with `team_unresolved` and the owner approval is not counted. Either supply that token, or list the people individually in CODEOWNERS for `/.decisions/`. `decigraph doctor` does not test the token.

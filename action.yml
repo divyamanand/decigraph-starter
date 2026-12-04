@@ -22,6 +22,10 @@ inputs:
     description: Python used to run DeciGraph.
     required: false
     default: "3.12"
+  signing-keys-dir:
+    description: "Directory in the BASE branch that holds the signers' exported public keys (*.asc). When set, they are imported and trusted before the review so require_signed_commits can pass on this runner (read from the base ref, never from the pull request). Typical value: .decisions/keys. See docs/ci-signing.md."
+    required: false
+    default: ""
   github-token:
     description: Token used to post the comment. Needs pull-requests write permission.
     required: false
@@ -51,6 +55,7 @@ runs:
         PR_BASE: ${{ github.base_ref }}
         DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         FAIL_ON: ${{ inputs.fail-on }}
+        SIGNING_KEYS_DIR: ${{ inputs.signing-keys-dir }}
         # Read by `decigraph review` from the environment; only used when the base policy sets verify_approvals.
         GITHUB_TOKEN: ${{ inputs.github-token }}
         EVENT_NAME: ${{ github.event_name }}
@@ -69,6 +74,10 @@ runs:
             || git fetch --no-tags --quiet --depth=1 origin "+refs/heads/$base:refs/remotes/origin/$base"
         else
           git fetch --no-tags --quiet origin "+refs/heads/$base:refs/remotes/origin/$base"
+        fi
+        # Signed-commit policies: import and trust the public keys the base branch lists (stock runners have none).
+        if [ -n "$SIGNING_KEYS_DIR" ]; then
+          bash "$GITHUB_ACTION_PATH/scripts/import-signing-keys.sh" "origin/$base" "$SIGNING_KEYS_DIR"
         fi
         # Pull request events only: hand over the PR so approvals can be checked against GitHub reviews.
         # The CLI ignores these unless the base branch's policy has verify_approvals: true. The reviewed

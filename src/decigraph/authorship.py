@@ -168,6 +168,16 @@ NEXT_STEPS = (
 )
 
 
+SIGNER_NEXT_STEPS = (
+    " What to do: (1) the author rebased, amended or cherry-picked and a different key signed: have the AUTHOR "
+    "re-sign each commit with their own key (`git rebase --exec 'git commit --amend --no-edit -S' <base>` then "
+    "force-push); a maintainer's rebase signs with the maintainer's key and cannot fix it; (2) the commit was made "
+    "or merged in GitHub's web UI (GitHub's web-flow key signed it): redo the change locally with your own key, or "
+    "have an owner add GitHub's key to that author's signing_keys in a policy-only pull request; (3) it is the "
+    "author's own second key: add it to signing_keys on the base branch. See docs/ci-signing.md."
+)
+
+
 def _window_side(event: JournalEvent, commit: AddingCommit) -> str | None:
     """'before' or 'after' when the event is dated more than a day outside the commit's dates, else None."""
     times = [t for t in (commit.author_time, commit.committer_time) if t]
@@ -217,6 +227,16 @@ def skew_context(root: str | Path, base_commit: str, base_events: list, new_even
 
 def _primaries(events) -> tuple[str, ...]:
     return tuple(dict.fromkeys(i for event in events for i in event.decision_ids[:1]))
+
+
+def unchecked_hint(why: str) -> str:
+    """What to do about an event that could not be attributed, by the reason it could not."""
+    if "no person it acts for" in why:
+        return ("The actor (a bot or an agent without a git identity) names no person, so there is nobody to check "
+                "the commit author against. Run it as a person (`DECIGRAPH_ACTOR=human:<e-mail>`, or set "
+                "`git config user.email` for the agent so it acts on behalf of that user), or commit its events "
+                "from a `trusted_committers` bot with `require_signed_commits`. Fetching more history does not help.")
+    return "Fetch full history (fetch-depth: 0) so every event can be attributed."
 
 
 def check_authorship(root: str | Path, base_commit: str, head: str | None, directory: str,
@@ -289,8 +309,7 @@ def check_authorship(root: str | Path, base_commit: str, head: str | None, direc
                         "signer_mismatch", "error",
                         f"Commit {label} by {commit.author_email} is signed by "
                         f"{', '.join(sorted(signer)) or 'an unknown key'}, but {why}. A good signature by someone "
-                        "else's key does not make the commit the author's. Sign with the author's own key, or fix "
-                        "signing_keys on the base branch.",
+                        "else's key does not make the commit the author's." + SIGNER_NEXT_STEPS,
                         _primaries(event for event, _ in group)))
         sides = {event.event_id: _window_side(event, commit) for event, _ in group}
         # An event dated early but after the chain it extends and after the base commit is just work committed
@@ -352,8 +371,7 @@ def check_authorship(root: str | Path, base_commit: str, head: str | None, direc
         findings.append(Finding(
             "actor_unchecked", "warning",
             f"{len(events)} journal event(s) ({names}) could not be tied to a commit author: {why}. "
-            "Fetch full history (fetch-depth: 0) so every event can be attributed.",
-            _primaries(events)))
+            + unchecked_hint(why), _primaries(events)))
     return findings
 
 

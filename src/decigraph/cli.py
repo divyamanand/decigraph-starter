@@ -526,7 +526,19 @@ def cmd_repair(args: argparse.Namespace) -> None:
     if not items:
         dropped = repair_module.dropped_in_tree(root, DIRECTORY)
         data["dropped"] = dropped
-        emit(args, data, "\n".join([*dropped, "Nothing to repair: every decision file matches its newest journal event."]))
+        forked = [issue for issue in review_module.verify_worktree(root, DIRECTORY).issues if issue.code == "chain_forked"]
+        data["chain_forked"] = len(forked)
+        message = "Nothing to repair: every decision file matches its newest journal event."
+        if forked and getattr(args, "acknowledge", False):
+            message += (f" {len(forked)} chain_forked note(s) stay (info): --acknowledge settles a merge only where the "
+                        "branches left different files to choose between; here both ended on the same file, so there "
+                        "is nothing to re-link. chain_forked is informational and does not fail review or verify.")
+        elif forked:
+            message += (f" {len(forked)} chain_forked note(s) (info) are still shown; run `decigraph repair "
+                        "--acknowledge` to record merges that need no repair as settled.")
+        elif getattr(args, "acknowledge", False):
+            message += " No chain_forked note is open: every merged fork is settled."
+        emit(args, data, "\n".join([*dropped, message]))
         return
     data["dropped"] = [line for item in items for line in item.dropped]
     lines = [repair_module.describe(item) for item in items]

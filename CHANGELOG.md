@@ -20,6 +20,18 @@ change is defined in [docs/semver-policy.md](docs/semver-policy.md).
   (`grandfathered` in the `validate` quorum summary). Decisions accepted by the change under review use the current number.
 - Clock skew (H31): new `clock_skew_tolerance_minutes` policy setting (default 5). An event dated up to that many
   minutes before the event it follows is info (`event_clock_skew`); beyond it `event_out_of_order` / `chain_broken` remain errors.
+- Signed commits on CI (Z4, H27/H28/H36): `decigraph doctor` inspects `require_signed_commits`, `signing_keys`,
+  approvers without a key, `trusted_committers` (warned as only an e-mail string unless signing is required) and
+  what git reports for the signature of `HEAD` with the fix for `E`/`U`/`N`. New Action input `signing-keys-dir` and
+  `scripts/import-signing-keys.sh` import and trust the public keys of the base branch on a stock runner; tested end to
+  end with real GnuPG. `signer_mismatch` now gives next steps. New `docs/ci-signing.md`: CI recipe, honest rebase and
+  GitHub web-flow re-sign remedy, `merge_group`, squash and noreply-author recipes.
+- Messages and docs (Z9, H37): `unlink` of a conflict between accepted decisions prints what review will say;
+  `repair --acknowledge` says that `chain_forked` stays (and why) or that every fork is settled; hand-edit errors name
+  `decigraph correct`, `supersede`, `amend` and say `repair` is for merges only; a path plus an unmapped component under
+  `path_approvers` gets an accurate refusal; the review "By" column lists every actor (or says no event explains the
+  change); `actor_unchecked` for an actor with no person no longer tells you to fetch history; pm-guide covers
+  CODEOWNERS teams (token) and who may `correct`. MCP deliberately has no `correct_decision` tool (a person's action).
 - Authorship (breaking for squash/pair workflows): `review` judges every new journal event on its own. An event by a
   person other than the commit author is an `actor_commit_mismatch` error, even when all people are mapped, unless the
   commit is by a `trusted_committers` entry, `verify_approvals` confirmed that person's GitHub approval, or the commit is

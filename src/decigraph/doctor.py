@@ -71,6 +71,73 @@ def _workflow_warnings(root: Path, owners: codeowners.CodeOwners) -> list[str]:
     return warnings
 
 
+_HEAD_SIGNATURE_HINTS = {
+    "G": "HEAD commit has a good signature (git trusts the key).",
+    "N": "HEAD commit is not signed. Sign commits that add journal events (git commit -S, or commit.gpgsign true).",
+    "E": ("HEAD commit's signature cannot be checked: git has no public key for it (or gpg is missing). On a CI "
+          "runner import the signers' public keys from the base branch: Action input signing-keys-dir, or "
+          "scripts/import-signing-keys.sh (docs/ci-signing.md)."),
+    "U": ("HEAD commit is signed by a key that is not trusted (git reports U; only G counts). Give the imported key "
+          "ownertrust (gpg --import-ownertrust, 'FINGERPRINT:6:'); scripts/import-signing-keys.sh does it."),
+    "B": "HEAD commit has a BAD signature: the commit was altered after signing, or the signature is forged.",
+    "X": "HEAD commit's signature has expired.", "Y": "HEAD commit was signed with a key that has expired.",
+    "R": "HEAD commit was signed with a revoked key.",
+}
+
+
+def _signing(root: Path, policy) -> tuple[dict, list[str]]:
+    """What the signing settings are, what they leave open, and (when signing is required) what git says about HEAD."""
+    required = bool(policy.require_signed_commits)
+    keyed = set(policy.signing_keys)
+    info = {"require_signed_commits": required, "signing_keys": sorted(keyed),
+            "trusted_committers": list(policy.trusted_committers), "head_signature": None}
+    warnings: list[str] = []
+    if policy.trusted_committers and not required:
+        warnings.append(
+            "trusted_committers (" + ", ".join(policy.trusted_committers) + ") is only an e-mail string unless "
+            "signing is required: anyone can set git config user.email to it and then carry events of any person. "
+            "Turn on require_signed_commits (and signing_keys) so a trusted entry also needs a good signature.")
+    if required:
+        if not policy.signing_keys:
+            warnings.append(
+                "require_signed_commits is on but signing_keys is empty: any good signature counts, by whichever "
+                "key, so a commit signed with one person's key can still carry another person's events. Map each "
+                "person's key fingerprint under signing_keys (see docs/ci-signing.md).")
+        else:
+            decisive = sorted({*policy.approvers, *policy.lead_approvers} - keyed)
+            if decisive:
+                warnings.append(
+                    "signing_keys lists no key for " + ", ".join(f"{who} (no signing key)" for who in decisive)
+                    + ": their commits fail with signer_mismatch.")
+            if policy.trusted_committers:
+                warnings.append(
+                    "trusted_committers skip the signing_keys check (their commits still need a good signature, "
+                    "by any trusted key): " + ", ".join(policy.trusted_committers) + ".")
+        try:
+            status = gitio.run(root, "log", "-1", "--format=%G?", "HEAD").strip() or "N"
+        except gitio.GitError:
+            status = None
+        info["head_signature"] = status
+        if status == "G":
+            info["head_note"] = _HEAD_SIGNATURE_HINTS["G"]
+        elif status is not None:
+            warnings.append(_HEAD_SIGNATURE_HINTS.get(status, f"git reports signature status {status!r} for HEAD."))
+    return info, warnings
+
+
+def _signing_lines(signing: dict) -> list[str]:
+    if not signing:
+        return []
+    required = signing["require_signed_commits"]
+    lines = [f"require_signed_commits: {str(required).lower()}"
+             + ("" if required else "  (commit authorship is advisory; see docs/ci-signing.md)")]
+    if required:
+        lines.append("signing_keys for: " + (", ".join(signing["signing_keys"]) or "nobody (the signer is not bound to the author)"))
+        if signing.get("head_note"):
+            lines.append(signing["head_note"])
+    return lines
+
+
 def inspect(root: Path, verify_approvals: bool, policy=None, decisions=None) -> dict:
     owners = codeowners.load(root)
     covered = owners.status == "present" and bool(owners.owners_for(codeowners.DECISIONS_DIR))
@@ -79,7 +146,10 @@ def inspect(root: Path, verify_approvals: bool, policy=None, decisions=None) -> 
     except gitio.GitError:
         shallow = None
     warnings = _workflow_warnings(Path(root), owners)
+    signing: dict = {}
     if policy is not None:
+        signing, signing_warnings = _signing(Path(root), policy)
+        warnings += signing_warnings
         warnings += policy.config_warnings() + reachability.policy_problems(policy)
         warnings += [text for _, text in reachability.decision_problems(policy, list(decisions or []))]
     return {
@@ -88,6 +158,7 @@ def inspect(root: Path, verify_approvals: bool, policy=None, decisions=None) -> 
         "verify_approvals": verify_approvals,
         "recommended_fail_on": "tamper",
         "shallow_clone": shallow,
+        "signing": signing,
         "version": __version__,
         "editable_install": _editable(),
         "warnings": warnings,
@@ -100,6 +171,7 @@ def to_text(data: dict) -> str:
         + (f" ({data['codeowners_source']})" if data["codeowners_source"] and data["codeowners"] == "present" else ""),
         f"verify_approvals in .decisions/config.yaml: {str(data['verify_approvals']).lower()}"
         + ("" if data["verify_approvals"] else "  (approvals are not checked against GitHub)"),
+        *_signing_lines(data.get("signing") or {}),
         "Recommended fail-on for the Action: tamper (errors plus tampering warnings; the Action default)",
         "This clone is shallow: " + {True: "yes (review needs full history; the Action fetches it)",
                              False: "no", None: "unknown"}[data["shallow_clone"]],

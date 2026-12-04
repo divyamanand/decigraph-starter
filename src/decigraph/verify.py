@@ -274,13 +274,19 @@ def is_forked(events: list[HashedEvent], decision_id: str) -> bool:
     return len(leaf_hashes(events, decision_id)) >= 2
 
 
+HAND_EDIT_HELP = (
+    " To fix it: restore the file from Git and make the change through decigraph: `decigraph correct` for a typo or "
+    "wording fix of an accepted decision, `decigraph supersede` to change what was decided, `decigraph amend` for a "
+    "proposal. `decigraph repair` is only for re-linking a merge of two branches; it refuses a hand edit.")
+
+
 def mismatch_message(title: str, forked: bool) -> str:
     if forked:
         return (f"'{title}' does not match its journal: the file differs from what the newest event recorded, and the "
                 "journal for this decision has a fork (chain_forked), so this looks like a merge: run "
                 "`decigraph repair --dry-run` to see what it would record.")
     return (f"'{title}' does not match its journal: the file differs from what the newest event recorded. "
-            "It was edited by hand, or the journal was altered.")
+            "It was edited by hand, or the journal was altered." + HAND_EDIT_HELP)
 
 
 # Events that change what the decision says or carries; a dropped accept/reject is a choice repair asks a person about.

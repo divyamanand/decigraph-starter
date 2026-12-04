@@ -711,14 +711,15 @@ def _record_findings(identifier: str, decision: Decision, previous: Decision | N
         return [Finding(
             "unjournaled_change", "error",
             f"'{decision.title}' was changed without a journal entry, so there is no record of who did it. "
-            "Change decisions through decigraph, not by editing the files.", (identifier,), path)]
+            "Change decisions through decigraph, not by editing the files." + verify.HAND_EDIT_HELP, (identifier,), path)]
     found: list[Finding] = []
     pool = all_events if all_events is not None else new_events
     if status == "mismatch":
         found.append(Finding("hash_mismatch", "error",
                              verify.mismatch_message(decision.title, verify.is_forked(pool, identifier))
                              + ("" if verify.is_forked(pool, identifier)
-                                else " Change decisions through decigraph, not by editing the files."),
+                                else " Change decisions through decigraph, not by editing the files."
+                                     + verify.HAND_EDIT_HELP),
                              (identifier,), path))
     if status in ("ok", "mismatch"):
         group = (groups if groups is not None else verify.group_by_primary(pool)).get(identifier, [])
@@ -831,7 +832,8 @@ def _accepted_content_findings(policy: DecisionPolicy, before: State, after: Sta
                 "accepted_content_changed", "error",
                 f"'{previous.title}' was accepted at the base, but this change alters " + "; ".join(forbidden)
                 + ". Accepted decisions are fixed: supersede them instead of editing them, whatever the "
-                  "journal says.", (identifier,), path))
+                  "journal says. For a typo or wording fix a person who may decide on it can run "
+                  "`decigraph correct`.", (identifier,), path))
         for effect in sorted(effects):
             labels = _EFFECT_ACTIONS[effect]
             ok = False
@@ -984,10 +986,12 @@ def review(root: str | Path, base: str, head: str | None = None, *, directory: s
     new_hashed = [item for item in after.hashed_events() if item.event.event_id not in old_event_ids]
 
     def last_actor(decision_id: str) -> str:
-        for event in reversed(new_events):
-            if decision_id in event.decision_ids:
-                return event.actor.display()
-        return "unknown"
+        """Everyone who wrote a new journal event about the decision, first to last (the proposer first)."""
+        names = list(dict.fromkeys(event.actor.display() for event in sorted(new_events, key=lambda e: (e.timestamp, e.event_id))
+                                   if decision_id in event.decision_ids))
+        if not names:
+            return "no journal event"
+        return ", ".join(names[:3]) + (f" and {len(names) - 3} more" if len(names) > 3 else "")
 
     policy, policy_findings = _policy_findings(root, base_commit, head, directory, platform)
     report.findings.extend(policy_findings)
@@ -1055,7 +1059,7 @@ def review(root: str | Path, base: str, head: str | None = None, *, directory: s
             after.decision_hashes.get(identifier), directory, all_after, changed, groups))
     for identifier, decision in before.decisions.items():
         if identifier not in after.decisions:
-            report.changes.append(DecisionChange(decision, "removed", decision.status, None, "unknown"))
+            report.changes.append(DecisionChange(decision, "removed", decision.status, None, "not recorded"))
             accepted_at_base = decision.status == "accepted"
             report.findings.append(Finding(
                 "decision_removed", "error",
