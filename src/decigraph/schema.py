@@ -18,6 +18,21 @@ from decigraph import paths as _scope_paths
 SCHEMA_VERSION = "1.3"
 # Older versions that can still be read; they are upgraded to SCHEMA_VERSION in memory.
 READABLE_SCHEMA_VERSIONS = frozenset({"1.1", "1.2", "1.3"})
+
+
+def version_tuple(value: object) -> tuple[int, ...] | None:
+    """"1.3" -> (1, 3); None when the value is not a dotted number."""
+    if not isinstance(value, str) or not re.fullmatch(r"\d+(\.\d+)*", value.strip()):
+        return None
+    return tuple(int(part) for part in value.strip().split("."))
+
+
+def is_newer_schema(value: object) -> bool:
+    """True for a well-formed version above SCHEMA_VERSION, i.e. written by a newer decigraph."""
+    found = version_tuple(value)
+    return found is not None and found > version_tuple(SCHEMA_VERSION)
+
+
 DECISION_ID_PATTERN = re.compile(r"^dec_[0-9a-f]{32}$")
 
 
