@@ -13,3 +13,4 @@
 - B4: CODEOWNERS team entries (@org/team) cannot be expanded and fail closed; document (G1).
 - Builders sharing one editable install can pollute subprocess tests; run `pip install -e .` from the main checkout before each integration run (verified each time).
 - doctor.py coverage 85% (target 90% on new modules): add tests for the CODEOWNERS-absent and shallow-clone branches (G6).
+- README/action pins use owner Hemlata009 (pre-existing placeholder); confirm real repo owner (git remote is divyamanand/decigraph-starter) before release. Action pins are tags not SHAs.
