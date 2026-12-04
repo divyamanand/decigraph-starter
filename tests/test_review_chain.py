@@ -12,9 +12,12 @@ ASHA = Actor.human("asha@example.com", name="Asha Rao")
 BEN = Actor.human("ben@example.com", name="Ben Okoro")
 
 
-def commit(repo, message="change"):
+BEN_GIT = ("Ben Okoro", "ben@example.com")     # events by Ben must be committed by Ben (A7)
+
+
+def commit(repo, message="change", author=None):
     git(repo, "add", "-A")
-    git(repo, "commit", "-q", "--allow-empty", "-m", message)
+    git(repo, "commit", "-q", "--allow-empty", "-m", message, author=author)
 
 
 def chain_findings(report):
@@ -100,7 +103,7 @@ def test_merge_fork_is_a_warning_not_an_error(project):
     git(repo, "checkout", "-q", "main")
     git(repo, "checkout", "-q", "-b", "branch-b")
     DecisionService(repo).comment(pg.id, actor=BEN, text="from b")
-    commit(repo, "b")
+    commit(repo, "b", author=BEN_GIT)
     git(repo, "checkout", "-q", "branch-a")
     git(repo, "merge", "-q", "branch-b", "-m", "merge")
     report = review.review(repo, "main", "HEAD")

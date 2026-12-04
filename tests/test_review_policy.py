@@ -15,9 +15,9 @@ STRICT = ("allow_agent_accept: false\nrequired_approvals: 2\n"
           f"approvers: {APPROVERS}\nallow_self_approval: false\nverify_approvals: true\n")
 
 
-def commit(repo, message="change"):
+def commit(repo, message="change", author=None):
     git(repo, "add", "-A")
-    git(repo, "commit", "-q", "--allow-empty", "-m", message)
+    git(repo, "commit", "-q", "--allow-empty", "-m", message, author=author)
 
 
 def write_config(repo, text):
@@ -142,9 +142,11 @@ def test_quorum_and_self_approval_come_from_the_base_not_the_branch(strict):
 def test_a_change_that_follows_the_base_policy_has_no_violation(strict):
     repo, service = strict
     d = service.propose(Decision(title="Use Redis", summary="S"), actor=CARA).decisions[0]
+    commit(repo, "cara", author=("Cara Diaz", "cara@example.com"))
     service.approve(d.id, actor=ASHA)
+    commit(repo, "asha")
     service.approve(d.id, actor=BEN)
-    commit(repo)
+    commit(repo, "ben", author=("Ben Okoro", "ben@example.com"))
     assert review.review(repo, "main", "HEAD").findings == []
 
 

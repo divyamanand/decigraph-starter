@@ -14,9 +14,12 @@ def accepted(service, title, actor=ASHA, **scope):
     return service.accept(d.id, actor=actor).decisions[0]
 
 
-def commit(repo, message="change"):
+BEN_GIT = ("Ben Okoro", "ben@example.com")     # events by Ben must be committed by Ben (A7)
+
+
+def commit(repo, message="change", author=None):
     git(repo, "add", "-A")
-    git(repo, "commit", "-q", "--allow-empty", "-m", message)
+    git(repo, "commit", "-q", "--allow-empty", "-m", message, author=author)
 
 
 @pytest.fixture
@@ -51,7 +54,7 @@ def test_new_conflict_between_accepted_decisions_fails_the_review(project):
     repo, service, pg, rest = project
     mongo = accepted(service, "Use MongoDB for orders", actor=BEN, paths=["src/db"])
     service.link(mongo.id, "conflicts_with", pg.id, actor=BEN, note="two stores for the same data")
-    commit(repo, "Add MongoDB decision")
+    commit(repo, "Add MongoDB decision", author=BEN_GIT)
     report = review.review(repo, "main", "HEAD")
     conflict = next(f for f in report.findings if f.level == "conflict")
     assert conflict.code == "accepted_decisions_conflict" and conflict.new
@@ -80,7 +83,7 @@ def test_two_valid_branches_that_form_a_cycle_when_merged(project):
     commit(repo, "pg depends on rest")
     git(repo, "checkout", "-q", "main"); git(repo, "checkout", "-q", "-b", "other")
     DecisionService(repo).link(rest.id, "depends_on", pg.id, actor=BEN)
-    commit(repo, "rest depends on pg")
+    commit(repo, "rest depends on pg", author=BEN_GIT)
     assert not review.review(repo, "main", "HEAD").failed("warnings")      # each branch is fine alone
     git(repo, "merge", "-q", "feature", "-m", "merge")                    # Git merges cleanly: separate files
     report = review.review(repo, "main", "HEAD")
@@ -150,14 +153,14 @@ def test_agent_cannot_unlink_conflict_so_removal_never_vanishes_silently(project
     repo, service, pg, rest = project
     mongo = accepted(service, "Use MongoDB for orders", actor=BEN, paths=["src/db"])
     service.link(mongo.id, "conflicts_with", pg.id, actor=BEN)
-    commit(repo, "Add MongoDB with conflict")
+    commit(repo, "Add MongoDB with conflict", author=BEN_GIT)
     git(repo, "checkout", "-q", "-B", "main")           # the conflict is now part of base
     git(repo, "checkout", "-q", "-b", "cleanup")
     with pytest.raises(PolicyViolation, match="conflicts_with"):
         service.unlink(mongo.id, "conflicts_with", pg.id, actor=AGENT)
     assert review.review(repo, "main").edges_removed == []
     service.unlink(mongo.id, "conflicts_with", pg.id, actor=BEN)     # a person may
-    commit(repo, "Remove conflict link")
+    commit(repo, "Remove conflict link", author=BEN_GIT)
     report = review.review(repo, "main", "HEAD")
     removed = [f for f in report.findings if f.code == "conflict_link_removed"]
     assert len(removed) == 1 and removed[0].level == "warning"

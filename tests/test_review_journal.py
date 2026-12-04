@@ -10,9 +10,12 @@ ASHA = Actor.human("asha@example.com", name="Asha Rao")
 BEN = Actor.human("ben@example.com", name="Ben Okoro")
 
 
-def commit(repo, message="change"):
+BEN_GIT = ("Ben Okoro", "ben@example.com")     # events by Ben must be committed by Ben (A7)
+
+
+def commit(repo, message="change", author=None):
     git(repo, "add", "-A")
-    git(repo, "commit", "-q", "--allow-empty", "-m", message)
+    git(repo, "commit", "-q", "--allow-empty", "-m", message, author=author)
 
 
 def codes(report, level=None):
@@ -37,7 +40,7 @@ def journal_files(repo):
 def test_adding_an_event_normally_passes(project):
     repo, service = project
     service.propose(Decision(title="Use Redis", summary="S"), actor=BEN)
-    commit(repo)
+    commit(repo, author=BEN_GIT)
     report = review.review(repo, "main", "HEAD")
     assert "journal_modified" not in codes(report) and "journal_deleted" not in codes(report)
     assert not report.failed("conflicts") and not report.failed("errors")
@@ -157,9 +160,11 @@ def test_full_legitimate_cli_workflow_on_a_feature_branch_has_zero_findings(cli)
     ben = {"DECIGRAPH_ACTOR": "human:ben@example.com", "DECIGRAPH_ACTOR_NAME": "Ben Okoro"}
     agent = {"CLAUDECODE": "1"}
     draft = short(cli, "Cache with Redis", "--path", "src/cache")
-    cli("amend", draft, "--summary", "Redis for hot reads", env=ben)
     cli("comment", draft, "-m", "Sizing is covered in the doc")
+    commit(repo, "Draft")
+    cli("amend", draft, "--summary", "Redis for hot reads", env=ben)
     cli("accept", draft, env=ben)
+    commit(repo, "Ben amends and accepts", author=("Ben Okoro", "ben@example.com"))
     cli("amend", draft, "--path", "src/cache2")                         # scope edit on an accepted decision
     replacement = short(cli, "Cache with Valkey", "--path", "src/valkey")
     cli("accept", replacement)

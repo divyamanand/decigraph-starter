@@ -10,7 +10,7 @@ import json
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from decigraph import gitio, verify
+from decigraph import authorship, gitio, verify
 from decigraph.integrity import content_hash
 from decigraph.diagnose import unreadable_reason
 from decigraph import paths as scope_paths
@@ -425,6 +425,8 @@ def review(root: str | Path, base: str, head: str | None = None, *, directory: s
         title = report.titles.get(issue.decision_ids[0], issue.decision_ids[0])
         report.findings.append(Finding(issue.code, issue.level, f"'{title}': {issue.message}", issue.decision_ids))
     report.findings.extend(_policy_violations(policy, new_events, after, before))
+    report.findings.extend(authorship.findings_for(
+        root, base_commit, head, directory, policy, before.hashed_events(), new_hashed))
     if policy.verify_approvals and platform is not None:
         from decigraph import approvals_check
         report.findings.extend(approvals_check.verify_change(
