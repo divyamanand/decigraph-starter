@@ -162,7 +162,7 @@ def cmd_init(args: argparse.Namespace) -> None:
     config = base / CONFIG_FILENAME
     if not config.exists():
         config.write_text(_CONFIG_TEMPLATE.format(
-            allow_agent_accept="false" if args.no_agent_accept else "true",
+            allow_agent_accept="true" if args.allow_agent_accept else "false",
             required_approvals=args.required_approvals), encoding="utf-8", newline="\n")
     ignore = base / ".gitignore"
     if not ignore.exists():
@@ -586,7 +586,9 @@ def build_parser() -> argparse.ArgumentParser:
 
     sub = add("init", cmd_init, "Start recording decisions in this repository")
     sub.add_argument("--required-approvals", type=int, default=1)
-    sub.add_argument("--no-agent-accept", action="store_true", help="agents may only propose")
+    sub.add_argument("--allow-agent-accept", action="store_true",
+                     help="let agents accept decisions on their own (default for new repositories: agents may only propose)")
+    sub.add_argument("--no-agent-accept", action="store_true", help=argparse.SUPPRESS)   # the default now; kept for old scripts
 
     add("whoami", cmd_whoami, "Show who decigraph thinks you are")
 

@@ -39,7 +39,7 @@ def test_commands_need_init_first_and_init_is_idempotent(cli):
 
 
 def test_full_lifecycle_as_two_people_and_an_agent(cli):
-    cli("init", "--required-approvals", "2")
+    cli("init", "--required-approvals", "2", "--allow-agent-accept")
     assert cli("whoami").split()[0] == "human:asha@example.com"
     short = propose(cli, "Use PostgreSQL", "--path", "src/db", "--alternative", "MySQL::weak JSON", "--tag", "db",
                     "--review-by", "2030-01-01")
@@ -177,7 +177,7 @@ def test_exports_and_graph(cli, tmp_path):
 
 
 def test_confirm_one_several_or_all(cli):
-    cli("init")
+    cli("init", "--allow-agent-accept")
     agent = {"CLAUDECODE": "1"}
     ids = []
     for title in ("First choice", "Second choice", "Third choice"):

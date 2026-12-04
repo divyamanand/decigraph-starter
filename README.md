@@ -100,7 +100,12 @@ allow_agent_accept: true    # may an agent accept on its own (flagged until conf
 required_approvals: 2       # people who must approve before a proposal is accepted
 approvers: []               # Git e-mails allowed to decide; empty means everyone
 allow_self_approval: true   # may people approve their own proposals?
+verify_approvals: false     # count an approval only when the platform confirms it
 ```
+
+`decigraph init` writes `allow_agent_accept: false` for **new** repositories (use `init --allow-agent-accept` to opt in). Repositories that already have a `config.yaml` keep their settings; `init` never rewrites it.
+
+`decigraph review` judges a change by the rules on the **base** branch (the merge-base), not the rules in the pull request. A pull request that weakens them (fewer `required_approvals`, wider or emptied `approvers`, `allow_self_approval` or `allow_agent_accept` turned on, `verify_approvals` turned off) fails with `policy_weakened`; other changes to the file are a `policy_changed` warning. Deciding actions that the base rules would not have allowed are reported as `policy_violation`. A repository with no config on the base is treated as new: the head's config is the base.
 
 ## Commands
 

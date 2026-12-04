@@ -18,7 +18,9 @@ from decigraph.graph.models import Edge
 from decigraph.graph.validation import GraphValidator
 from decigraph.repositories.markdown import parse_markdown
 from decigraph.schema import Decision
+from decigraph.service.errors import InvalidConfig, PolicyViolation
 from decigraph.service.journal import JournalEvent
+from decigraph.service.policy import CONFIG_FILENAME, DecisionPolicy
 
 FAIL_LEVELS = {
     "never": (),
@@ -185,6 +187,128 @@ def state_at(root: str | Path, ref: str, directory: str = ".decisions") -> State
     return state
 
 
+def _config_text(root: Path, ref: str | None, directory: str) -> str | None:
+    """Text of config.yaml at a Git ref (the working tree when ref is None); None when there is no such file."""
+    directory = directory.strip("/")
+    try:
+        if ref is None:
+            return (Path(root) / directory / CONFIG_FILENAME).read_text(encoding="utf-8")
+        top = gitio.run(root, "rev-parse", "--show-prefix").strip() + directory + "/"
+        return gitio.run(root, "show", f"{ref}:{top}{CONFIG_FILENAME}")
+    except (OSError, UnicodeDecodeError, gitio.GitError):
+        return None
+
+
+def _parse_policy(text: str | None) -> DecisionPolicy | None:
+    """None when there is no file or it cannot be used."""
+    if text is None:
+        return None
+    try:
+        return DecisionPolicy.parse(text)
+    except InvalidConfig:
+        return None
+
+
+def _policy_findings(root: Path, base_commit: str, head: str | None, directory: str) -> tuple[DecisionPolicy, list[Finding]]:
+    """The policy to judge this change by (the base's), plus findings about changes to the policy itself."""
+    path = f"{directory}/{CONFIG_FILENAME}"
+    base_text = _config_text(root, base_commit, directory)
+    head_text = _config_text(root, head, directory)
+    base_policy = _parse_policy(base_text)
+    findings: list[Finding] = []
+    if head_text is None:
+        head_policy: DecisionPolicy | None = DecisionPolicy()     # no file: built-in defaults apply
+    else:
+        try:
+            head_policy = DecisionPolicy.parse(head_text)
+        except InvalidConfig as error:
+            head_policy = None
+            findings.append(Finding("policy_invalid", "error", f"{path} cannot be used: {error}", path=path))
+    if base_policy is None:
+        # A new repository, or a base whose settings are unusable: nothing to compare with.
+        return head_policy or DecisionPolicy(), findings
+    if head_policy is None:
+        return base_policy, findings
+    weaker = base_policy.weakened_by(head_policy)
+    if weaker:
+        findings.append(Finding(
+            "policy_weakened", "error",
+            f"This change weakens the approval rules in {path}: " + "; ".join(weaker)
+            + ". It was reviewed against the base branch's rules. Weaken them in a separate, "
+              "reviewed change that does not also record decisions.", path=path))
+    else:
+        old, new = base_policy.model_dump(), head_policy.model_dump()
+        changed = sorted(key for key in old if old[key] != new[key])
+        if changed:
+            findings.append(Finding("policy_changed", "warning",
+                                    f"{path} changed ({', '.join(changed)}); the new rules apply once this is merged.",
+                                    path=path))
+    return base_policy, findings
+
+
+_CHECKED_ACTIONS = ("accept", "approve", "reject", "deprecate", "confirm", "supersede")
+
+
+def _policy_violations(policy: DecisionPolicy, events: list[JournalEvent], after: State, before: State) -> list[Finding]:
+    """Deciding actions recorded in this change that the base policy would not have allowed."""
+    found: dict[tuple[str, str], Finding] = {}
+
+    def add(decision_id: str, reason: str) -> None:
+        title = after.decisions[decision_id].title if decision_id in after.decisions else decision_id
+        message = f"'{title}': {reason} (rules from the base branch's {CONFIG_FILENAME})"
+        found.setdefault((decision_id, reason), Finding("policy_violation", "error", message, (decision_id,)))
+
+    for event in events:
+        if event.action not in _CHECKED_ACTIONS:
+            continue
+        for decision_id in event.decision_ids:
+            try:
+                policy.check(event.action, event.actor)
+            except PolicyViolation as error:
+                add(decision_id, f"{event.action} by {event.actor.display()} is not allowed: {error}")
+            decision = after.decisions.get(decision_id)
+            if (event.action in ("accept", "approve") and decision is not None and not policy.allow_self_approval
+                    and (decision.proposed_by or "").lower() == event.actor.label()):
+                add(decision_id, f"{event.actor.display()} approved their own proposal")
+    approved_by_event = {decision_id for event in events if event.action in _CHECKED_ACTIONS
+                         for decision_id in event.decision_ids}
+    for decision_id, decision in after.decisions.items():
+        previous = before.decisions.get(decision_id)
+        if (decision.status == "accepted" and (previous is None or previous.status != "accepted")
+                and decision_id in approved_by_event and decision.approval is not None
+                and decision.approval.mode == "human" and len(decision.approvals) < policy.required_approvals):
+            add(decision_id, f"accepted with {len(decision.approvals)} of {policy.required_approvals} "
+                             "approvals the project requires")
+    return list(found.values())
+
+
+def _journal_findings(root: Path, base_commit: str, head: str | None, directory: str) -> list[Finding]:
+    """The journal only grows: an event file that exists on the base must be unchanged and present."""
+    prefix = directory.strip("/") + "/journal/"
+    try:
+        args = ["diff", "--name-status", "--no-renames", "--relative", "-z", base_commit]
+        if head is not None:
+            args.append(head)
+        listing = gitio.run(root, *args, "--", prefix.rstrip("/")).split("\0")
+    except gitio.GitError:
+        return []
+    findings = []
+    for status, name in zip(listing[0::2], listing[1::2]):
+        if not name.startswith(prefix) or not name.endswith(".json"):
+            continue
+        if status.startswith("D"):
+            findings.append(Finding(
+                "journal_deleted", "error",
+                f"Journal event {name.rsplit('/', 1)[-1]} was deleted. The journal is append-only: "
+                "add new events, never remove existing ones.", path=name))
+        elif status[:1] in ("M", "T"):
+            findings.append(Finding(
+                "journal_modified", "error",
+                f"Journal event {name.rsplit('/', 1)[-1]} was modified. The journal is append-only: "
+                "existing events must stay exactly as recorded.", path=name))
+    return findings
+
+
 def _changed_files(root: str | Path, base_commit: str, head: str | None, directory: str) -> list[str]:
     try:
         if head is None:
@@ -256,6 +380,11 @@ def review(root: str | Path, base: str, head: str | None = None, *, directory: s
             if decision_id in event.decision_ids:
                 return event.actor.display()
         return "unknown"
+
+    policy, policy_findings = _policy_findings(root, base_commit, head, directory)
+    report.findings.extend(policy_findings)
+    report.findings.extend(_journal_findings(root, base_commit, head, directory))
+    report.findings.extend(_policy_violations(policy, new_events, after, before))
 
     touched: set[str] = set()
     for identifier, decision in sorted(after.decisions.items(), key=lambda item: item[1].created_at):
