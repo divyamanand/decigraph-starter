@@ -171,7 +171,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: Hemlata009/decigraph-starter@main
+      - uses: Hemlata009/decigraph-starter@v1
 ```
 
 On each pull request it reviews the merged result and posts one comment, updated in place:
@@ -185,6 +185,12 @@ On each pull request it reviews the merged result and posts one comment, updated
 | Problems that already exist on the base branch | no |
 
 Two branches can each be valid and still form a loop once merged; the check runs on the merge result, so it catches that. Inputs: `base`, `fail-on` (`never`, `errors`, `conflicts`, `warnings`), `comment`, `python-version`.
+
+### Versioning and the `v1` tag
+
+The Action installs DeciGraph from its own checkout (`$GITHUB_ACTION_PATH`), so the ref you pin is the code that runs; nothing is installed from `main` or from a package index. `@v1` is a moving tag: it always points at the newest `1.x.y` release, so you get fixes without editing your workflow. To pin exactly, use an immutable release tag such as `@v1.0.0` or a full commit SHA.
+
+Maintainers move `v1` only when releasing a compatible `1.x.y`: tag the release commit (`v1.0.0`, `v1.1.0`, ...), then repoint `v1` at it (`git tag -f v1 <release-commit>` and `git push --force origin v1`). The version number comes from `pyproject.toml` alone, and `decigraph --version` reports it. A breaking change gets a new major tag (`v2`); `v1` stays where it is.
 
 ## Tracing a line to a decision
 
