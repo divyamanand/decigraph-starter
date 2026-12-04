@@ -9,7 +9,7 @@ never failures: they are skipped and counted as unverified.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from decigraph.service.journal import JournalEvent, RecordChange
 
@@ -124,3 +124,80 @@ def check_chain(base_events: list[HashedEvent], new_events: list[HashedEvent]) -
             known.add(item.file_hash)
             expected = item.file_hash
     return issues
+
+
+@dataclass
+class VerifyResult:
+    issues: list[Issue] = field(default_factory=list)
+    events: int = 0
+    events_unverified: int = 0
+    records: int = 0
+    records_verified: int = 0
+    records_unverified: int = 0
+
+    @property
+    def errors(self) -> list[Issue]:
+        return [issue for issue in self.issues if issue.level == "error"]
+
+    @property
+    def ok(self) -> bool:
+        return not self.errors
+
+    def summary(self) -> str:
+        errors, warnings = len(self.errors), len(self.issues) - len(self.errors)
+        return (f"verify: {'ok' if self.ok else 'FAILED'}: {self.records_verified} of {self.records} decisions "
+                f"verified, {self.records_unverified} unverified; {self.events} journal events "
+                f"({self.events_unverified} legacy, unverified); {errors} error{'s' * (errors != 1)}, "
+                f"{warnings} warning{'s' * (warnings != 1)}")
+
+    def to_dict(self) -> dict:
+        return {
+            "ok": self.ok,
+            "events": self.events, "events_unverified": self.events_unverified,
+            "records": self.records, "records_verified": self.records_verified,
+            "records_unverified": self.records_unverified,
+            "issues": [{"code": i.code, "level": i.level, "message": i.message,
+                        "decision_ids": list(i.decision_ids), "path": i.path} for i in self.issues],
+        }
+
+
+def verify_history(events: list[HashedEvent], decision_hashes: dict[str, str],
+                   titles: dict[str, str] | None = None, unreadable: list[str] | None = None) -> VerifyResult:
+    """Check a whole working tree: every decision against its newest hashed event, and every chain from the start.
+
+    Legacy events are counted as unverified, never as failures. Fails (errors) on: a decision file whose hash
+    differs from the newest event that wrote it (``hash_mismatch``), a decision named by the journal whose file is
+    gone (``decision_missing``), a broken chain (``chain_broken``) and files that cannot be read.
+    """
+    titles = titles or {}
+    result = VerifyResult(events=len(events), events_unverified=sum(1 for item in events if item.legacy))
+    for path in unreadable or []:
+        result.issues.append(Issue("unreadable_record", "error",
+                                   f"{path} cannot be read, so it cannot be verified.", path=path))
+    for issue in check_chain([], events):
+        title = titles.get(issue.decision_ids[0], issue.decision_ids[0])
+        result.issues.append(Issue(issue.code, issue.level, f"'{title}': {issue.message}", issue.decision_ids))
+    for decision_id, current in sorted(decision_hashes.items()):
+        result.records += 1
+        title = titles.get(decision_id, decision_id)
+        status = check_record(events, decision_id, current)
+        if status == "ok":
+            result.records_verified += 1
+            continue
+        if status == "mismatch":
+            result.issues.append(Issue(
+                "hash_mismatch", "error",
+                f"'{title}' does not match its journal: the file differs from what the newest event recorded. "
+                "It was edited by hand, or the journal was altered.", (decision_id,)))
+            continue
+        result.records_unverified += 1
+        if status == "unjournaled":
+            result.issues.append(Issue("unjournaled_record", "warning",
+                                       f"'{title}' has no journal event, so it cannot be verified.", (decision_id,)))
+    named = {change.record_id for item in events for change in item.event.changes if change.kind == "decision"}
+    for decision_id in sorted(named - set(decision_hashes)):
+        if recorded_hash(events, decision_id):
+            result.issues.append(Issue(
+                "decision_missing", "error",
+                f"Decision {decision_id} is in the journal but its file is gone.", (decision_id,)))
+    return result

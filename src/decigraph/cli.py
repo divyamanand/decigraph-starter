@@ -389,14 +389,29 @@ def cmd_validate(args: argparse.Namespace) -> None:
     shown = [*report.issues, *conflicts, *(overlaps if args.overlaps else [])]
     tally = {level: sum(1 for item in shown if item.severity == level) for level in ("error", "warning", "info")}
     counts = {"errors": tally["error"], "warnings": tally["warning"], "notes": tally["info"]}
-    data = {"valid": report.is_valid, "issues": [serialize.issue(item) for item in shown], "counts": counts}
+    integrity = review_module.verify_worktree(service.repository_root, DIRECTORY)
+    data = {"valid": report.is_valid and integrity.ok, "issues": [serialize.issue(item) for item in shown],
+            "counts": counts, "verify": integrity.to_dict()}
     lines = [f"{item.severity:<8} {item.code}: {item.message}" for item in shown]
-    lines.append("The decision graph is valid." if report.is_valid else "The decision graph has errors.")
+    lines += [f"{issue.level:<8} {issue.code}: {issue.message}" for issue in integrity.issues]
+    lines.append("The decision graph is valid." if report.is_valid and integrity.ok else "The decision graph has errors.")
+    lines.append(integrity.summary())
     lines.append(f"{counts['errors']} error{'s' * (counts['errors'] != 1)}, "
                  f"{counts['warnings']} warning{'s' * (counts['warnings'] != 1)}, "
                  f"{counts['notes']} note{'s' * (counts['notes'] != 1)}")
     emit(args, data, "\n".join(lines))
-    if not report.is_valid or (args.strict and any(item.severity != "info" for item in shown)):
+    if not report.is_valid or not integrity.ok or (args.strict and any(item.severity != "info" for item in shown)):
+        raise SystemExit(1)
+
+
+def cmd_verify(args: argparse.Namespace) -> None:
+    root = find_root(args.root)
+    if not (root / DIRECTORY).is_dir():
+        raise CliError(f"No decisions in {root} yet. Run: decigraph init")
+    result = review_module.verify_worktree(root, DIRECTORY)
+    lines = [f"{issue.level:<8} {issue.code}: {issue.message}" for issue in result.issues] + [result.summary()]
+    emit(args, result.to_dict(), "\n".join(lines))
+    if not result.ok:
         raise SystemExit(1)
 
 
@@ -673,6 +688,8 @@ def build_parser() -> argparse.ArgumentParser:
     sub = add("validate", cmd_validate, "Check the decision graph for errors")
     sub.add_argument("--strict", action="store_true", help="fail on warnings too")
     sub.add_argument("--overlaps", action="store_true", help="also list accepted decisions with overlapping scope")
+
+    add("verify", cmd_verify, "Check every decision against the journal's hashes and chains (whole history)")
 
     add("status", cmd_status, "Show what needs attention")
 

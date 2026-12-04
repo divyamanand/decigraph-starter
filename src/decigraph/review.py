@@ -146,6 +146,13 @@ def worktree_state(root: str | Path, directory: str = ".decisions") -> State:
     return state
 
 
+def verify_worktree(root: str | Path, directory: str = ".decisions") -> verify.VerifyResult:
+    """Whole-history integrity check of the records on disk (see decigraph.verify)."""
+    state = worktree_state(root, directory)
+    titles = {identifier: decision.title for identifier, decision in state.decisions.items()}
+    return verify.verify_history(state.hashed_events(), state.decision_hashes, titles, state.unreadable)
+
+
 def check_ref(ref: str) -> None:
     """Refuse names Git would read as an option or that cannot be a ref."""
     if not ref or ref.startswith("-") or any(char in ref for char in "\n\0 "):
