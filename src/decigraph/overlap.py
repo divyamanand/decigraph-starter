@@ -31,7 +31,8 @@ _WORD = re.compile(r"[a-z0-9]+")
 
 
 def title_tokens(title: str) -> tuple[str, ...]:
-    return tuple(_WORD.findall(title.lower()))
+    from decigraph import contradiction
+    return tuple(_WORD.findall(contradiction.strip_title_prefix(title).lower()))
 
 
 def normalise_title(title: str) -> str:

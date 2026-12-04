@@ -158,6 +158,7 @@ def _subject_and_purpose(title: str) -> tuple[set[str], set[str]] | None:
 
 def subject_words(title: str) -> set[str]:
     """Words naming what the decision chose: the X of 'Use X for Y', else every non-filler title word."""
+    title = contradiction.strip_title_prefix(title)
     shaped = _subject_and_purpose(title)
     return shaped[0] if shaped else {word for word in _words(title) if word not in _FILLER}
 
@@ -328,7 +329,9 @@ def review_findings(policy, before, after) -> list[CandidateFinding]:
     accepted = [item for item in after.decisions.values() if item.status == "accepted"]
     events = list(getattr(after, "events", None) or [])
     hashes = getattr(after, "edge_hashes", None)
-    linked = {_pair_of(edge) for edge in after.edges.values() if _resolves(edge, after.decisions, events, hashes)}
+    latest = _latest_edge_events(events)
+    linked = {_pair_of(edge) for edge in after.edges.values()
+              if _resolves(edge, after.decisions, events, hashes, latest)}
     found = checker(to_check, accepted, linked)
     if triage:
         found = [_as_triage(item) for item in found]
@@ -376,20 +379,34 @@ def pair_is_candidate(left: Decision, right: Decision) -> bool:
     return bool(heuristic_checker([first], accepted, set()))
 
 
-def _creating_event(events, edge_id: str):
+def _latest_edge_events(events) -> dict:
+    """The newest event touching each edge, in one pass (a bulk waiver makes thousands of edges)."""
+    latest: dict = {}
+    for event in events:
+        for change in event.changes:
+            if change.kind == "edge":
+                known = latest.get(change.record_id)
+                if known is None or (event.timestamp, event.event_id) > (known.timestamp, known.event_id):
+                    latest[change.record_id] = event
+    return latest
+
+
+def _creating_event(events, edge_id: str, latest=None):
+    if latest is not None:
+        return latest.get(edge_id)
     touching = [event for event in events
                 if any(c.kind == "edge" and c.record_id == edge_id for c in event.changes)]
     return max(touching, key=lambda event: (event.timestamp, event.event_id), default=None)
 
 
-def _resolves(edge, decisions=None, events=None, edge_hashes=None) -> bool:
+def _resolves(edge, decisions=None, events=None, edge_hashes=None, latest=None) -> bool:
     """Does this link settle a candidate pair? conflicts_with and supersedes always do; every other link is a WAIVER
     and counts only when ``waiver_problem`` finds nothing wrong with the journaled actor (H25) and the edge file is
     the one that event wrote (H26)."""
     relation = edge.relation.value
     if relation in ("conflicts_with", "supersedes"):
         return True
-    event = _creating_event(events or [], edge.edge_id)
+    event = _creating_event(events or [], edge.edge_id, latest)
     change = next((c for c in event.changes if c.kind == "edge" and c.record_id == edge.edge_id), None) if event else None
     if change is None or change.change == "deleted":
         return False

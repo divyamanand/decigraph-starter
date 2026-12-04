@@ -918,10 +918,37 @@ def _correction_findings(policy: DecisionPolicy, before: State, after: State, ne
             found.append(Finding(
                 "correction_needs_second_approver", "error",
                 f"'{previous.title}': this correction is larger than a typo fix or may change the meaning "
-                f"({assessment.describe()}), so a second person must approve the corrected text, but only "
+                f"({'; '.join(assessment.triggers()[:3]) or assessment.describe()}), so a second person must "
+                "approve the corrected text, but only "
                 f"{people} person approved it. Run `decigraph approve` as another approver, or supersede the "
                 "decision.", (identifier,), path))
     return found, views
+
+
+def _bulk_waiver_findings(new_events: list[JournalEvent]) -> list[Finding]:
+    """H41: a bulk triage waiver (`decigraph triage waive`) is ONE info finding with the number of pairs it covers.
+
+    Each pair still has to count on its own (a person who proposed neither decision, a note); an agent's bulk
+    waiver is a warning because none of its pairs settle triage."""
+    found: list[Finding] = []
+    for event in new_events:
+        if event.action != "link" or not event.note.startswith("[bulk-waiver n="):
+            continue
+        reason = event.note.partition("] ")[2]
+        count = len(event.edge_ids)
+        who = event.actor.display()
+        if event.actor.kind != "human":
+            found.append(Finding(
+                "bulk_triage_waiver_not_counted", "warning",
+                f"{who} (an agent) recorded a bulk triage waiver for {count} pair(s); only a person can waive triage, "
+                "so none of them count.", count=count))
+            continue
+        found.append(Finding(
+            "bulk_triage_waiver", "info",
+            f"{who} waived triage for {count} candidate pair(s) in one bulk waiver ({reason.strip() or 'no reason'}). "
+            "It covers those pairs only; a pair involving a decision they proposed does not count, and pairs that "
+            "appear later need their own triage.", count=count))
+    return found
 
 
 def _quote(text: str, limit: int = 300) -> str:
@@ -1192,6 +1219,7 @@ def review(root: str | Path, base: str, head: str | None = None, *, directory: s
     report.findings.extend(_supersede_scope_findings(report, after))
     report.findings.extend(Finding(item.code, item.level, item.message, item.decision_ids)
                            for item in candidates.review_findings(policy, before, after))
+    report.findings.extend(_bulk_waiver_findings(new_events))
 
     validator = GraphValidator()
     before_report = validator.validate(list(before.decisions.values()), list(before.edges.values()))

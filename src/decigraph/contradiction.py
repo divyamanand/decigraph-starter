@@ -431,8 +431,36 @@ def _conditional_negation(words: list[str]) -> bool:
     return bool(negations) and all(any(w in _CONDITIONAL for w in words[max(0, i - 4):i]) for i in negations)
 
 
+# H41: ADR / RFC style numbering ("ADR-007", "ADR 0007:", "rfc_12 -") and the headings of the common decision templates
+# (Status, Context, Decision, Consequences, ...) say nothing about WHAT was decided, so they never count as shared words.
+_DOC_PREFIX = re.compile(r"\b(?:adr|rfc|dep|pep|kep|bep|tep|madr)[\s_#-]*\d+[a-z]?\b[\s:.)-]*", re.I)
+_STATUS_LINE = re.compile(r"(?im)^[ \t]*(?:#{1,6}[ \t]*)?(?:\*\*)?status(?:\*\*)?[ \t]*:?[ \t]*[^\n]*$")
+_STATUS_INLINE = re.compile(r"(?i)\bstatus\s*:\s*(?:accepted|proposed|rejected|deprecated|superseded|draft|approved|"
+                            r"decided|implemented|open|closed)\b\.?")
+_TEMPLATE_HEADING = re.compile(r"(?im)^[ \t]*(?:#{1,6}[ \t]*)?(?:\*\*)?(?:status|context|decision|consequences|"
+                               r"decision drivers|considered options|deciders|date|context and problem statement|"
+                               r"decision outcome|pros and cons)(?:\*\*)?[ \t]*:?(?:[ \t]+|$)")
+_TEMPLATE_INLINE = re.compile(r"(?i)\b(?:status|context|decision|consequences)\s*:")
+
+
+def strip_title_prefix(title: str) -> str:
+    """The title without an ADR-/RFC-style number prefix (unchanged when nothing else would be left)."""
+    stripped = _DOC_PREFIX.sub("", title or "").strip()
+    return stripped if stripped else title
+
+
+def strip_boilerplate(text: str) -> str:
+    """Text without template headings and status lines: only what was actually written about the decision remains."""
+    text = _STATUS_LINE.sub("", text or "")
+    text = _STATUS_INLINE.sub("", text)
+    text = _TEMPLATE_HEADING.sub("", text)
+    return _TEMPLATE_INLINE.sub("", text)
+
+
 def claim_text(decision) -> str:
-    return ". ".join(part for part in (decision.title, decision.summary, getattr(decision, "rationale", "")) if part)
+    parts = (strip_title_prefix(decision.title), strip_boilerplate(decision.summary),
+             strip_boilerplate(getattr(decision, "rationale", "") or ""))
+    return ". ".join(part for part in parts if part and part.strip())
 
 
 def _entities(first: set[str], second: set[str], exclude: set[str]) -> list[str]:
@@ -696,4 +724,4 @@ def title_stem(word: str) -> str:
 
 def title_stems(title: str) -> set[str]:
     """Stemmed content words of a title (plural, tense and -ing/-ed forms fold together)."""
-    return {_stem(w) for w in _tokens(title) if w not in GENERIC and w not in NEGATIONS and len(w) > 1}
+    return {_stem(w) for w in _tokens(strip_title_prefix(title)) if w not in GENERIC and w not in NEGATIONS and len(w) > 1}

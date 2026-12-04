@@ -48,6 +48,10 @@ TYPO_FRACTION = 0.10
 REFUSE_FRACTION = 0.50
 ABSOLUTE_TYPO_CHARS = 3
 _WORD = re.compile(r"[A-Za-z0-9_']+|[^\sA-Za-z0-9_']")
+# H42: words that carry no decision content; adding or removing them (or changing case, punctuation, whitespace)
+# is typo-class.
+_STOPWORDS = frozenset({"the", "a", "an", "is", "are", "was", "were", "be", "been", "of"})
+_CORE = re.compile(r"[A-Za-z0-9_']+")
 _NEGATIONS = frozenset({"not", "no", "never", "without", "cannot", "dont", "doesnt", "wont", "isnt", "arent",
                         "nor", "neither", "none", "nothing", "nobody", "forbid", "forbidden", "disallow"})
 _NEGATING_PREFIXES = ("non", "dis", "anti", "mis", "un", "in", "im", "il", "ir", "de", "a")
@@ -58,7 +62,8 @@ class FieldChange:
     name: str
     old: str
     new: str
-    fraction: float                 # characters changed / length of the longer text, 0..1
+    fraction: float                 # characters changed / longer text, 0..1 (case, punctuation, stopwords ignored)
+    raw_fraction: float = 0.0       # the same on the exact text
 
 
 @dataclass(frozen=True)
@@ -95,6 +100,22 @@ class Assessment:
     def describe(self) -> str:
         parts = [f"{change.name} {change.fraction:.0%}" for change in self.changes]
         return "changed text: " + ", ".join(parts) if parts else "no text change"
+
+    def triggers(self) -> list[str]:
+        """Exactly which rule(s) made this a guarded or refused change (empty for a typo-class edit)."""
+        found = list(self.signals)
+        for change in self.changes:
+            chars = round(change.fraction * max(len(change.old), len(change.new)))
+            if change.fraction > TYPO_FRACTION and chars > ABSOLUTE_TYPO_CHARS:
+                found.append(f"{change.name}: {change.fraction:.0%} of the text changed (typo limit "
+                             f"{TYPO_FRACTION:.0%} or {ABSOLUTE_TYPO_CHARS} characters)")
+        return found
+
+
+def core_words(text: str, drop_stopwords: bool = True) -> list[str]:
+    """Lower-cased words: case, punctuation and whitespace dropped, and (by default) article/stopwords too."""
+    words = [w.lower() for w in _CORE.findall(text or "")]
+    return [w for w in words if w not in _STOPWORDS] if drop_stopwords else words
 
 
 def edit_fraction(old: str, new: str) -> float:
@@ -143,15 +164,22 @@ def _typo_like(first: str, second: str) -> bool:
 
 
 def _word_signals(old: str, new: str) -> list[str]:
-    old_words, new_words = _WORD.findall(old), _WORD.findall(new)
+    old_words, new_words = core_words(old, False), core_words(new, False)
     signals: list[str] = []
     added = removed = 0
     for tag, i1, i2, j1, j2 in SequenceMatcher(None, old_words, new_words, autojunk=False).get_opcodes():
         if tag == "equal":
             continue
         gone, came = old_words[i1:i2], new_words[j1:j2]
+        if not (tag == "replace" and len(gone) == len(came)):
+            gone, came = [w for w in gone if w not in _STOPWORDS], [w for w in came if w not in _STOPWORDS]
+            if not gone and not came:
+                continue                    # only articles/stopwords were added or removed
+            tag = "replace" if gone and came else tag
         pairs = list(zip(gone, came)) if tag == "replace" and len(gone) == len(came) else []
         for left, right in pairs:
+            if left in _STOPWORDS and right in _STOPWORDS:
+                continue
             if any(ch.isdigit() for ch in left + right):
                 signals.append(f"a number changed ({left} -> {right})")
             elif _negation_flip(left.lower(), right.lower()):
@@ -167,6 +195,9 @@ def _word_signals(old: str, new: str) -> list[str]:
         for word in gone + came:
             if word.lower().replace("'", "") in _NEGATIONS:
                 signals.append(f"a negation was added or removed ({word})")
+        if tag in ("insert", "delete"):
+            signals.append(f"a content word was {'added' if tag == 'insert' else 'removed'} "
+                           f"({' '.join(gone + came)})")
     if added + removed > 2:
         signals.append(f"{added} word(s) added and {removed} removed")
     return list(dict.fromkeys(signals))
@@ -180,12 +211,17 @@ def assess(old, new) -> Assessment:
         before, after = getattr(old, name) or "", getattr(new, name) or ""
         if before == after:
             continue
-        changes.append(FieldChange(name, before, after, edit_fraction(before, after)))
+        fraction = min(edit_fraction(" ".join(core_words(before)), " ".join(core_words(after))),
+                       edit_fraction(" ".join(core_words(before, False)), " ".join(core_words(after, False))))
+        changes.append(FieldChange(name, before, after, fraction, edit_fraction(before, after)))
         signals += [f"{name}: {item}" for item in _word_signals(before, after)]
     return Assessment(tuple(changes), tuple(signals))
 
 
 def advice_to_supersede(assessment: Assessment) -> str:
-    return (f"This is too large to be a correction ({assessment.describe()}; more than {REFUSE_FRACTION:.0%} of a "
-            "field is rewritten). Corrections are for typos and wording; to change what was decided, supersede "
-            "the decision with a new one (decigraph supersede).")
+    big = [f"{c.name} ({c.fraction:.0%} rewritten)" for c in assessment.changes
+           if c.fraction > REFUSE_FRACTION and round(c.fraction * max(len(c.old), len(c.new))) > ABSOLUTE_TYPO_CHARS]
+    return (f"Refused: this is too large to be a correction: {', '.join(big) or assessment.describe()}; more than "
+            f"{REFUSE_FRACTION:.0%} of a field is rewritten (case, punctuation and articles are not counted). "
+            "Corrections are for typos and wording. To proceed, supersede the decision with a new one "
+            "(decigraph supersede).")
