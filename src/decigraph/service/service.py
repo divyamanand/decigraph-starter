@@ -158,6 +158,10 @@ class DecisionService:
         "new" is either a new Decision (saved as accepted in the same step) or the ID of
         a decision that is already accepted. The supersedes edge and the old decision's
         status change are written together or not at all. Returns decisions == [new, old].
+
+        When both decisions have a scope and the scopes do not overlap, the result carries a
+        ``supersede_scope_mismatch`` warning (a replacement for something else may be a way to retire an
+        unrelated decision); ``decigraph review`` reports the same.
         """
         with self._lock:
             before = self._begin("supersede", actor, old_id)
@@ -202,7 +206,18 @@ class DecisionService:
             retired = self._revise(old, now, status="superseded")
             result = self._apply("supersede", actor, now, before=before, put_decisions=[*written, retired],
                                  put_edges=[edge], note=note, about=[replacement.id])
-            return dataclasses.replace(result, decisions=[replacement, retired])
+            warnings = list(result.warnings)
+            if overlap.supersede_scope_mismatch(old, replacement):
+                warnings.append(ValidationIssue(
+                    "supersede_scope_mismatch", "warning",
+                    f"'{replacement.title}' covers {self._scope_text(replacement)} but '{old.title}' covers "
+                    f"{self._scope_text(old)}: the scopes do not overlap. Check that this is a replacement.",
+                    (replacement.id, old.id)))
+            return dataclasses.replace(result, decisions=[replacement, retired], warnings=warnings)
+
+    @staticmethod
+    def _scope_text(decision: Decision) -> str:
+        return ", ".join([*decision.scope.paths, *(f"component {c}" for c in decision.scope.components)]) or "nothing"
 
     def amend(self, decision_id: str, *, actor: Actor, expected_revision: int | None = None,
               note: str = "", **fields: Any) -> ActionResult:
@@ -470,11 +485,13 @@ class DecisionService:
     def policy(self) -> DecisionPolicy:
         return DecisionPolicy.load(self.base_dir)
 
-    def validate(self, *, check_files: bool = False) -> ValidationReport:
+    def validate(self, *, check_files: bool = False, check_integrity: bool = False) -> ValidationReport:
         """Check the whole graph as it is on disk right now.
 
         "check_files" adds warnings that depend on today's date and on the working
         tree: decisions past their review date, and scope paths that no longer exist.
+        "check_integrity" adds the errors `decigraph verify` reports (hand-edited or deleted records,
+        a broken journal chain), so validate and verify cannot disagree.
         """
         decisions, edges = self._load()
         report = self._validator.validate(decisions, edges)
@@ -484,6 +501,11 @@ class DecisionService:
                 f"Decision '{duplicate.title}' ({duplicate.short_id}) has the same title as accepted decision "
                 f"{twin.short_id} and an overlapping scope; consider supersede or comment",
                 (duplicate.id, twin.id)))
+        if check_integrity:
+            from decigraph import review as review_module
+            result = review_module.verify_worktree(self.repository_root, self.base_dir.name)
+            report.issues.extend(ValidationIssue(issue.code, issue.level, issue.message, tuple(issue.decision_ids))
+                                 for issue in result.issues)
         if check_files:
             report.issues.extend(self._freshness_issues(decisions, self._clock().date()))
             report.issues.sort(key=lambda item: (item.severity, item.code, item.edge_id or "", item.decision_ids))

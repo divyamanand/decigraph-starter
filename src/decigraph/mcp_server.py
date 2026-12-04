@@ -75,7 +75,12 @@ def parse_agent_id(argv: list[str] | None = None) -> str | None:
     parser = argparse.ArgumentParser(prog="decigraph-mcp", description="DeciGraph MCP server (stdio)")
     parser.add_argument("--agent-id", "--as-agent", dest="agent_id", metavar="ID",
                         help="record this agent id on every action (default: $DECIGRAPH_AGENT_ID, then the client's name)")
-    _AGENT_ID_OPTION = (parser.parse_args(argv).agent_id or "").strip() or None
+    parser.add_argument("--root", metavar="DIR",
+                        help="the repository to serve (default: $DECIGRAPH_ROOT, $CLAUDE_PROJECT_DIR, then the current directory)")
+    parsed = parser.parse_args(argv)
+    if parsed.root:
+        os.environ["DECIGRAPH_ROOT"] = parsed.root
+    _AGENT_ID_OPTION = (parsed.agent_id or "").strip() or None
     return _AGENT_ID_OPTION
 
 
@@ -184,7 +189,7 @@ def decision_overview() -> dict[str, Any]:
         service = _service()
         decisions, edges = service._load()
         policy = service.policy()
-        report = service.validate(check_files=True)
+        report = service.validate(check_files=True, check_integrity=True)
         conflicts = [item for item in MergeAnalyzer().analyze(decisions, edges).findings
                      if item.code == "accepted_decisions_conflict"]
         return {

@@ -80,6 +80,15 @@ def scopes_overlap(paths: Iterable[str], components: Iterable[str],
     return None
 
 
+def supersede_scope_mismatch(old: Decision, new: Decision) -> bool:
+    """True when both decisions have a scope and the two scopes share no path or component."""
+    old_scoped = bool(old.scope.paths or old.scope.components)
+    new_scoped = bool(new.scope.paths or new.scope.components)
+    if not (old_scoped and new_scoped):
+        return False
+    return scopes_overlap(old.scope.paths, old.scope.components, new.scope.paths, new.scope.components) is None
+
+
 def lost_paths(old: Iterable[str], new: Iterable[str]) -> list[str]:
     """Old scope patterns that no pattern of the new scope covers any more."""
     kept = list(new)
