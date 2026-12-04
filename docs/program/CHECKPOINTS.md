@@ -2,3 +2,4 @@
 | # | Date | Units merged | Tests | Reviewer scores | Distance to DoD | Divergence found | Action |
 |---|------|--------------|-------|-----------------|-----------------|------------------|--------|
 | 0 | 2026-12-04 | 0/21 | 198 pass, 2 fail, mcp not collected | n/a | all 5 criteria open | none | baseline set |
+| 1 | 2026-12-04 | 8/21 (A0 proposed-only, A1,B1,B2,B3,C1,C2,C3) | 323 pass, 0 fail (row 0 correction: baseline was 207 pass once `pip install -e .` done; the 2 lock failures and MCP import error were environment only) | min 3, median 4 (r1 5, r2 4, r3 4, r4 4, r5 4, r6 5, r7 3); 0/7 would adopt | DoD1 8/21; DoD2 green but new modules' coverage not yet measured; DoD3 0/22 findings closed (FINDINGS-round1.md); DoD4 0 rounds >=9; DoD5 owner gates untouched | none (all 8 units map to G1-G3; .gitignore build/ is hygiene) | wave 2 started: A2+A3, A10+J1, W3, N1, U1; C4 withheld (needs a GitHub workflow that runs tests, forbidden by CampX rules; owner decision) |
