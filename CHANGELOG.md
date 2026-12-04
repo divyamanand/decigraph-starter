@@ -26,6 +26,12 @@ change is defined in [docs/semver-policy.md](docs/semver-policy.md).
   the tag-only / `lead_approvers` route (H46).
 
 ### Changed
+- `decigraph status` is linear (H39): it compared Decision objects with list membership (about 13.5M model
+  equality calls at 5,000 proposals, 15-40 s) and now works on ids (about 1.2 s at 5,000 proposals). "Waiting for
+  your approval" lists only proposals you could approve now: never your own, and none that `approvers`,
+  `path_approvers`, the agent rules or an earlier sign-off of yours rule out. When a proposal's scope is broad,
+  the "already covering the same scope" list (capped at 8, then "and N more") ranks decisions that govern the same
+  scope before ones merely nested inside it.
 - `decigraph correct` is sized (H24). A pure typo fix keeps the one-approver flow. A larger change (over 10% of a
   field and more than 3 characters) or a meaning signal (changed number, negation, `sync`/`async`-style prefix flip,
   a different word, more than two words added or removed) sends the decision back to `proposed` so a second person

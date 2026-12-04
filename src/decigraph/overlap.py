@@ -212,11 +212,13 @@ def _rank(overlaps: list[Overlap], new: Decision) -> list[Overlap]:
                              found.decision.scope.paths, found.decision.scope.components)
         signals = contradiction.contradiction_reasons(new, found.decision, categories=not nested)
         similarity = jaccard(wanted, title_tokens(found.decision.title))
-        ranked.append((bool(signals), found.decision.status == "accepted", similarity, found.decision.id,
+        ranked.append((bool(signals), nested, found.decision.status == "accepted", similarity, found.decision.id,
                        Overlap(found.decision, found.reason, "may contradict or repeat it: " + signals[0] if signals else "",
                 tuple(signals))))
-    ranked.sort(key=lambda row: (not row[0], not row[1], -row[2], row[3]))
-    return [row[4] for row in ranked]
+    # Contradicting first; then decisions that govern the same thing before ones merely nested inside a broad scope
+    # (so a `src/` proposal is not flooded by every sub-folder decision); accepted before proposed; similar titles.
+    ranked.sort(key=lambda row: (not row[0], row[1], not row[2], -row[3], row[4]))
+    return [row[5] for row in ranked]
 
 
 def duplicate_pairs(decisions: list[Decision]) -> list[tuple[Decision, Decision]]:
