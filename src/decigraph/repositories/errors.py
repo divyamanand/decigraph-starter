@@ -21,5 +21,9 @@ class CorruptDecisionFile(RepositoryError):
     pass
 
 
+class SchemaTooNew(RepositoryError):
+    """A record was written by a newer decigraph than this one."""
+
+
 class InvalidRelationship(RepositoryError):
     pass

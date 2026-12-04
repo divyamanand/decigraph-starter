@@ -471,6 +471,24 @@ def cmd_mcp(args: argparse.Namespace) -> None:
     mcp_server.main()
 
 
+def cmd_migrate(args: argparse.Namespace) -> None:
+    from decigraph.migrate import migrate
+
+    root = find_root(args.root)
+    if not (root / DIRECTORY).is_dir():
+        raise CliError(f"No decisions in {root} yet. Run: decigraph init")
+    result = migrate(root, dry_run=args.dry_run)
+    data = result.to_json()
+    changed = result.would_migrate or result.migrated
+    if not changed:
+        text = f"Nothing to migrate: all {result.up_to_date} decision file(s) are already schema {data['target_schema']}."
+    else:
+        verb = "Would migrate" if args.dry_run else "Migrated"
+        text = "\n".join([f"{verb} {len(changed)} decision file(s) to schema {data['target_schema']}:",
+                          *[f"  {identifier[:12]}" for identifier in changed]])
+    emit(args, data, text)
+
+
 # ------------------------------------------------------------------- parser
 
 def build_parser() -> argparse.ArgumentParser:
@@ -611,6 +629,9 @@ def build_parser() -> argparse.ArgumentParser:
 
     sub = add("hook", cmd_hook, "Called by coding-agent hooks; not for direct use")
     sub.add_argument("event", choices=("session-start", "pre-edit"))
+
+    sub = add("migrate", cmd_migrate, "Rewrite decision files to the current schema (the journal is never touched)")
+    sub.add_argument("--dry-run", action="store_true", help="list what would change; write nothing")
 
     add("mcp", cmd_mcp, "Run the MCP server for coding agents (stdio)")
     return parser

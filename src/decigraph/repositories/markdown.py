@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from decigraph.schema import Decision
+from decigraph.repositories.errors import SchemaTooNew
+from decigraph.schema import SCHEMA_VERSION, Decision, is_newer_schema
 
 import yaml
 
@@ -91,4 +92,9 @@ def parse_markdown(content: str) -> Decision:
     payload = yaml.safe_load(yaml_text)
     if not isinstance(payload, dict):
         raise ValueError("YAML frontmatter must contain a mapping")
+    if is_newer_schema(payload.get("schema_version")):
+        raise SchemaTooNew(
+            f"this record uses decision schema {payload['schema_version']}, but this decigraph only understands "
+            f"up to {SCHEMA_VERSION}. Upgrade decigraph (pip install --upgrade decigraph) before reading or "
+            "changing this repository; nothing was written.")
     return Decision.model_validate(payload)

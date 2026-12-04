@@ -15,7 +15,7 @@ from decigraph.graph.models import Edge
 from decigraph.graph.relationships import RelationType, relationship_spec
 from decigraph.graph.repository import JSONEdgeRepository, serialize_edge
 from decigraph.graph.validation import GraphValidator, ValidationIssue, ValidationReport
-from decigraph.repositories.errors import DecisionAlreadyExists, RepositoryError, RevisionConflict
+from decigraph.repositories.errors import DecisionAlreadyExists, RepositoryError, RevisionConflict, SchemaTooNew
 from decigraph.repositories.filesystem import MarkdownDecisionRepository
 from decigraph.repositories.markdown import render_markdown
 from decigraph.schema import DECISION_ID_PATTERN, SCHEMA_VERSION, Decision, DecisionQuery, Scope, utc_now
@@ -524,6 +524,7 @@ class DecisionService:
         decisions: list[Decision] = []
         edges: list[Edge] = []
         unreadable: list[Path] = []
+        too_new: SchemaTooNew | None = None
         for repository, pattern, records in (
             (self.decisions, "dec_*.md", decisions),
             (self.edges, "edge_*.json", edges),
@@ -531,11 +532,16 @@ class DecisionService:
             for path in sorted(repository.storage_dir.glob(pattern)):
                 try:
                     record = repository.get(path.stem)
+                except SchemaTooNew as error:
+                    too_new = too_new or error
+                    continue
                 except (RepositoryError, ValueError):
                     unreadable.append(path)
                     continue
                 if record is not None:
                     records.append(record)
+        if too_new:
+            raise too_new
         if unreadable:
             raise RepositoryUnreadable(unreadable)
         return decisions, edges

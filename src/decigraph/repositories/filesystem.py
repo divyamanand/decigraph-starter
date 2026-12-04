@@ -6,7 +6,7 @@ import threading
 from datetime import datetime, timezone
 from pathlib import Path
 from decigraph.repositories.base import DecisionRepository
-from decigraph.repositories.errors import CorruptDecisionFile, DecisionAlreadyExists, DecisionNotFound, RevisionConflict
+from decigraph.repositories.errors import CorruptDecisionFile, SchemaTooNew, DecisionAlreadyExists, DecisionNotFound, RevisionConflict
 from decigraph.repositories.markdown import parse_markdown, render_markdown
 from decigraph.schema import DECISION_ID_PATTERN, Decision, DecisionQuery
 
@@ -29,6 +29,8 @@ class MarkdownDecisionRepository(DecisionRepository):
     def _read_path(self, path: Path) -> Decision:
         try:
             decision = parse_markdown(path.read_text(encoding="utf-8"))
+        except SchemaTooNew as exc:
+            raise SchemaTooNew(f"{path}: {exc}") from exc
         except Exception as exc:
             raise CorruptDecisionFile(f"Could not parse {path}: {exc}") from exc
         if path.stem != decision.id:
