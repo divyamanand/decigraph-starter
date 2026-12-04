@@ -8,6 +8,13 @@ change is defined in [docs/semver-policy.md](docs/semver-policy.md).
 
 ## [Unreleased]
 
+### Changed
+- Decision schema is now 1.4. Version 1.3 added the optional `proposed_for` field without a version bump, so
+  older tools rejected such records with an unhelpful error. Files are now always written as 1.4; 1.1, 1.2 and
+  1.3 files are still read and upgraded in memory, and `decigraph migrate` rewrites them to 1.4 (only
+  `schema_version` changes; `proposed_for` is never invented). A tool that only knows 1.3 refuses 1.4 files with
+  the "upgrade decigraph" message and writes nothing.
+
 ## [1.0.0] - 2026-11-22
 
 First stable release.

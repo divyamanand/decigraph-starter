@@ -279,4 +279,4 @@ This repository records its own decisions in `.decisions/`; run `decigraph graph
 | Search is keyword-based | Ranked word-prefix matching; no semantic search |
 | Person/agent separation is advisory on one machine | An agent that strips its environment markers could act as the Git user; review the journal in pull requests |
 | Power loss during a write | A multi-file write is rolled back on error, but a power cut mid-write can leave a partial state; `decigraph validate` reports most such states |
-| Schema 1.0 records | Not readable; versions 1.1 and 1.2 are upgraded when next written |
+| Schema 1.0 records | Not readable; versions 1.1 to 1.3 are upgraded to 1.4 when next written, or all at once by `decigraph migrate` |

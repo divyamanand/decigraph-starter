@@ -23,7 +23,9 @@ Files carry a `schema_version`. Breaking: dropping a version from the readable s
 optional field required; changing the meaning of a field; a new schema version that the previous
 release of the same major cannot be expected to cope with, unless it is introduced in a MAJOR
 release. Within a major, new schema versions may only add optional fields, and every schema version
-read before is still read (older files are upgraded in memory).
+read before is still read (older files are upgraded in memory). A new optional field always comes with a
+new schema version (for example 1.4 added no field but versioned the `proposed_for` field introduced in 1.3), because
+older tools reject unknown keys; they then refuse the newer version with an upgrade message instead.
 
 ### Journal schema versions
 The journal is append-only. Breaking: changing the journal schema version, or the meaning or order of

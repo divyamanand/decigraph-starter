@@ -65,10 +65,10 @@ def test_unreadable_files_block_writes_and_reads_and_are_all_named(service, make
 def test_schema_11_file_is_saved_as_current_on_next_write(service, make_decision, human):
     saved = service.propose(make_decision("Old record"), actor=human).decisions[0]
     path = service.decisions.path_for(saved.id)
-    path.write_text(path.read_text(encoding="utf-8").replace("schema_version: '1.3'", "schema_version: '1.1'"), encoding="utf-8")
+    path.write_text(path.read_text(encoding="utf-8").replace("schema_version: '1.4'", "schema_version: '1.1'"), encoding="utf-8")
     assert "schema_version: '1.1'" in path.read_text(encoding="utf-8")
     service.accept(saved.id, actor=human)
-    assert "schema_version: '1.3'" in path.read_text(encoding="utf-8")
+    assert "schema_version: '1.4'" in path.read_text(encoding="utf-8")
 
 def test_failed_commit_leaves_repository_unchanged(service, make_decision, human, monkeypatch):
     service.propose(make_decision("A title"), actor=human)

@@ -1,4 +1,4 @@
-"""Canonical DeciGraph decision schema (v1.3).
+"""Canonical DeciGraph decision schema (v1.4).
 
 Decision records are nodes. Relationships are stored separately as edge records
 under ``.decisions/graph/edges``.
@@ -15,13 +15,13 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 
 from decigraph import paths as _scope_paths
 
-SCHEMA_VERSION = "1.3"
+SCHEMA_VERSION = "1.4"
 # Older versions that can still be read; they are upgraded to SCHEMA_VERSION in memory.
-READABLE_SCHEMA_VERSIONS = frozenset({"1.1", "1.2", "1.3"})
+READABLE_SCHEMA_VERSIONS = frozenset({"1.1", "1.2", "1.3", "1.4"})
 
 
 def version_tuple(value: object) -> tuple[int, ...] | None:
-    """"1.3" -> (1, 3); None when the value is not a dotted number."""
+    """"1.4" -> (1, 4); None when the value is not a dotted number."""
     if not isinstance(value, str) or not re.fullmatch(r"\d+(\.\d+)*", value.strip()):
         return None
     return tuple(int(part) for part in value.strip().split("."))

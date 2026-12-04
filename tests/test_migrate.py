@@ -27,8 +27,8 @@ def decisions_dir(root):
 def set_version(root, decision_id, version):
     path = decisions_dir(root) / f"{decision_id}.md"
     text = path.read_text(encoding="utf-8")
-    assert "schema_version: '1.3'" in text
-    path.write_text(text.replace("schema_version: '1.3'", f"schema_version: '{version}'", 1), encoding="utf-8")
+    assert "schema_version: '1.4'" in text
+    path.write_text(text.replace("schema_version: '1.4'", f"schema_version: '{version}'", 1), encoding="utf-8")
     return path
 
 
@@ -52,7 +52,7 @@ def test_migrates_old_files_and_preserves_content(repo):
     assert sorted(result.migrated) == sorted(ids[:2])
     for i in ids:
         text = (decisions_dir(root) / f"{i}.md").read_text(encoding="utf-8")
-        assert "schema_version: '1.3'" in text
+        assert "schema_version: '1.4'" in text
         assert parse_markdown(text) == before[i]          # every field identical, incl. revision and timestamps
     assert journal_files(root) == journal                 # journal never touched, no event added
     assert stray_files(root) == []
@@ -77,7 +77,7 @@ def test_rerun_is_a_noop(repo):
     assert repo_snapshot(root) == snap
 
 
-@pytest.mark.parametrize("version", ["1.0", "0.9", "2.0", "1.4", "banana"])
+@pytest.mark.parametrize("version", ["1.0", "0.9", "2.0", "1.5", "banana"])
 def test_unsupported_versions_error_and_touch_nothing(repo, version):
     root, _, ids = repo
     set_version(root, ids[0], "1.1")
@@ -148,7 +148,7 @@ def test_raise_inside_commit_leaves_files_unchanged(repo, monkeypatch):
 
 def test_old_client_refuses_newer_schema_with_upgrade_message_and_writes_nothing(repo, make_decision):
     root, service, ids = repo
-    set_version(root, ids[0], "1.4")
+    set_version(root, ids[0], "1.5")
     snap = repo_snapshot(root)
     for call in (
         lambda: service.propose(make_decision("New"), actor=Actor.human("asha")),
@@ -158,13 +158,13 @@ def test_old_client_refuses_newer_schema_with_upgrade_message_and_writes_nothing
     ):
         with pytest.raises(Exception) as raised:
             call()
-        assert "upgrade" in str(raised.value).lower() and "1.4" in str(raised.value)
+        assert "upgrade" in str(raised.value).lower() and "1.5" in str(raised.value)
     assert repo_snapshot(root) == snap
 
 
 def test_old_client_cli_refuses_with_upgrade_message(repo, capsys):
     root, _, ids = repo
-    set_version(root, ids[0], "1.4")
+    set_version(root, ids[0], "1.5")
     snap = repo_snapshot(root)
     code = main(["propose", "--root", str(root), "--title", "Another one", "--summary", "S"])
     assert code == 1 and "upgrade" in capsys.readouterr().err.lower()
@@ -202,3 +202,41 @@ def test_cli_migrate_errors(repo, capsys):
 def test_cli_migrate_without_repository(tmp_path, capsys):
     assert main(["migrate", "--root", str(tmp_path)]) == 1
     assert "decigraph init" in capsys.readouterr().err
+
+
+def test_dry_run_lists_13_files_and_migrate_rewrites_only_the_version(repo):
+    root, _, ids = repo
+    path = set_version(root, ids[0], "1.3")
+    before_text = path.read_text(encoding="utf-8")
+    assert "proposed_for" in before_text                   # a 1.3 file written by W3 keeps its value
+    snap = repo_snapshot(root)
+    assert migrate(root, dry_run=True).would_migrate == [ids[0]]
+    assert repo_snapshot(root) == snap
+    assert migrate(root).migrated == [ids[0]]
+    after_text = path.read_text(encoding="utf-8")
+    assert after_text == before_text.replace("schema_version: '1.3'", "schema_version: '1.4'", 1)
+    assert migrate(root).migrated == []                    # idempotent
+
+
+def test_migrate_does_not_invent_proposed_for(repo):
+    root, _, ids = repo
+    path = set_version(root, ids[0], "1.3")
+    text = "\n".join(line for line in path.read_text(encoding="utf-8").splitlines() if not line.startswith("proposed_for:"))
+    path.write_text(text + "\n", encoding="utf-8")
+    migrate(root)
+    migrated = parse_markdown(path.read_text(encoding="utf-8"))
+    assert migrated.proposed_for is None and migrated.schema_version == "1.4"
+
+
+def test_old_client_refuses_14_with_upgrade_message(repo, monkeypatch):
+    """Simulate a decigraph that only knows schema 1.3 reading a 1.4 file."""
+    from decigraph import schema
+    from decigraph.repositories import markdown
+    root, service, ids = repo
+    snap = repo_snapshot(root)
+    monkeypatch.setattr(schema, "SCHEMA_VERSION", "1.3")
+    monkeypatch.setattr(markdown, "SCHEMA_VERSION", "1.3")
+    with pytest.raises(Exception) as raised:
+        service.decisions.get(ids[0])
+    assert "upgrade" in str(raised.value).lower() and "1.4" in str(raised.value)
+    assert repo_snapshot(root) == snap
