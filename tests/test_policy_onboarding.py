@@ -48,8 +48,9 @@ def platform_review(repo, stub, reviews):
 
 
 def test_strengthening_is_info_and_passes_every_tier(onboarding):
-    write_config(onboarding, BASE.replace("required_approvals: 1", "required_approvals: 2")
-                 + "verify_approvals: true\nrequire_signed_commits: true\nallow_agent_accept: false\n")
+    # (A second required approval with a single approver would be a strengthening that nobody can satisfy:
+    # that is reported as quorum_unreachable, see test_y4_quorum_unreachable.py.)
+    write_config(onboarding, BASE + "required_triage: true\nverify_approvals: true\nrequire_signed_commits: true\nallow_agent_accept: false\n")
     commit(onboarding)
     report = review.review(onboarding, "main", "HEAD")
     assert found(report) == [("policy_strengthened", "info")]

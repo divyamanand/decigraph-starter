@@ -76,6 +76,7 @@ To try it on ready-made data, build the demo repositories: `python demo/build_de
 | `amend` the scope or review date of an accepted decision | yes | no |
 | `accept`, `supersede` | yes | only if `allow_agent_accept` is on and one approval is enough |
 | `approve`, `reject`, `deprecate`, `confirm` | yes | no |
+| `correct` a typo in the text of an accepted decision | yes (approvers, `path_approvers`) | no |
 
 When `approvers` is set, an agent may accept only while acting for one of them. A decision accepted by an agent is marked as such and reported until a person runs `decigraph confirm`. A command run inside an agent's shell (Claude Code, Cursor) acts as that agent, so an agent cannot approve its own work through the command line. On one machine this boundary is advisory. The pull-request check detects what it can see, and it blocks a merge only with the controls in [Making it a real gate](#making-it-a-real-gate).
 
@@ -87,12 +88,14 @@ Each row below is checked by `tests/test_docs_claims.py`, which performs the att
 
 | Attack | Outcome | Code | Precondition for this outcome |
 |---|---|---|---|
-| <!-- claim:hand-edit --> Hand edit of an accepted decision file | `error` | `hash_mismatch` | The check runs on the change (also `accepted_content_changed`, `unjournaled_change`). A merge is blocked only with a required check plus branch protection |
+| <!-- claim:hand-edit --> Hand edit of an accepted decision file | `error` | `accepted_content_changed` | `decigraph review` reports `accepted_content_changed` and `unjournaled_change` (and `approval_content_changed` when a proposal's approved text is edited); `decigraph verify` and `validate` report `hash_mismatch`. A merge is blocked only with a required check plus branch protection |
 | <!-- claim:deletion --> Deleting a decision file | `error` | `decision_removed` | Review needs a base branch to compare with; `verify` reports `decision_missing` |
 | <!-- claim:journal-edit --> Editing an existing journal event | `error` | `journal_modified` | Review compares with the merge-base, so it needs a pull request (`verify` alone reports `chain_broken`) |
 | <!-- claim:journal-delete --> Deleting a journal event | `error` | `journal_deleted` | Same as above (`verify` alone reports `unjournaled_record` when the decision has no event left) |
 | <!-- claim:journal-delete-first --> Deleting the only (first) journal event of a decision | `error` | `unjournaled_record` | Whole-tree `verify` and `validate`, no base needed: every decision file must be backed by at least one event |
-| <!-- claim:journal-backdate --> Backdating or post-dating a journal event | `warning` | `event_timestamp_skew` | Only when the event is more than a day away from its commit's author/committer dates. Both are self-reported; this is a hint, not proof |
+| <!-- claim:journal-backdate --> Backdating a journal event before the event it follows in its decision's chain | `error` | `event_out_of_order` | Review compares the new event with its chain predecessor (and, as `event_timestamp_skew`, with the base commit date). Dates are self-reported, so a forger who stays after the previous event is not caught |
+| <!-- claim:journal-postdate --> Post-dating a journal event (more than a day after its commit) | `warning` | `event_timestamp_skew` | A hint, not proof: both dates are self-reported |
+| <!-- claim:journal-late-commit --> Committing an event days after it was recorded (honest late commit) | `info` | `event_recorded_earlier` | Only when the event is still dated after the event it follows and after the base commit; anything earlier is the backdating row above |
 | <!-- claim:forged-event --> Hand-written, hash-correct event that rewrites accepted text | `error` | `accepted_content_changed` | Review compares accepted text with the merge-base, whatever the journal says. Needs a pull request |
 | <!-- claim:forged-event-other-person --> Event naming a person who did not author the commit | `error` | `actor_commit_mismatch` | Commit is in the history review can see (not a shallow clone), and added events of one person |
 | <!-- claim:spoof-committer --> Committer e-mail set to the victim's | `error` | `actor_commit_mismatch` | None: the committer e-mail is ignored, only the commit author counts |
@@ -175,7 +178,8 @@ A base that has decisions but **no `config.yaml`** is judged by the defaults, so
 | `propose`, `amend` | Create or edit a proposal |
 | `accept`, `approve`, `reject`, `confirm`, `deprecate` | Decide (people only, except `accept` where allowed). `confirm --all` confirms every waiting agent decision |
 | `supersede OLD --with NEW` | Replace an accepted decision |
-| `link A depends_on B`, `unlink` | Relate decisions |
+| `correct ID --field summary --value "..." --reason "typo"` | Fix a typo or wording (`title`, `summary`, `rationale`, `context`) of an accepted decision. People who may decide on it only. Journaled; see [Fixing a typo](#fixing-a-typo-in-an-accepted-decision) |
+| `link A depends_on B`, `unlink` | Relate decisions. `unlink A conflicts_with B --reason "..."` is how a conflict is retired on purpose (`conflict_link_unlinked`, info) |
 | `comment`, `implement` | Add a remark; attach commits and pull requests |
 | `list`, `search`, `show` | Find and read decisions |
 | `log`, `who` | History of actions; everyone involved in a decision |
@@ -187,7 +191,7 @@ A base that has decisions but **no `config.yaml`** is judged by the defaults, so
 | `anchor [--ref REF]`, `anchor --verify ANCHOR` | Prints `decigraph-anchor:v1:<events>:<digest>` of the journal; pin it somewhere an attacker with write access cannot edit (a ticket, a signed tag). `--verify` exits 1 if the first N events no longer match, or events were removed. Newer events are allowed |
 | `migrate [--dry-run]` | Rewrites decision files of schema 1.1 to 1.3 to the current schema (1.4). Appends one journaled `migrate` event per rewritten file (hash chain intact) by an actor allowed to re-scope accepted decisions (a person on `approvers`; an agent is refused). Nothing is written unless every file can be upgraded. `review` reports a migration whose content is unchanged as info (`schema_migrated`); a `migrate` event on a record whose content changed is an error (`migrate_not_pure`) |
 | `doctor` | Shows which protections are on (CODEOWNERS, workflow, signed commits, policy). Always exits 0 |
-| `review --base main` | What the pull-request check would report |
+| `review --base main [--head REF] [--local]` | What the pull-request check would report. Off CI with no `--github-repo`, approvals that need GitHub are not checked and are reported as info (`verification_skipped_local`); see [Checking before you push](#checking-before-you-push-review---local) |
 | `graph` | Open the decision graph in a browser |
 | `export madr\|json\|html` | Export as MADR files, JSON or a standalone HTML page |
 | `mcp` | Run the MCP server |
@@ -273,7 +277,7 @@ On each pull request it reviews the merged result and posts one comment, updated
 | Tampering errors: `hash_mismatch`, `chain_broken`, `journal_modified`, `journal_deleted`, `unjournaled_change` on an accepted decision, `decision_removed`, `policy_weakened`, `approval_unverified`, `actor_commit_mismatch`, `commit_unsigned` | `errors`, `conflicts`, `warnings`, `tamper` |
 | Tampering warnings: `conflict_link_removed`, `policy_changed`, `legacy_event_added`, `actor_unchecked`, `event_timestamp_skew` | `warnings`, `tamper` |
 | A decision accepted by an agent and not confirmed (`unconfirmed_agent_decision`), a candidate conflict (`candidate_conflict`) | `warnings` |
-| Informational: `chain_forked` (two branches changed one decision; `decigraph repair` re-links it), `policy_strengthened`, `policy_change_approved`, `schema_migrated` | none |
+| Informational: `chain_forked` (two branches changed one decision; `decigraph repair` re-links it), `event_recorded_earlier` (work committed days after it was recorded), `conflict_link_unlinked` (a reasoned `decigraph unlink` of a conflict by a permitted person), `policy_strengthened`, `policy_change_approved`, `schema_migrated` | none |
 | Which accepted decisions govern the files the pull request changes | none |
 | Problems that already exist on the base branch | none |
 
@@ -315,6 +319,22 @@ With `verify_approvals`, a person listed in `path_approvers` for a decision's pa
 **Teams in CODEOWNERS.** An `@org/team` owner of `.decisions/` is resolved through the GitHub teams API, which needs a token that can read the organisation's teams (the default `GITHUB_TOKEN` cannot; pass a fine-grained token or app token as `github-token`). If the team cannot be read, the check fails closed with `team_unresolved`. The simple recipe that needs no extra token is to list people in CODEOWNERS instead of a team, or to use `path_approvers` with `identities`.
 
 **Empty `approvers`.** With `approvers: []` and `required_approvals` above 1, anyone can approve, so one person with two e-mail addresses meets the quorum. `decigraph validate`, `doctor` and `review` warn (`approvers_empty`); list the approvers.
+
+### When approvals are stuck (`quorum_unreachable`)
+
+A policy can be valid and still impossible to satisfy: the only listed approver with `allow_self_approval: false`, a `path_approvers` rule with fewer people than `required_approvals`, or a decision whose scope touches two rules that share no approver. `decigraph doctor`, `validate` and `review` warn with the code `quorum_unreachable` and name the rule. The way out is always the same: add a person with a small onboarding pull request that changes only `config.yaml` and is approved by a CODEOWNER (the policy is read from the base branch, so it takes effect once merged). A sole owner who cannot approve their own proposals needs a second approver added this way; until then, a temporary `lead_approvers` entry or a decision scoped to a single path lets one reachable person decide. [docs/pm-guide.md](docs/pm-guide.md) walks through it.
+
+### Fixing a typo in an accepted decision
+
+Accepted text cannot be edited. For a typo or wording fix, a person who may decide on the decision runs `decigraph correct ID --field summary --value "..." --reason "typo"` (fields: `title`, `summary`, `rationale`, `context`; not alternatives or consequences, which need `supersede`). It appends a journaled `correct` event whose note binds the old and the new text hash, rewrites the text, bumps the revision and drops approvals that were given for the old text: with `required_approvals: 1` the correcting person becomes the approval for the new text; with more, the decision returns to `proposed` carrying that one approval until enough people `approve` the corrected text. Agents and people who are not approvers (or not listed for a `path_approvers` rule the decision touches) are refused. `review` accepts a text change of an accepted decision only when `correct` events by such people lead exactly from the base text to the head text; a hand edit with a forged `correct` label is still `accepted_content_changed`.
+
+### Checking before you push (`review --local`)
+
+`decigraph review --base main --head HEAD` on a laptop cannot ask GitHub who approved the pull request. With `verify_approvals: true` that used to be an error (`verification_skipped`). Now, when no `--github-repo` is given and `GITHUB_ACTIONS` is unset, or with `--local`, the review runs every other check and reports the skipped one as info (`verification_skipped_local`). In CI (`GITHUB_ACTIONS` set, or `--github-repo`/`--pr` given) a review that cannot verify approvals still fails with `verification_skipped`. Note that a local review judges the head by the base branch's policy; CI judges the merge commit.
+
+### Merge queue and squash merges
+
+The sample workflow runs on `pull_request`. A GitHub merge queue builds a separate `merge_group` commit that no `pull_request` run has checked, so to check it too add `merge_group:` to the workflow's `on:` triggers (the Action then reviews the default branch against the queue commit; its base is the default branch, as `github.base_ref` is empty there). `decigraph doctor` warns when other workflows in the repository use `merge_group` and the DeciGraph workflow does not (best effort: it looks for the word in the workflow text). Limitation: a `merge_group` run carries no pull request number, so with `verify_approvals: true` it cannot verify approvals and reports `verification_skipped` (an error); with a merge queue, either keep the `pull_request` check as the required one and leave the queue run out, or accept that the queue run checks hashes, chains and policy only. A squash merge puts every commit's journal events into one commit with one author, so events written by several people share one author in the history; `review` reports what it cannot tie to the commit author (`actor_unchecked`, `actor_commit_mismatch`; see the identity rows in the table above). Prefer "Rebase and merge" or "Create a merge commit" for branches that carry decision events.
 
 **Cross-clone caveat.** The write lock (`.decisions/.lock`) is a local file, so it serialises writers on one machine only. Two clones are not coordinated while they work. Merges are still safe: every record is its own file with a unique ID, so independent actions do not touch the same file, and the review checks the merged result.
 

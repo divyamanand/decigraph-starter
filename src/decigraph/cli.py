@@ -193,7 +193,7 @@ def cmd_init(args: argparse.Namespace) -> None:
 def cmd_doctor(args: argparse.Namespace) -> None:
     service = open_service(args)
     policy = service.policy()
-    data = doctor_module.inspect(service.repository_root, policy.verify_approvals, policy)
+    data = doctor_module.inspect(service.repository_root, policy.verify_approvals, policy, service._load()[0])
     emit(args, data, doctor_module.to_text(data))
 
 
@@ -293,7 +293,7 @@ cmd_reject = _single("reject", "Rejected.", lambda s, a, actor: s.reject(a.id, a
 cmd_deprecate = _single("deprecate", "Deprecated.", lambda s, a, actor: s.deprecate(a.id, actor=actor, reason=a.reason, expected_revision=a.expected_revision))
 cmd_comment = _single("comment", "Comment added.", lambda s, a, actor: s.comment(a.id, actor=actor, text=a.message))
 cmd_link = _single("link", "Linked.", lambda s, a, actor: s.link(a.source, a.relation, a.target, actor=actor, note=a.note or ""))
-cmd_unlink = _single("unlink", "Unlinked.", lambda s, a, actor: s.unlink(a.source, a.relation, a.target, actor=actor))
+cmd_unlink = _single("unlink", "Unlinked.", lambda s, a, actor: s.unlink(a.source, a.relation, a.target, actor=actor, reason=a.reason or ""))
 cmd_implement = _single("implement", "Implementation recorded.", lambda s, a, actor: s.implement(
     a.id, actor=actor, commits=a.commit or [], pull_requests=a.pr or [], status=a.status, notes=a.notes))
 
@@ -445,15 +445,22 @@ def cmd_validate(args: argparse.Namespace) -> None:
     from decigraph.graph.validation import ValidationIssue
     config_warnings = [ValidationIssue("approvers_empty", "warning", text)
                        for text in service.policy().config_warnings()]
-    shown = [*report.issues, *conflicts, *config_warnings, *(overlaps if args.overlaps else [])]
-    tally = {level: sum(1 for item in shown if item.severity == level) for level in ("error", "warning", "info")}
-    counts = {"errors": tally["error"], "warnings": tally["warning"], "notes": tally["info"]}
+    from decigraph import reachability
+    stuck = [ValidationIssue("quorum_unreachable", "warning", text.partition(": ")[2])
+             for text in reachability.policy_problems(service.policy())]
+    stuck += [ValidationIssue("quorum_unreachable", "warning", text, (decision.id,))
+              for decision, text in reachability.decision_problems(service.policy(), service._load()[0])]
+    shown = [*report.issues, *conflicts, *config_warnings, *stuck, *(overlaps if args.overlaps else [])]
     state = review_module.worktree_state(service.repository_root, DIRECTORY)
     integrity = verify_module.verify_history(
         state.hashed_events(), state.decision_hashes,
         {identifier: item.title for identifier, item in state.decisions.items()}, state.unreadable)
     quorum = quorum_module.check_accepted(state.decisions, state.events, service.policy())
     integrity.issues.extend(quorum.issues)
+    # One tally over everything printed, integrity and quorum errors included.
+    levels = [item.severity for item in shown] + [issue.level for issue in integrity.issues]
+    tally = {level: levels.count(level) for level in ("error", "warning", "info")}
+    counts = {"errors": tally["error"], "warnings": tally["warning"], "notes": tally["info"]}
     data = {"valid": report.is_valid and integrity.ok, "issues": [serialize.issue(item) for item in shown],
             "counts": counts, "verify": integrity.to_dict(),
             "quorum": {"checked": quorum.checked, "unverified": quorum.unverified, "unconfirmed": quorum.unconfirmed}}
@@ -594,7 +601,12 @@ def cmd_review(args: argparse.Namespace) -> None:
     root = find_root(args.root)
     if not gitio.is_repository(root):
         raise CliError(f"{root} is not a Git repository")
-    report = review_module.review(root, args.base, args.head, platform=_platform_info(args, root))
+    platform = _platform_info(args, root)
+    # A local preflight: asked for with --local, or implied when there is no pull request information and this is
+    # not CI. In CI (GITHUB_ACTIONS) or with --github-repo, a review that cannot verify approvals stays an error.
+    in_ci = bool(os.environ.get("GITHUB_ACTIONS"))
+    local = platform is None and not in_ci          # --local states it; it is also the default off CI
+    report = review_module.review(root, args.base, args.head, platform=platform, local=local)
     markdown = review_module.to_markdown(report, fail_on=args.fail_on, show_existing=args.show_existing)
     if args.markdown_out:
         Path(args.markdown_out).write_text(markdown, encoding="utf-8", newline="\n")
@@ -817,6 +829,9 @@ def build_parser() -> argparse.ArgumentParser:
         sub.add_argument("target")
         if name == "link":
             sub.add_argument("--note", "-m")
+        else:
+            sub.add_argument("--reason", "-m", help="why the link goes (recorded in the journal; for a conflicts_with "
+                                                    "link on accepted decisions, review accepts a reasoned unlink)")
 
     sub = add("implement", cmd_implement, "Record the commits and pull requests that carry out a decision")
     sub.add_argument("id")
@@ -858,6 +873,9 @@ def build_parser() -> argparse.ArgumentParser:
             sub.add_argument("--markdown-out", metavar="FILE", help="also write the Markdown report here")
             sub.add_argument("--show-existing", action="store_true",
                              help="list problems that were already on the base in full (default: folded away)")
+            sub.add_argument("--local", action="store_true",
+                             help="local preflight: approvals that need GitHub are reported as info, not failures "
+                                  "(implied when no --github-repo is given and GITHUB_ACTIONS is unset)")
             sub.add_argument("--github-repo", metavar="OWNER/NAME",
                              help="verify approvals against this GitHub repository (token from $GITHUB_TOKEN)")
             sub.add_argument("--pr", type=int, metavar="N", help="pull request number for --github-repo")

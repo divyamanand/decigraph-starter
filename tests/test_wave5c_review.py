@@ -255,6 +255,7 @@ def test_verify_approvals_off_does_not_complain_about_missing_platform(git_repo)
 def test_cli_review_reports_verification_skipped(git_repo, monkeypatch, capsys):
     verified_repo(git_repo)
     monkeypatch.chdir(git_repo)
+    monkeypatch.setenv("GITHUB_ACTIONS", "true")
     rc = main(["review", "--base", "main", "--head", "HEAD", "--format", "json"])
     assert rc == 1 and "verification_skipped" in capsys.readouterr().out
 
@@ -366,3 +367,29 @@ def test_deleting_the_decisions_folder_is_an_error(git_repo, monkeypatch):
     assert "decisions_removed" in errors(report) and report.failed("tamper")
     monkeypatch.chdir(git_repo)
     assert main(["review", "--base", "main", "--head", "HEAD", "--fail-on", "tamper"]) == 1
+
+
+# ---------------------------------------------------------------- H14: local preflight
+
+def test_local_review_reports_skipped_verification_as_info(git_repo, monkeypatch, capsys):
+    verified_repo(git_repo)
+    (git_repo / "x").write_text("x")
+    commit(git_repo)
+    monkeypatch.chdir(git_repo)
+    monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
+    for extra in (["--local"], []):                      # explicit, and implied off CI
+        rc = main(["review", "--base", "main", "--head", "HEAD", "--format", "json", *extra])
+        out = capsys.readouterr().out
+        assert rc == 0 and "verification_skipped_local" in out and '"code": "verification_skipped"' not in out
+    report = review.review(git_repo, "main", "HEAD", local=True)
+    assert [(f.code, f.level) for f in report.findings if f.code.startswith("verification_")] == \
+        [("verification_skipped_local", "info")]
+    assert not report.failed("tamper")
+
+
+def test_ci_never_downgrades_the_skip(git_repo, monkeypatch, capsys):
+    verified_repo(git_repo)
+    monkeypatch.chdir(git_repo)
+    monkeypatch.setenv("GITHUB_ACTIONS", "true")
+    assert main(["review", "--base", "main", "--head", "HEAD", "--format", "json", "--local"]) == 1
+    assert '"code": "verification_skipped"' in capsys.readouterr().out

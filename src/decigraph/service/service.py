@@ -385,8 +385,12 @@ class DecisionService:
             return self._apply("link", actor, now, before=before, put_edges=[edge], note=note)
 
     def unlink(self, source_id: str, relation: RelationType | str, target_id: str, *,
-               actor: Actor) -> ActionResult:
-        """Remove a relationship. Only the edge has to exist, so dangling edges can be cleaned up."""
+               actor: Actor, reason: str = "") -> ActionResult:
+        """Remove a relationship. Only the edge has to exist, so dangling edges can be cleaned up.
+
+        "reason" is recorded as the event's note; review treats a reasoned unlink of a conflicts_with link by a
+        permitted person as information instead of a warning.
+        """
         with self._lock:
             before = self._begin("unlink", actor)
             relation = self._linkable_relation(relation)
@@ -398,10 +402,13 @@ class DecisionService:
             edge = next((item for item in before[1] if item.edge_id == edge_id), None)
             if edge is None:
                 raise NotFound(f"No {relation.value} relationship between {source_id!r} and {target_id!r}")
-            if relation.value == "conflicts_with" and any(
-                    item.status == "accepted" for item in before[0] if item.id in (source_id, target_id)):
+            ends = [item for item in before[0] if item.id in (source_id, target_id)]
+            if relation.value == "conflicts_with" and any(item.status == "accepted" for item in ends):
                 self._policy.check("unlink_conflict", actor)
-            return self._apply("unlink", actor, self._clock(), before=before, remove_edges=[edge])
+                for item in ends:
+                    self._policy.check_scope("unlink_conflict", actor, item.scope)
+            return self._apply("unlink", actor, self._clock(), before=before, remove_edges=[edge],
+                               note=(reason or "").strip())
 
     # ---------------------------------------------------------------------- reads
 

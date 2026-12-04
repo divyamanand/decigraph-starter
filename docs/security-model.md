@@ -18,12 +18,14 @@ Each row is checked by `tests/test_docs_claims.py`, which performs the attack in
 
 | Attack | Outcome | Code | Precondition for this outcome |
 |---|---|---|---|
-| <!-- claim:hand-edit --> Hand edit of an accepted decision file | `error` | `hash_mismatch` | The check runs on the change (also `accepted_content_changed`, `unjournaled_change`). A merge is blocked only with a required check plus branch protection |
+| <!-- claim:hand-edit --> Hand edit of an accepted decision file | `error` | `accepted_content_changed` | `decigraph review` reports `accepted_content_changed` and `unjournaled_change` (and `approval_content_changed` when a proposal's approved text is edited); `decigraph verify` and `validate` report `hash_mismatch`. A merge is blocked only with a required check plus branch protection |
 | <!-- claim:deletion --> Deleting a decision file | `error` | `decision_removed` | Review needs a base branch to compare with; `verify` reports `decision_missing` |
 | <!-- claim:journal-edit --> Editing an existing journal event | `error` | `journal_modified` | Review compares with the merge-base, so it needs a pull request (`verify` alone reports `chain_broken`) |
 | <!-- claim:journal-delete --> Deleting a journal event | `error` | `journal_deleted` | Same as above (`verify` alone reports `unjournaled_record` when the decision has no event left) |
 | <!-- claim:journal-delete-first --> Deleting the only (first) journal event of a decision | `error` | `unjournaled_record` | Whole-tree `verify` and `validate`, no base needed: every decision file must be backed by at least one event |
-| <!-- claim:journal-backdate --> Backdating or post-dating a journal event | `warning` | `event_timestamp_skew` | Only when the event is more than a day away from its commit's author/committer dates. Both are self-reported; this is a hint, not proof |
+| <!-- claim:journal-backdate --> Backdating a journal event before the event it follows in its decision's chain | `error` | `event_out_of_order` | Review compares the new event with its chain predecessor (and, as `event_timestamp_skew`, with the base commit date). Dates are self-reported, so a forger who stays after the previous event is not caught |
+| <!-- claim:journal-postdate --> Post-dating a journal event (more than a day after its commit) | `warning` | `event_timestamp_skew` | A hint, not proof: both dates are self-reported |
+| <!-- claim:journal-late-commit --> Committing an event days after it was recorded (honest late commit) | `info` | `event_recorded_earlier` | Only when the event is still dated after the event it follows and after the base commit; anything earlier is the backdating row above |
 | <!-- claim:forged-event --> Hand-written, hash-correct event that rewrites accepted text | `error` | `accepted_content_changed` | Review compares accepted text with the merge-base, whatever the journal says. Needs a pull request |
 | <!-- claim:forged-event-other-person --> Event naming a person who did not author the commit | `error` | `actor_commit_mismatch` | Commit is in the history review can see (not a shallow clone), and added events of one person |
 | <!-- claim:spoof-committer --> Committer e-mail set to the victim's | `error` | `actor_commit_mismatch` | None: the committer e-mail is ignored, only the commit author counts |
@@ -50,7 +52,7 @@ Not in the table because they are not detectable by design: a repository admin w
 - **Append-only journal.** Review compares with the merge-base: modified or deleted events are `journal_modified` / `journal_deleted`; a removed decision is `decision_removed`. `decigraph anchor` prints a journal head you can pin outside the repository and re-check later.
 - **Accepted content is fixed.** Review compares every decision accepted at the merge-base with head: any change to its text, title, rationale or alternatives is `accepted_content_changed`, even when a hash-correct journal event vouches for it and even when the same change supersedes it (a supersede changes status only). Any other change is judged by its real effect (deprecate, supersede, rescope, confirm, implement) against the base policy, whatever the event's label claims (`accepted_change_not_permitted`). Approvals record a hash of the text they approved; editing text afterwards is `approval_content_changed`.
 - **Base-branch policy.** Review applies the rules from the merge-base, so a pull request cannot loosen its own rules (`policy_weakened`, `policy_violation`). A base with decisions but no `config.yaml` is judged by the defaults, not by the head's config.
-- **Authorship.** Each new event is tied to the commit that added it; only the commit author counts (`actor_commit_mismatch`). `require_signed_commits` adds `commit_unsigned`. Event dates far from the commit dates are `event_timestamp_skew`.
+- **Authorship.** Each new event is tied to the commit that added it; only the commit author counts (`actor_commit_mismatch`). `require_signed_commits` adds `commit_unsigned`. Event dates after the commit are `event_timestamp_skew`; a late commit of honest work is `event_recorded_earlier` (info); an event older than the one it follows is `event_out_of_order` (error).
 - **Verified approvals** (`verify_approvals: true`). A person's approval counts only if their mapped GitHub account approved the pull request (`approval_unverified`); with no pull request information the review fails (`verification_skipped`).
 - **`--fail-on tamper`.** Fails on every error, every new conflict and the tampering warnings below; the Action default.
 
@@ -60,7 +62,8 @@ Not in the table because they are not detectable by design: a repository admin w
 | `policy_changed` | The policy file changed in a way that is not a clear weakening; a person should read the diff |
 | `legacy_event_added` | A journal event without chain fields was added |
 | `actor_unchecked` | An actor could not be attributed to the commit author (squash, bot commit, shallow clone) |
-| `event_timestamp_skew` | An event is dated outside its commit's dates |
+| `event_timestamp_skew` | An event is dated more than a day after its commit, or before its chain predecessor or the base commit |
+| `event_recorded_earlier` | Info: an event was recorded days before it was committed (late commit), but after its predecessor and the base commit |
 
 The list lives in one place, `TAMPER_CODE_DOCS` in `src/decigraph/review.py`. An agent decision that is only unconfirmed is not in it.
 

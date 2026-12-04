@@ -6,7 +6,7 @@ import re
 from importlib import metadata
 from pathlib import Path
 
-from decigraph import __version__, codeowners, gitio
+from decigraph import __version__, codeowners, gitio, reachability
 
 RECOMMENDED_CODEOWNERS = "/.decisions/ @your-org/decision-owners"
 RECOMMENDED_GITHUB_OWNERS = "/.github/ @your-org/decision-owners"
@@ -43,14 +43,22 @@ def _workflow_warnings(root: Path, owners: codeowners.CodeOwners) -> list[str]:
             "review from Code Owners in branch protection.")
     workflows = root / ".github" / "workflows"
     files = sorted(workflows.glob("*.y*ml")) if workflows.is_dir() else []
+    texts = {}
     for path in files:
         try:
-            text = path.read_text(encoding="utf-8", errors="replace")
+            texts[path] = path.read_text(encoding="utf-8", errors="replace")
         except OSError:
             continue
+    uses_merge_queue = any("merge_group" in text for text in texts.values())
+    for path, text in texts.items():
         if "decigraph" not in text.lower():
             continue
         name = f".github/workflows/{path.name}"
+        if uses_merge_queue and "merge_group" not in text:
+            warnings.append(
+                f"{name}: other workflows run on merge_group (this repository uses a merge queue) but the DeciGraph "
+                "check triggers only on pull_request, so the merge-queue commit is never checked. Add a merge_group "
+                "trigger (see the README, 'Merge queue and squash merges').")
         if "timeout-minutes" not in text:
             warnings.append(f"{name}: no timeout-minutes on the job; add one (for example 10) so a hung run cannot stall merges.")
         if "concurrency" not in text:
@@ -63,13 +71,17 @@ def _workflow_warnings(root: Path, owners: codeowners.CodeOwners) -> list[str]:
     return warnings
 
 
-def inspect(root: Path, verify_approvals: bool, policy=None) -> dict:
+def inspect(root: Path, verify_approvals: bool, policy=None, decisions=None) -> dict:
     owners = codeowners.load(root)
     covered = owners.status == "present" and bool(owners.owners_for(codeowners.DECISIONS_DIR))
     try:
         shallow = gitio.run(root, "rev-parse", "--is-shallow-repository").strip() == "true"
     except gitio.GitError:
         shallow = None
+    warnings = _workflow_warnings(Path(root), owners)
+    if policy is not None:
+        warnings += policy.config_warnings() + reachability.policy_problems(policy)
+        warnings += [text for _, text in reachability.decision_problems(policy, list(decisions or []))]
     return {
         "codeowners": "present" if covered else "absent",
         "codeowners_source": owners.source,
@@ -78,7 +90,7 @@ def inspect(root: Path, verify_approvals: bool, policy=None) -> dict:
         "shallow_clone": shallow,
         "version": __version__,
         "editable_install": _editable(),
-        "warnings": _workflow_warnings(Path(root), owners) + (policy.config_warnings() if policy is not None else []),
+        "warnings": warnings,
     }
 
 

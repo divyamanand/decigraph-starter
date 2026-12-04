@@ -1,0 +1,82 @@
+# DeciGraph for product and engineering managers: a one-page guide
+
+Decisions live in your repository under `.decisions/`, next to the code. People and AI agents propose them, approvers accept them, and a pull-request check refuses changes that edit or hide accepted decisions.
+
+## 1. Install
+
+```bash
+pipx install "decigraph-core @ git+https://github.com/Hemlata009/decigraph-starter"
+cd your-repo
+decigraph init          # creates .decisions/ with a config.yaml to edit
+decigraph doctor        # which protections are on; always exits 0
+```
+
+## 2. Say who you are
+
+DeciGraph uses your Git e-mail (`git config user.email`) as your identity. Check it with `decigraph whoami`. In `.decisions/config.yaml` list who may approve, and map each e-mail to a GitHub login so approvals can be verified:
+
+```yaml
+approvers: [asha@example.com, ben@example.com]
+identities:
+  asha@example.com: asha-rao
+  ben@example.com: ben-okoro
+```
+
+Commits that add decision events must be authored by the person the event names. If you commit through a `noreply` address or a web UI, an owner must map it under `author_aliases` first.
+
+## 3. Propose a decision (with the paths it governs)
+
+```bash
+decigraph propose --title "Use PostgreSQL for orders" \
+  --summary "Orders live in PostgreSQL." \
+  --rationale "We need transactions across servers." \
+  --path src/orders
+```
+
+`--path` matters: it decides which files the decision governs, who must approve it when `path_approvers` is set, and which decisions `decigraph why src/orders/db.py` shows. Commit `.decisions/` with the pull request that needs the decision.
+
+## 4. Approve
+
+Someone on the `approvers` list (not the proposer, if `allow_self_approval: false`) runs:
+
+```bash
+decigraph approve dec_3fa9c1d2 -m "Agreed, see the load test"     # or: decigraph accept
+```
+
+With `required_approvals: 2` the decision stays proposed until two different people have approved. An AI agent can propose, but by default it cannot accept; a person confirms with `decigraph confirm`. With `verify_approvals: true` an approval counts only if that person's GitHub account also approved the pull request.
+
+## 5. Fix a typo in an accepted decision
+
+Accepted text is frozen, so do not edit the file. Use:
+
+```bash
+decigraph correct dec_3fa9c1d2 --field summary --value "Orders live in PostgreSQL 16." --reason "typo"
+```
+
+Fields are `title`, `summary`, `rationale`, `context`. It is journaled, and approvals given for the old wording are re-collected (with one required approval you become the approval; with more, the decision goes back to proposed until the others approve). To change what was decided, use `decigraph supersede` instead.
+
+## 6. What fails the check, and why
+
+| You see | Meaning | What to do |
+|---|---|---|
+| `accepted_content_changed`, `unjournaled_change`, `approval_content_changed` | An accepted decision (or an approved proposal) was edited by hand | Revert the edit; use `correct`, `amend` (proposals) or `supersede` |
+| `hash_mismatch`, `chain_broken` (from `verify`) | A file or journal event does not match the journal | After merging two branches, run `decigraph repair`; otherwise revert |
+| `journal_modified`, `journal_deleted` | An existing journal event was changed or removed | Never edit `.decisions/journal/`; add events through commands |
+| `actor_commit_mismatch` | An event names a person who did not author the commit | Commit as yourself; ask an owner to map your alias |
+| `policy_violation` | Someone not allowed (or not listed for that path) decided | Ask a listed approver |
+| `policy_weakened`, `policy_changed` | The pull request loosens `config.yaml` | Split it out and have a CODEOWNER approve it |
+| `conflict_link_removed` (error) | A conflict link was deleted by hand | Use `decigraph unlink A conflicts_with B --reason "..."`, or supersede one decision |
+| `verification_skipped` | `verify_approvals` is on but no pull request was given (CI only) | Run on `pull_request`; locally use `decigraph review --local` |
+| `quorum_unreachable` (warning) | The rules can never gather enough approvals | See "When approvals are stuck" below |
+
+Run the same check before you push: `decigraph review --base main --head HEAD` (locally, approvals that need GitHub are reported as info). `decigraph validate` checks the working tree.
+
+## 7. When approvals are stuck
+
+`decigraph doctor` warns `quorum_unreachable` when the policy cannot be satisfied, for example:
+
+- **Sole owner.** One approver and `allow_self_approval: false`: nobody else can approve what the owner proposes, and the owner cannot approve their own. Escape: open a small pull request that changes only `.decisions/config.yaml` to add a second approver, and have a CODEOWNER of that file approve it on GitHub. The policy is read from the base branch, so it applies after that merge. In the meantime, a temporary `lead_approvers: [owner@example.com]` entry lets the owner decide decisions that no path rule places; remove it when the second approver is in.
+- **Small `path_approvers` pool.** A rule lists fewer people than `required_approvals`. Add approvers to that rule the same way, or lower `required_approvals` in a separate, reviewed change.
+- **A decision touching two rules with no common approver.** Narrow its scope to one area, or add a shared approver to both rules.
+
+Everything that adds approvers goes through a pull request approved by a CODEOWNER: it is how the project keeps its owners honest.

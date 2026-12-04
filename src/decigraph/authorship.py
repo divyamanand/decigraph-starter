@@ -10,8 +10,11 @@ event file to the commit that added it:
   when the commit added events by exactly one person; see below.
 * ``commit_unsigned`` (error): the base policy sets ``require_signed_commits`` and the commit that added an event
   has no good signature (``git log --format=%G?`` is not ``G``).
-* ``event_timestamp_skew`` (warning): an event is dated outside the window of its commit's author/committer dates
-  (plus a day), i.e. backdated or post-dated. One finding per commit. Timestamps are self-reported and untrusted.
+* ``event_timestamp_skew`` (warning): an event is dated more than a day AFTER its commit's author/committer dates,
+  or more than a day before them AND earlier than the event it follows in its chain or the base commit (backdated).
+  One finding per commit. Timestamps are self-reported and untrusted.
+* ``event_recorded_earlier`` (info): an event is dated more than a day before its commit but after its chain
+  predecessor and the base commit: work that was committed late.
 * Policy ``trusted_committers`` lists bots whose commits may carry events of anyone; those are not checked.
 * ``actor_unchecked`` (warning): the event cannot be attributed. This happens when the adding commit
   was made by a known bot (an e-mail mapped to a login ending in "bot", or containing "[bot]"),
@@ -28,7 +31,7 @@ Events only in the working tree (no commit yet) are not attributed.
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -114,13 +117,51 @@ def _signature_status(root: str | Path, sha: str) -> str:
         return "N"
 
 
-def _outside_window(event: JournalEvent, commit: AddingCommit) -> bool:
+def _window_side(event: JournalEvent, commit: AddingCommit) -> str | None:
+    """'before' or 'after' when the event is dated more than a day outside the commit's dates, else None."""
     times = [t for t in (commit.author_time, commit.committer_time) if t]
     if not times:
-        return False
+        return None
     low = datetime.fromtimestamp(min(times), timezone.utc) - FUTURE_TOLERANCE
     high = datetime.fromtimestamp(max(times), timezone.utc) + FUTURE_TOLERANCE
-    return not (low <= event.timestamp <= high)
+    if event.timestamp < low:
+        return "before"
+    return "after" if event.timestamp > high else None
+
+
+@dataclass
+class SkewContext:
+    """What makes an early-dated event suspicious: the chain it extends and the date of the merge-base commit."""
+    base_time: datetime | None = None
+    predecessor_time: dict[str, datetime] = field(default_factory=dict)    # event id -> date of the event it follows
+
+    def backdated(self, event: JournalEvent) -> bool:
+        """Dated before the event it follows in its own chain, or before the base commit existed."""
+        previous = self.predecessor_time.get(event.event_id)
+        return (previous is not None and event.timestamp < previous) or \
+               (self.base_time is not None and event.timestamp < self.base_time)
+
+
+def skew_context(root: str | Path, base_commit: str, base_events: list, new_events: list) -> SkewContext:
+    """Build the SkewContext from the verified (hashed) base and new events."""
+    context = SkewContext()
+    try:
+        context.base_time = datetime.fromtimestamp(
+            int(gitio.run(root, "log", "-1", "--format=%ct", base_commit).strip()), timezone.utc)
+    except (gitio.GitError, ValueError):
+        pass
+    by_hash = {item.file_hash: item for item in [*base_events, *new_events]}
+    newest_base: dict[str, object] = {}
+    for item in sorted(base_events, key=lambda i: (i.event.timestamp, i.event.event_id)):
+        if item.primary:
+            newest_base[item.primary] = item
+    for item in new_events:
+        predecessor = by_hash.get(item.event.prev_hash) if item.event.prev_hash else None
+        if predecessor is None and item.primary:
+            predecessor = newest_base.get(item.primary)
+        if predecessor is not None and predecessor is not item:
+            context.predecessor_time[item.event.event_id] = predecessor.event.timestamp
+    return context
 
 
 def _primaries(events) -> tuple[str, ...]:
@@ -128,7 +169,7 @@ def _primaries(events) -> tuple[str, ...]:
 
 
 def check_authorship(root: str | Path, base_commit: str, head: str | None, directory: str,
-                     new_events: list[JournalEvent], policy: DecisionPolicy):
+                     new_events: list[JournalEvent], policy: DecisionPolicy, skew: SkewContext | None = None):
     """Findings about who added each new event and when. At most one finding per commit and reason."""
     from decigraph.review import Finding
     if head is None or not new_events:
@@ -170,14 +211,25 @@ def check_authorship(root: str | Path, base_commit: str, head: str | None, direc
                     f"Commit {label} added {len(group)} journal event(s) but has no good signature "
                     f"(git reports {status!r}) and require_signed_commits is on in the base policy.",
                     _primaries(event for event, _ in group)))
-        skewed = [event for event, _ in group if _outside_window(event, commit)]
+        sides = {event.event_id: _window_side(event, commit) for event, _ in group}
+        # An event dated early but after the chain it extends and after the base commit is just work committed
+        # late (info); one dated before either is backdated, and so is any event dated ahead of its commit.
+        skewed = [event for event, _ in group if sides[event.event_id] == "after"
+                  or (sides[event.event_id] == "before" and (skew is None or skew.backdated(event)))]
+        recorded_earlier = [event for event, _ in group if sides[event.event_id] == "before" and event not in skewed]
         if skewed:
             findings.append(Finding(
                 "event_timestamp_skew", "warning",
                 f"{len(skewed)} journal event(s) added by commit {label} are dated "
                 f"{min(e.timestamp for e in skewed).isoformat()} to {max(e.timestamp for e in skewed).isoformat()}, "
-                "outside the commit's author and committer dates (plus a day): backdated or post-dated. "
-                "Event timestamps are self-reported.", _primaries(skewed)))
+                "outside the commit's author and committer dates (plus a day), and not explained by late "
+                "committing: backdated or post-dated. Event timestamps are self-reported.", _primaries(skewed)))
+        if recorded_earlier:
+            findings.append(Finding(
+                "event_recorded_earlier", "info",
+                f"{len(recorded_earlier)} journal event(s) in commit {label} were recorded more than a day before "
+                "the commit was made (work committed late). They are dated after the event they follow and after "
+                "the base commit, so nothing is wrong.", _primaries(recorded_earlier)))
         if policy.is_trusted_committer(commit.author_email) or policy.is_trusted_committer(commit.committer_email):
             continue
         author_ids = policy.persons_for(commit.author_email) | policy.persons_for(commit.mailmap_author)
@@ -262,5 +314,6 @@ def check_timestamps(base_events: list, new_events: list, *, now: datetime | Non
 def findings_for(root: str | Path, base_commit: str, head: str | None, directory: str, policy: DecisionPolicy,
                  base_events: list, new_events: list) -> list:
     """The single entry point review calls. Both event lists are ``verify.HashedEvent``s."""
-    return [*check_authorship(root, base_commit, head, directory, [item.event for item in new_events], policy),
+    return [*check_authorship(root, base_commit, head, directory, [item.event for item in new_events], policy,
+                              skew_context(root, base_commit, base_events, new_events)),
             *check_timestamps(base_events, new_events)]
