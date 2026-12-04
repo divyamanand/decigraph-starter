@@ -1,0 +1,28 @@
+{
+  "action": "propose",
+  "actor": {
+    "id": "architect-1",
+    "kind": "agent",
+    "name": null,
+    "on_behalf_of": "noreply@anthropic.com"
+  },
+  "changes": [
+    {
+      "after_revision": 1,
+      "after_status": "proposed",
+      "before_revision": null,
+      "before_status": null,
+      "change": "created",
+      "kind": "decision",
+      "record_id": "dec_b3448dca9570440a85e59c1917684a49"
+    }
+  ],
+  "decision_ids": [
+    "dec_b3448dca9570440a85e59c1917684a49"
+  ],
+  "edge_ids": [],
+  "event_id": "evt_aaa58fb073fd4f25b26dd8e6872dee79",
+  "note": "",
+  "schema_version": "1.0",
+  "timestamp": "2026-12-04T18:09:12.458385Z"
+}
