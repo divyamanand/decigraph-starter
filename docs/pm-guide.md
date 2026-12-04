@@ -66,6 +66,7 @@ Who may run it: a **person** (never an agent, and there is no MCP tool for it) w
 | `accepted_content_changed`, `unjournaled_change`, `approval_content_changed` | An accepted decision (or an approved proposal) was edited by hand | Revert the edit; use `correct`, `amend` (proposals) or `supersede` |
 | `hash_mismatch`, `chain_broken` (from `verify`) | A file or journal event does not match the journal | After merging two branches, run `decigraph repair` (the Git merge driver, installed by `init` or `decigraph doctor --fix`, merges same-link and implement-record conflicts for you; `repair` then records the merge); otherwise revert |
 | `repository_busy` (CLI exit 75) | Another writer held the lock for the whole wait; nothing was written | Run the same command again |
+| `merge_dropped_change_recorded` (info) | A repaired merge kept one branch's file and dropped another branch's `amend`/`implement` | Re-apply the change with the CLI when it is still wanted |
 | `merge_unjustified` | A `merge` journal event does not match the file versions it claims to combine | Re-run `decigraph repair` after a clean merge; never hand-write `merge` events |
 | `journal_modified`, `journal_deleted` | An existing journal event was changed or removed | Never edit `.decisions/journal/`; add events through commands |
 | `actor_commit_mismatch` | An event names a person who did not author the commit | Commit as yourself; ask an owner to map your alias |
@@ -81,6 +82,18 @@ Who may run it: a **person** (never an agent, and there is no MCP tool for it) w
 | `quorum_unreachable` (warning) | The rules can never gather enough approvals | See "When approvals are stuck" below |
 
 Run the same check before you push: `decigraph review --base main --head HEAD` (locally, approvals that need GitHub are reported as info). `decigraph validate` checks the working tree.
+
+### After a merge
+
+Parallel branches that touch one decision are the normal case; recovery is always the same few steps.
+
+1. Merge one branch at a time (`git merge <branch>`). Do not use an octopus merge of several branches. The Git merge driver (installed by `init` or `decigraph doctor --fix`) merges identical links, `implement` records, and approvals of two branches that each approved one proposal; a `comment` on a branch never gets in the way.
+2. If Git reports a conflict in a decision file (a title edited on one side and accepted on the other, say), keep one side's file (`git checkout --ours` or `--theirs <file>`) and `git add` it.
+3. Run `decigraph verify`. `hash_mismatch` on a merged decision is expected until the next step.
+4. Run `decigraph repair --dry-run`, then `decigraph repair`. It records a journaled `merge` event per merged branch (driver result) or one `relink` event (the file you kept). Choosing between accepted and rejected needs an approver. It refuses a hand edit; use `correct`, `amend` or `supersede` for those.
+5. A third branch: repeat steps 1 to 4 after it (or run `repair` once after merging all of them).
+6. If the relink dropped a change (an `amend` or `implement` from the branch you did not keep), `repair` prints it, writes it into the relink event, and `verify`/`review` keep it as `merge_dropped_change_recorded` (info). Re-apply it through the CLI when it is still wanted.
+7. Commit `.decisions/journal/` together with the merge.
 
 ## 7. When approvals are stuck
 

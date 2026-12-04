@@ -8,6 +8,15 @@ change is defined in [docs/semver-policy.md](docs/semver-policy.md).
 
 ## [Unreleased]
 
+### Fixed
+- Merge/repair family (H38). `repair` treats hashless events (`comment`) as pass-through at a fork tip, so two branches that
+  each `implement` and `comment` merge and repair cleanly (was `hash_mismatch` plus a "changed by hand" refusal). A third
+  or later branch merged after repairing the first two no longer yields `merge_unjustified`: a `merge` event may build on an
+  earlier justified merge, and the driver's note tracks N-way merges (also merging all branches before one repair). The merge
+  driver unions approvals of two branches that each approved one proposal (accepted when the union reaches
+  `required_approvals`; a withdrawn approval or an agent accept still conflicts). A change dropped by a repaired merge stays
+  visible: the `relink` note lists it and `verify`/`review` report `merge_dropped_change_recorded` (info).
+
 ### Changed
 - `decigraph correct` is sized (H24). A pure typo fix keeps the one-approver flow. A larger change (over 10% of a
   field and more than 3 characters) or a meaning signal (changed number, negation, `sync`/`async`-style prefix flip,

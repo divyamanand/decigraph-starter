@@ -38,6 +38,7 @@ class RepairItem:
     current_hash: str | None = None
     revision: int | None = None
     dropped: tuple[str, ...] = ()      # journal changes of the branch(es) the kept file does not contain
+    dropped_refs: tuple[str, ...] = ()   # the same, short ("amend <event id> by <actor>"), recorded in the relink note
     parents: tuple[tuple[str, str], ...] = ()    # merge only: (file hash, journal event file hash) of each merged branch
 
     @property
@@ -70,13 +71,9 @@ def plan(root: str | Path, directory: str = ".decisions", *, acknowledge: bool =
         group = by_primary.get(decision_id, [])
         ordinary = [item for item in group if item.event.action != verify.RELINK]
         followed = {item.event.prev_hash for item in ordinary if item.event.prev_hash}
-        leaves: dict[str, str | None] = {}
-        leaf_events: dict[str, str] = {}
-        for item in ordinary:
-            change = verify.decision_change(item.event, decision_id)
-            if item.file_hash not in followed and change is not None and change.after_hash:
-                leaves[change.after_hash] = change.after_status
-                leaf_events[change.after_hash] = item.file_hash
+        tips = verify.fork_tips(group, decision_id)
+        leaves: dict[str, str | None] = {hash_: tip.status for hash_, tip in tips.items()}
+        leaf_events: dict[str, str] = {hash_: tip.event_hash for hash_, tip in tips.items()}
         if status == "ok":
             newest_leaf = max((item.event.timestamp for item in ordinary if item.file_hash not in followed),
                               default=None)
@@ -94,9 +91,8 @@ def plan(root: str | Path, directory: str = ".decisions", *, acknowledge: bool =
                                     "its journal chain is not forked, so the file was changed by hand or the journal "
                                     "was altered; repair only resolves merges"))
         elif current not in leaves and (note := merge_driver.read_note(Path(root) / directory, decision_id)) \
-                and note.get("result") == current and set(note.get("parents") or ()) <= set(leaves) \
-                and len(note.get("parents") or ()) == 2:
-            parents = tuple((hash_, leaf_events[hash_]) for hash_ in note["parents"])
+                and note.get("result") == current and len(_note_parents(note, leaves)) >= 2:
+            parents = tuple((hash_, leaf_events[hash_]) for hash_ in _note_parents(note, leaves))
             items.append(RepairItem(decision_id, title, "merge",
                                     "the Git merge driver combined the implementation records of both branches; "
                                     "record the merge in the journal",
@@ -112,8 +108,21 @@ def plan(root: str | Path, directory: str = ".decisions", *, acknowledge: bool =
             items.append(RepairItem(decision_id, title, "relink",
                                     "the merge kept one branch's file; record that choice in the journal",
                                     kept_status=leaves[current], other_statuses=others, current_hash=current,
-                                    revision=decision.revision, dropped=dropped))
+                                    revision=decision.revision, dropped=dropped,
+                                    dropped_refs=tuple(verify.dropped_ref(item) for item in
+                                                       verify.dropped_changes(group, decision_id, current))))
     return items
+
+
+def _note_parents(note: dict, leaves: dict) -> list[str]:
+    """The merge driver's parents that are open ends of the journal chain.
+
+    When an earlier merge of the same decision was repaired in between, that merge's file (not the versions it
+    combined) is the open end, so the driver's ``earlier`` results stand in for their parents.
+    """
+    wanted = {hash_ for hash_ in note.get("parents") or () if hash_ in leaves}
+    wanted |= {hash_ for hash_ in note.get("earlier") or () if hash_ in leaves}
+    return sorted(wanted)
 
 
 def describe(item: RepairItem) -> str:
@@ -161,7 +170,8 @@ def apply(root: str | Path, items: list[RepairItem], actor: Actor, policy: Decis
                                       after_hash=item.current_hash)],
                 note=("relinked after a merge" + (f"; kept {item.kept_status} over {', '.join(item.other_statuses)}"
                                                   if item.decides else "")
-                      + (f"; dropped {len(item.dropped)} change(s) of the other branch" if item.dropped else "")),
+                      + (f"; dropped {len(item.dropped)} change(s) of the other branch: " + "; ".join(item.dropped_refs)
+                         if item.dropped else "")),
                 prev_hash=journal.previous_hash(item.decision_id))
             unit = UnitOfWork()
             unit.write(journal.path_for(event), serialize_event(event))
