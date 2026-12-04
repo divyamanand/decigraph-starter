@@ -148,6 +148,13 @@ def merge_text(path: str, ours: str, theirs: str, base: str | None = None, requi
     return None
 
 
+def conflict_block(ours: str, theirs: str) -> str:
+    """Both versions, whole, between git conflict markers (whole-file because the sides may not merge line by line)."""
+    left = ours if ours.endswith("\n") or not ours else ours + "\n"
+    right = theirs if theirs.endswith("\n") or not theirs else theirs + "\n"
+    return f"<<<<<<< ours\n{left}=======\n{right}>>>>>>> theirs\n"
+
+
 def run(base_file: str, ours_file: str, theirs_file: str, path: str, cwd: Path | None = None) -> int:
     """Git calls this as ``decigraph merge-driver %O %A %B %P``: write the merge into ours_file, exit 0, or exit 1."""
     ours = Path(ours_file).read_text(encoding="utf-8")
@@ -159,6 +166,9 @@ def run(base_file: str, ours_file: str, theirs_file: str, path: str, cwd: Path |
     is_decision = Path(path).name.startswith("dec_")
     merged = merge_text(path, ours, theirs, base, _required_approvals(path, cwd) if is_decision else None)
     if merged is None:
+        # Git keeps whatever the driver left in %A as the conflicted file. Left as it was it would look like a clean
+        # "ours" and `git add -A` would silently keep one side, so write both sides between real conflict markers.
+        Path(ours_file).write_text(conflict_block(ours, theirs), encoding="utf-8", newline="\n")
         return 1
     Path(ours_file).write_text(merged, encoding="utf-8", newline="\n")
     if merged != ours and merged != theirs and is_decision:
@@ -205,6 +215,19 @@ def read_note(base_dir: Path, decision_id: str) -> dict | None:
     except (OSError, ValueError):
         return None
     return payload if isinstance(payload, dict) else None
+
+
+def unrepaired_parents(base_dir: Path, decision_hashes: dict[str, str]) -> dict[str, list[str]]:
+    """decision id -> file hashes the driver's local note says the current file was merged from (note result == file)."""
+    found: dict[str, list[str]] = {}
+    notes = Path(base_dir) / NOTES_DIR
+    if not notes.is_dir():
+        return found
+    for decision_id, current in decision_hashes.items():
+        note = read_note(base_dir, decision_id)
+        if note and note.get("result") == current and note.get("parents"):
+            found[decision_id] = list(note["parents"])
+    return found
 
 
 # ------------------------------------------------------------------ installation

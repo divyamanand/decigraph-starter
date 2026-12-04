@@ -12,7 +12,7 @@ from pathlib import Path
 
 from decigraph import authorship, candidates, correction, gitio, index_cache, journal_witness, layout, meta_files, verify
 from decigraph.integrity import content_hash
-from decigraph.diagnose import unreadable_reason
+from decigraph.diagnose import has_conflict_markers, unreadable_reason
 from decigraph import paths as scope_paths
 from decigraph.graph.merge import MergeAnalyzer
 from decigraph.graph.models import Edge
@@ -54,6 +54,8 @@ class State:
     events: list[JournalEvent] = field(default_factory=list)
     unreadable: list[str] = field(default_factory=list)
     unreadable_reasons: dict[str, str] = field(default_factory=dict)
+    # Record files that still hold git conflict markers (H48): a merge was staged without resolving it.
+    conflicted: list[str] = field(default_factory=list)
     # Files under decisions/, journal/ or graph/ that are not records (see decigraph.layout): path -> git blob id.
     stray: dict[str, str] = field(default_factory=dict)
     # Canonical content hashes of the record files as read: decision id and event id -> hash.
@@ -131,6 +133,8 @@ def _kind(relative: str, *, symlink: bool = False) -> str | None:
 
 
 def _absorb(state: State, kind: str, shown_path: str, text: str) -> None:
+    if has_conflict_markers(text):
+        state.conflicted.append(shown_path)
     stem = shown_path.rsplit("/", 1)[-1].rsplit(".", 1)[0]
     try:
         if kind == "decision":
@@ -188,7 +192,7 @@ def verify_worktree(root: str | Path, directory: str = ".decisions") -> verify.V
     """Whole-history integrity check of the records on disk (see decigraph.verify)."""
     state = worktree_state(root, directory)
     titles = {identifier: decision.title for identifier, decision in state.decisions.items()}
-    from decigraph import quorum
+    from decigraph import merge_driver, quorum
     from decigraph.service.policy import DecisionPolicy
     config_problem = None
     try:
@@ -197,7 +201,10 @@ def verify_worktree(root: str | Path, directory: str = ".decisions") -> verify.V
         policy = DecisionPolicy()
         config_problem = f"{directory}/{CONFIG_FILENAME} cannot be used: {error}"
     result = verify.verify_history(state.hashed_events(), state.decision_hashes, titles, state.unreadable,
-                                   sorted(state.stray), policy.clock_skew)
+                                   sorted(state.stray), policy.clock_skew,
+                                   merge_parents=merge_driver.unrepaired_parents(Path(root) / directory, state.decision_hashes))
+    for path in state.conflicted:
+        result.issues.append(verify.Issue("conflict_markers", "error", verify.conflict_message(path), path=path))
     result.issues.extend(verify.approval_issues(state.decisions))
     # H23: the quorum cross-check (approvals vs journal, approvers, no self-approval, agent-accept ban).
     result.issues.extend(quorum.check_accepted(
@@ -1182,6 +1189,11 @@ def review(root: str | Path, base: str, head: str | None = None, *, directory: s
             "unreadable_record", "error",
             f"{path} cannot be read as a decision record: {after.unreadable_reasons.get(path, 'it is not a valid record')}.",
             path=path, new=path not in known_unreadable))
+
+    known_conflicted = set(before.conflicted)
+    for path in after.conflicted:
+        report.findings.append(Finding("conflict_markers", "error", verify.conflict_message(path), path=path,
+                                       new=path not in known_conflicted))
 
     for path, blob in sorted(after.stray.items()):
         report.findings.append(Finding(

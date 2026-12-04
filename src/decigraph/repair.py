@@ -64,7 +64,9 @@ def plan(root: str | Path, directory: str = ".decisions", *, acknowledge: bool =
     for decision_id in sorted(state.decisions):
         current = state.decision_hashes.get(decision_id)
         status = verify.check_record(events, decision_id, current, index)
-        if status != "mismatch" and not (acknowledge and status == "ok"):
+        pending = (status == "ok" and verify.has_fork(by_primary.get(decision_id, []))
+                   and bool(verify.dropped_changes(by_primary.get(decision_id, []), decision_id, current)))
+        if status != "mismatch" and not (acknowledge and status == "ok") and not pending:
             continue
         decision = state.decisions[decision_id]
         title = decision.title
@@ -74,7 +76,17 @@ def plan(root: str | Path, directory: str = ".decisions", *, acknowledge: bool =
         tips = verify.fork_tips(group, decision_id)
         leaves: dict[str, str | None] = {hash_: tip.status for hash_, tip in tips.items()}
         leaf_events: dict[str, str] = {hash_: tip.event_hash for hash_, tip in tips.items()}
-        if status == "ok":
+        if status == "ok" and pending and len(leaves) >= 2:
+            found = verify.dropped_changes(group, decision_id, current)
+            items.append(RepairItem(decision_id, title, "relink",
+                                    "the merge kept one side of the file and dropped changes of the other branch; "
+                                    "record that choice in the journal",
+                                    kept_status=leaves.get(current), current_hash=current, revision=decision.revision,
+                                    other_statuses=tuple(sorted({status_ or "" for hash_, status_ in leaves.items()
+                                                                 if hash_ != current})),
+                                    dropped=tuple(verify.dropped_message(title, item) for item in found),
+                                    dropped_refs=tuple(verify.dropped_ref(item) for item in found)))
+        elif status == "ok":
             newest_leaf = max((item.event.timestamp for item in ordinary if item.file_hash not in followed),
                               default=None)
             settled = any(item.event.action == verify.RELINK and item.event.timestamp > newest_leaf for item in group)
@@ -93,11 +105,13 @@ def plan(root: str | Path, directory: str = ".decisions", *, acknowledge: bool =
         elif current not in leaves and (note := merge_driver.read_note(Path(root) / directory, decision_id)) \
                 and note.get("result") == current and len(_note_parents(note, leaves)) >= 2:
             parents = tuple((hash_, leaf_events[hash_]) for hash_ in _note_parents(note, leaves))
+            found = verify.dropped_changes(group, decision_id, current, merge_parents=list(note.get("parents") or ()))
             items.append(RepairItem(decision_id, title, "merge",
                                     "the Git merge driver combined the implementation records of both branches; "
                                     "record the merge in the journal",
                                     kept_status=decision.status, current_hash=current, revision=decision.revision,
-                                    parents=parents))
+                                    parents=parents, dropped=tuple(verify.dropped_message(title, item) for item in found),
+                                    dropped_refs=tuple(verify.dropped_ref(item) for item in found)))
         elif current not in leaves:
             items.append(RepairItem(decision_id, title, "refuse",
                                     "the file matches none of the versions the merged branches wrote, so it was edited "
@@ -127,7 +141,10 @@ def _note_parents(note: dict, leaves: dict) -> list[str]:
 
 def describe(item: RepairItem) -> str:
     if item.action == "merge":
-        return f"merge   '{item.title}' ({item.decision_id[:12]}): {item.reason}"
+        text = f"merge   '{item.title}' ({item.decision_id[:12]}): {item.reason}"
+        if item.dropped:
+            text += "\n" + "\n".join(f"  drops: {line}" for line in item.dropped)
+        return text
     if item.action == "refuse":
         return f"refuse  '{item.title}' ({item.decision_id[:12]}): {item.reason}"
     extra = (f"; keeps {item.kept_status} over {', '.join(item.other_statuses)}" if item.decides else "")
@@ -157,7 +174,8 @@ def apply(root: str | Path, items: list[RepairItem], actor: Actor, policy: Decis
         for item in todo:
             if item.action == "merge":
                 written += _record_merge(journal, item, actor, now)
-                continue
+                if not item.dropped:
+                    continue
             stamp = now or datetime.now(timezone.utc)
             # The relink must sort after every event it joins, or the chain would point at a later event.
             newest = max((e.timestamp for e in journal.list_all() if e.decision_ids[:1] == [item.decision_id]), default=None)

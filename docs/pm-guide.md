@@ -104,7 +104,7 @@ Parallel branches that touch one decision are the normal case; recovery is alway
 3. Run `decigraph verify`. `hash_mismatch` on a merged decision is expected until the next step.
 4. Run `decigraph repair --dry-run`, then `decigraph repair`. It records a journaled `merge` event per merged branch (driver result) or one `relink` event (the file you kept). Choosing between accepted and rejected needs an approver. It refuses a hand edit; use `correct`, `amend` or `supersede` for those.
 5. A third branch: repeat steps 1 to 4 after it (or run `repair` once after merging all of them).
-6. If the relink dropped a change (an `amend` or `implement` from the branch you did not keep), `repair` prints it, writes it into the relink event, and `verify`/`review` keep it as `merge_dropped_change_recorded` (info). Re-apply it through the CLI when it is still wanted.
+6. If the relink dropped a change (an `amend` or `implement` from the branch you did not keep), `repair` prints it, writes it into the relink event, and `verify`/`review` keep it as `merge_dropped_change_recorded` (info). Re-apply it through the CLI when it is still wanted; once a later `amend`/`implement` (or the same person's `approve`) of that kind is in the file the note goes away. A dropped `approve` is reported the same way.
 7. Commit `.decisions/journal/` together with the merge.
 
 ## 7. When approvals are stuck
@@ -125,4 +125,4 @@ Everything that adds approvers goes through a pull request approved by a CODEOWN
 
 ## Recovering after a merge
 
-See [After a merge](#after-a-merge) above: merge branches one at a time, run `decigraph repair` (use `--dry-run` first), and expect `chain_forked` and `merge_dropped_change_recorded` as lasting information. Install the merge driver in every clone with `decigraph doctor --fix`.
+See [After a merge](#after-a-merge) above: merge branches one at a time, run `decigraph repair` (use `--dry-run` first), and expect `chain_forked` and `merge_dropped_change_recorded` as lasting information. Install the merge driver in every clone with `decigraph merge-driver --install` (or `decigraph doctor --fix`); write commands print a `hint:` while a clone lacks it. GitHub's merge button cannot run the driver (it merges server-side): use a merge queue with a bot step that runs `decigraph repair`, or merge locally and push. If the driver cannot merge, the decision file keeps conflict markers and `verify`/`review` fail with `conflict_markers` until you resolve it.

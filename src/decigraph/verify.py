@@ -361,6 +361,13 @@ HAND_EDIT_HELP = (
     "proposal. `decigraph repair` is only for re-linking a merge of two branches; it refuses a hand edit.")
 
 
+def conflict_message(path: str) -> str:
+    return (f"{path} still contains git conflict markers (<<<<<<< ... ======= ... >>>>>>>): a merge conflict was "
+            "staged without being resolved. Pick one side with `git checkout --ours -- <file>` or "
+            "`git checkout --theirs -- <file>` (or edit the file so no marker remains), `git add` it, then run "
+            "`decigraph repair`; `git add -A` does not resolve a conflict.")
+
+
 def mismatch_message(title: str, forked: bool) -> str:
     if forked:
         return (f"'{title}' does not match its journal: the file differs from what the newest event recorded, and the "
@@ -371,26 +378,36 @@ def mismatch_message(title: str, forked: bool) -> str:
 
 
 # Events that change what the decision says or carries; a dropped accept/reject is a choice repair asks a person about.
-CONTENT_ACTIONS = frozenset({"amend", "rescope", "implement", "correct"})
+CONTENT_ACTIONS = frozenset({"amend", "rescope", "implement", "correct", "approve"})
 
 
 def dropped_changes(group: list[HashedEvent], decision_id: str, current_hash: str | None,
-                    *, recorded: bool = False) -> list[HashedEvent]:
+                    *, recorded: bool = False, merge_parents: list[str] | None = None) -> list[HashedEvent]:
     """Content-changing events of this decision's chain that the file on disk does not contain.
 
     ``group`` is the ordered events whose primary decision is ``decision_id``. The file is taken to be the version
     some event wrote (hash match); every event that is neither that event nor one of its ancestors was on a branch
-    the merge did not keep. Empty when the file matches no event (a hand edit is a different finding).
+    the merge did not keep. A ``merge`` event (written by ``decigraph repair`` after the merge driver) keeps the
+    file versions its note names and their ancestors. ``merge_parents`` (the merge driver's local note) names the
+    versions an unrepaired driver result was merged from. Empty when the file matches no event (a hand edit is a
+    different finding).
 
     A ``relink`` records the choice (``decigraph repair`` printed what it dropped and noted it in the event), so
     events older than the newest relink are not returned by default (they are not a new warning); with
     ``recorded=True`` only those are returned, for the lasting info finding (``merge_dropped_change_recorded``).
+    A dropped change is cleared once a later event of the same kind (same person for an approval) is part of the
+    file's own history after the merge was recorded: the change was re-applied.
     """
     if current_hash is None:
         return []
     by_hash = {item.file_hash: item for item in group}
-    kept = [item for item in group if item.event.action in CONTENT_ACTIONS
-            and (c := decision_change(item.event, decision_id)) is not None and c.after_hash == current_hash]
+    by_file = {}
+    for item in group:
+        if item.event.action != RELINK and (c := decision_change(item.event, decision_id)) is not None and c.after_hash:
+            by_file.setdefault(c.after_hash, []).append(item)
+    kept = list(by_file.get(current_hash, []))
+    if not kept and merge_parents:
+        kept = [item for hash_ in merge_parents for item in by_file.get(hash_, [])]
     if not kept:
         return []
     keep: set[str] = set()
@@ -403,9 +420,21 @@ def dropped_changes(group: list[HashedEvent], decision_id: str, current_hash: st
         parent = by_hash.get(item.event.prev_hash or "")
         if parent is not None:
             todo.append(parent)
+        if item.event.action == MERGE:
+            for hash_ in item.event.note.removeprefix("merged by the git merge driver: ").split(" + "):
+                todo.extend(by_file.get(hash_, []))
+    settled = [item.event.timestamp for item in group if item.event.action in (RELINK, MERGE)]
     relinked = max((item.event.timestamp for item in group if item.event.action == RELINK), default=None)
     found = [item for item in group if item.event.event_id not in keep and item.event.action in CONTENT_ACTIONS
              and (c := decision_change(item.event, decision_id)) is not None and c.after_hash]
+    if settled:
+        after = max(settled)
+        later = [item for item in group if item.event.event_id in keep and item.event.timestamp > after
+                 and item.event.action in CONTENT_ACTIONS]
+        found = [item for item in found if not any(
+            other.event.action == item.event.action and other.event.timestamp > item.event.timestamp
+            and (item.event.action != "approve" or other.event.actor.label() == item.event.actor.label())
+            for other in later)]
     if relinked is None:
         return [] if recorded else found
     return [item for item in found if (item.event.timestamp < relinked) == recorded]
@@ -468,7 +497,8 @@ class VerifyResult:
 
 def verify_history(events: list[HashedEvent], decision_hashes: dict[str, str],
                    titles: dict[str, str] | None = None, unreadable: list[str] | None = None,
-                   stray: list[str] | None = None, skew: timedelta = DEFAULT_SKEW) -> VerifyResult:
+                   stray: list[str] | None = None, skew: timedelta = DEFAULT_SKEW,
+                   merge_parents: dict[str, list[str]] | None = None) -> VerifyResult:
     """Check a whole working tree: every decision against its newest hashed event, and every chain from the start.
 
     Legacy events are counted as unverified, never as failures. Fails (errors) on: a decision file whose hash
@@ -499,9 +529,11 @@ def verify_history(events: list[HashedEvent], decision_hashes: dict[str, str],
         if status == "ok":
             result.records_verified += 1
         if status in ("ok", "mismatch") and decision_id in forked_primaries:
-            for item in dropped_changes(by_primary.get(decision_id, []), decision_id, current):
+            for item in dropped_changes(by_primary.get(decision_id, []), decision_id, current,
+                                        merge_parents=(merge_parents or {}).get(decision_id)):
                 result.issues.append(Issue("merge_dropped_change", "warning", dropped_message(title, item), (decision_id,)))
-            for item in dropped_changes(by_primary.get(decision_id, []), decision_id, current, recorded=True):
+            for item in dropped_changes(by_primary.get(decision_id, []), decision_id, current, recorded=True,
+                                        merge_parents=(merge_parents or {}).get(decision_id)):
                 result.issues.append(Issue("merge_dropped_change_recorded", "info",
                                            recorded_dropped_message(title, item), (decision_id,)))
         if status == "ok":

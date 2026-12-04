@@ -708,7 +708,7 @@ def test_pm_guide_exists_and_only_uses_real_commands():
     assert "docs/pm-guide.md" in (ROOT / "README.md").read_text(encoding="utf-8")
     commands = {name for action in build_parser()._actions if getattr(action, "choices", None)
                 for name in action.choices}
-    used = set(re.findall(r"decigraph ([a-z]+)", guide))
+    used = set(re.findall(r"decigraph ([a-z][a-z-]*)", guide))
     assert used and used <= commands, sorted(used - commands)
     for needle in ("--path", "correct", "approve", "lead_approvers", "second approver", "quorum_unreachable"):
         assert needle in guide

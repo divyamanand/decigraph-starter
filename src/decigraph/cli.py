@@ -225,7 +225,20 @@ def cmd_doctor(args: argparse.Namespace) -> None:
 
 
 def cmd_merge_driver(args: argparse.Namespace) -> None:
-    """Called by Git (see ``decigraph.merge_driver``): merge two versions of a decision or edge file."""
+    """Called by Git (see ``decigraph.merge_driver``): merge two versions of a decision or edge file.
+
+    ``--install`` sets the driver up in this clone (idempotent): git config is per clone, so a fresh clone needs it.
+    """
+    if getattr(args, "install", False):
+        root = find_root(args.root)
+        if not (root / DIRECTORY).is_dir():
+            raise CliError(f"No decisions in {root} yet. Run: decigraph init")
+        done = merge_driver.install(root, DIRECTORY)
+        emit(args, {"installed": done, "merge_driver": merge_driver.installed(root, DIRECTORY)},
+             "\n".join(done) if done else "The merge driver is already installed in this clone.")
+        return
+    if not (args.base and args.ours and args.theirs and args.path):
+        raise CliError("merge-driver takes BASE OURS THEIRS PATH (Git passes them), or --install to set it up in this clone")
     code = merge_driver.run(args.base, args.ours, args.theirs, args.path)
     if code:
         raise SystemExit(code)
@@ -325,6 +338,20 @@ def cmd_list(args: argparse.Namespace) -> None:
     emit(args, {"decisions": found, "total": total, "truncated": truncated}, "\n".join(lines))
 
 
+def collapse_merge_lines(items: list[dict]) -> list[dict]:
+    """``decigraph repair`` chains one ``merge`` event to each merged branch; show them as one history line per merge."""
+    seen: set[tuple] = set()
+    kept = []
+    for item in items:
+        if item["action"] == "merge":
+            key = (tuple(item["decision_ids"][:1]), item["note"])
+            if key in seen:
+                continue
+            seen.add(key)
+        kept.append(item)
+    return kept
+
+
 def cmd_show(args: argparse.Namespace) -> None:
     service = open_service(args)
     decision = service.get(args.id)
@@ -369,7 +396,7 @@ def cmd_show(args: argparse.Namespace) -> None:
         lines += [f"  pull request {number}" for number in decision.implementation.pull_requests]
     lines += ["", "History:"]
     lines += [f"  {when(item['at'])}  {item['action']:<10} {person(item['actor'])}"
-              + (f"  — {item['note']}" if item["note"] else "") for item in history]
+              + (f"  — {item['note']}" if item["note"] else "") for item in collapse_merge_lines(history)]
     emit(args, data, "\n".join(lines))
 
 
@@ -528,7 +555,7 @@ def cmd_log(args: argparse.Namespace) -> None:
     titles = {decision.id: decision.title for decision in decisions}
     items = [serialize.event(item) for item in events][-args.limit:]
     lines = []
-    for item in reversed(items):
+    for item in reversed(collapse_merge_lines(items)):
         about = ", ".join(titles.get(identifier, identifier[:12]) for identifier in item["decision_ids"][:2])
         lines.append(f"{when(item['at'])}  {item['action']:<10} {person(item['actor']):<32} {about}"
                      + (f"  — {item['note']}" if item["note"] else ""))
@@ -944,7 +971,9 @@ def build_parser() -> argparse.ArgumentParser:
 
     sub = add("merge-driver", cmd_merge_driver, "Git merge driver for decision and edge files (installed by init / doctor --fix)")
     for name in ("base", "ours", "theirs", "path"):
-        sub.add_argument(name)
+        sub.add_argument(name, nargs="?")
+    sub.add_argument("--install", action="store_true",
+                     help="install the merge driver in this clone (.gitattributes + git config); run it once in every fresh clone")
 
     sub = add("import", cmd_import, "Bulk-import decisions from a JSON file (a list) or a folder of JSON files, as proposals")
     sub.formatter_class = argparse.RawDescriptionHelpFormatter
@@ -1117,6 +1146,24 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+_NO_DRIVER_HINT = frozenset({"cmd_init", "cmd_doctor", "cmd_merge_driver", "cmd_whoami", "cmd_list", "cmd_show", "cmd_log",
+                             "cmd_who", "cmd_why", "cmd_validate", "cmd_verify", "cmd_status", "cmd_review", "cmd_export",
+                             "cmd_graph", "cmd_hook", "cmd_mcp", "cmd_migrate"})
+
+
+def _hint_missing_driver(args: argparse.Namespace) -> None:
+    """After a write command: one line when this clone has no merge driver (git config is per clone, H48)."""
+    if getattr(args.handler, "__name__", "") in _NO_DRIVER_HINT:
+        return
+    try:
+        root = find_root(args.root)
+        if (root / ".git").exists() and (root / DIRECTORY).is_dir() and not merge_driver.installed(root, DIRECTORY)["git_config"]:
+            print("hint: the DeciGraph git merge driver is not set up in this clone, so merging branches that changed the "
+                  "same decision will conflict; run `decigraph merge-driver --install` (once per clone).", file=sys.stderr)
+    except Exception:
+        pass
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
@@ -1125,6 +1172,7 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     try:
         args.handler(args)
+        _hint_missing_driver(args)
     except SystemExit as stop:
         return int(stop.code or 0)
     except (CliError, ServiceError, RepositoryError, gitio.GitError, ValueError) as error:
