@@ -243,6 +243,21 @@ def _config_text(root: Path, ref: str | None, directory: str) -> str | None:
         return None
 
 
+def _config_exists(root: Path, ref: str, directory: str) -> bool:
+    """True when config.yaml exists at the ref (whether or not it can be read or parsed)."""
+    try:
+        top = gitio.run(root, "rev-parse", "--show-prefix").strip() + directory.strip("/") + "/"
+        gitio.run(root, "cat-file", "-e", f"{ref}:{top}{CONFIG_FILENAME}")
+        return True
+    except gitio.GitError:
+        return False
+
+
+def _strict_policy() -> DecisionPolicy:
+    """What applies when the base's own rules cannot be read: no agent decides, nobody approves their own work."""
+    return DecisionPolicy(allow_agent_accept=False, allow_self_approval=False)
+
+
 def _parse_policy(text: str | None) -> DecisionPolicy | None:
     """None when there is no file or it cannot be used."""
     if text is None:
@@ -302,11 +317,20 @@ def _policy_findings(root: Path, base_commit: str, head: str | None, directory: 
     base_text = _config_text(root, base_commit, directory)
     head_text = _config_text(root, head, directory)
     base_policy = _parse_policy(base_text)
-    if base_text is None and _base_has_decisions_dir(root, base_commit, directory):
+    findings: list[Finding] = []
+    if base_policy is None and _config_exists(root, base_commit, directory):
+        # The base has a config that cannot be used. The head's config must not stand in for it.
+        findings.append(Finding(
+            "base_policy_invalid", "error",
+            f"{path} on the base branch exists but cannot be read or parsed, so the base rules are unknown. "
+            "Strict defaults apply (no agent may decide, nobody may approve their own proposal) and the head's "
+            f"{CONFIG_FILENAME} is not trusted. Fix {path} on the base branch in its own reviewed change.",
+            path=path))
+        base_policy = _strict_policy()
+    elif base_text is None and _base_has_decisions_dir(root, base_commit, directory):
         # A repository that already records decisions but has no config.yaml is governed by the defaults.
         # The head's config must not become its own base policy (it could add aliases or loosen rules).
         base_policy = DecisionPolicy()
-    findings: list[Finding] = []
     if head_text is None:
         head_policy: DecisionPolicy | None = DecisionPolicy()     # no file: built-in defaults apply
     else:
@@ -316,7 +340,11 @@ def _policy_findings(root: Path, base_commit: str, head: str | None, directory: 
             head_policy = None
             findings.append(Finding("policy_invalid", "error", f"{path} cannot be used: {error}", path=path))
     if base_policy is None:
-        # A repository with no .decisions at all, or a base whose settings are unusable: nothing to compare with.
+        # A repository with no .decisions at all: nothing to protect yet, so the head's own rules apply. Say so.
+        findings.append(Finding(
+            "policy_bootstrap", "info",
+            f"The base branch has no {directory}/, so this change is judged by its own {CONFIG_FILENAME}. "
+            "Review that file as the project's initial policy.", path=path))
         return head_policy or DecisionPolicy(), findings
     if head_policy is None:
         return base_policy, findings
@@ -369,6 +397,25 @@ def _effective_action(event: JournalEvent, decision_id: str) -> str | None:
     return _RELINK_AS.get(change.after_status or "") if change is not None else None
 
 
+def _is_own_proposal(decision: Decision, actor) -> bool:
+    """Is the actor, or the person the actor acts for, the proposer? (the service's rule, by principal)"""
+    proposer = (decision.proposed_by or "").lower()
+    principal = (decision.proposed_for or "").lower()
+    if not principal and proposer.startswith("human:"):
+        principal = proposer[len("human:"):]
+    return proposer == actor.label() or (bool(principal) and principal == actor.principal())
+
+
+def _distinct_principals(decision: Decision, events: list[JournalEvent]) -> int:
+    """Approvals counted by person: labels of agents acting for one person count once."""
+    principal_of = {event.actor.label(): event.actor.principal() for event in events}
+    people = set()
+    for signoff in decision.approvals:
+        label = signoff.by.lower()
+        people.add(principal_of.get(label) or (label[len("human:"):] if label.startswith("human:") else label))
+    return len(people)
+
+
 def _policy_violations(policy: DecisionPolicy, events: list[JournalEvent], after: State, before: State) -> list[Finding]:
     """Deciding actions recorded in this change that the base policy would not have allowed."""
     found: dict[tuple[str, str], Finding] = {}
@@ -391,7 +438,7 @@ def _policy_violations(policy: DecisionPolicy, events: list[JournalEvent], after
                 add(decision_id, f"{event.action} by {event.actor.display()} is not allowed: {error}")
             decision = after.decisions.get(decision_id)
             if (event.action in ("accept", "approve") and decision is not None and not policy.allow_self_approval
-                    and (decision.proposed_by or "").lower() == event.actor.label()):
+                    and _is_own_proposal(decision, event.actor)):
                 add(decision_id, f"{event.actor.display()} approved their own proposal")
     approved_by_event = {decision_id for event in events if event.action in _CHECKED_ACTIONS
                          for decision_id in event.decision_ids}
@@ -399,8 +446,10 @@ def _policy_violations(policy: DecisionPolicy, events: list[JournalEvent], after
         previous = before.decisions.get(decision_id)
         if (decision.status == "accepted" and (previous is None or previous.status != "accepted")
                 and decision_id in approved_by_event and decision.approval is not None
-                and decision.approval.mode == "human" and len(decision.approvals) < policy.required_approvals):
-            add(decision_id, f"accepted with {len(decision.approvals)} of {policy.required_approvals} "
+                and decision.approval.mode == "human"
+                and _distinct_principals(decision, after.events) < policy.required_approvals):
+            add(decision_id, f"accepted with {_distinct_principals(decision, after.events)} of "
+                             f"{policy.required_approvals} "
                              "approvals the project requires")
     return list(found.values())
 

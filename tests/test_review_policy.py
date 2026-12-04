@@ -116,7 +116,7 @@ def test_new_repository_has_no_base_config_so_head_is_the_base(git_repo):
     DecisionService(git_repo)
     write_config(git_repo, "allow_agent_accept: true\nrequired_approvals: 1\n")
     commit(git_repo)
-    assert review.review(git_repo, "main", "HEAD").findings == []
+    assert [f.code for f in review.review(git_repo, "main", "HEAD").findings] == ["policy_bootstrap"]
 
 
 def test_invalid_head_config_is_an_error(strict):

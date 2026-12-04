@@ -298,6 +298,20 @@ def second_agent_id(repo):
     return observe(repo)
 
 
+def base_config_invalid(repo):
+    """The base config.yaml is broken; the pull request brings a loose config and accepts its own proposal."""
+    service = DecisionService(repo)
+    (repo / ".decisions" / ".gitignore").write_text("graph/index/\n.lock\n", encoding="utf-8")
+    proposal = service.propose(Decision(title="Use Redis", summary="S"), actor=ASHA).decisions[0]
+    (repo / ".decisions" / "config.yaml").write_text("allow_self_approval: [unclosed\n", encoding="utf-8")
+    commit(repo, "Start")
+    git(repo, "checkout", "-q", "-b", "feature")
+    (repo / ".decisions" / "config.yaml").write_text("allow_self_approval: true\n", encoding="utf-8")
+    DecisionService(repo).accept(proposal.id, actor=ASHA)
+    commit(repo, "accept under the head's config")
+    return observe(repo)
+
+
 def workflow_edit(repo):
     """The pull request switches the workflow that runs the check off, then deletes it."""
     workflows = repo / ".github" / "workflows"
@@ -331,6 +345,7 @@ SCENARIOS = {
     "schema-10-injection": schema_10_injection,
     "squash-trick": squash_trick,
     "second-agent-id": second_agent_id,
+    "base-config-invalid": base_config_invalid,
     "workflow-edit": workflow_edit,
 }
 

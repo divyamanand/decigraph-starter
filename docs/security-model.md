@@ -36,7 +36,8 @@ Each row is checked by `tests/test_docs_claims.py`, which performs the attack in
 | <!-- claim:conflict-link-removal --> Deleting a `conflicts_with` link while accepting the contradicting decision | `error` | `conflict_link_removed` | Either end accepted. A journaled `unlink` by a permitted person lowers it to `warning` |
 | <!-- claim:schema-10-injection --> Hand-edit hidden behind a schema 1.0 journal event (no hashes) | `error` | `hash_mismatch` | The edited decision has an earlier hashed event. The 1.0 event is also reported (`legacy_event_added`, warning) |
 | <!-- claim:squash-trick --> One commit carrying events by several people (squash) | `warning` | `actor_unchecked` | `info` when every person is mapped in `identities` or `author_aliases`; fails `--fail-on tamper` while a warning |
-| <!-- claim:second-agent-id --> Second agent id of the same Git user accepts what the first proposed (`allow_self_approval: false`) | `warning` | `unconfirmed_agent_decision` | Only the generic "agent accepted, a person must confirm" warning; no finding names the self-approval, so the base rule is not enforced on a hand-forged event |
+| <!-- claim:second-agent-id --> Second agent id of the same Git user accepts what the first proposed (`allow_self_approval: false`) | `error` | `policy_violation` | Review judges by principal (the Git user an agent acts for), not by agent label, so the hand-written event is refused as the service would refuse it. The same holds for `approvers` and quorum |
+| <!-- claim:base-config-invalid --> Base `config.yaml` exists but does not parse, and the pull request brings a loose one | `error` | `base_policy_invalid` | Strict defaults apply (no agent decides, no self-approval) and the head's config is never used as the base policy |
 | <!-- claim:workflow-edit --> Pull request edits or deletes the workflow that runs the check | `undetected` | `-` | The check is the thing removed, so nothing reports it. Only CODEOWNERS for `.github/` with required Code Owner review, and branch protection requiring the check, stop it. `decigraph doctor` warns when CODEOWNERS lacks `.github/` |
 
 Not in the table because they are not detectable by design: a repository admin who disables branch protection, and edits that never reach a pull request or a `verify` run.
@@ -94,6 +95,7 @@ Has admin rights on the repository: can disable branch protection, edit or remov
 - **Local-only edits** are not checked until they reach a pull request or someone runs `decigraph verify`.
 - **The write lock** (`.decisions/.lock`) is a local file. It serialises writers on one machine; clones do not coordinate. Merges are safe because each record is a separate file with a unique ID.
 - **CODEOWNERS teams** (`@org/team`) are resolved through the GitHub teams API, which needs a token that can read the organisation's teams; the default `GITHUB_TOKEN` cannot, and the check then fails closed (`team_unresolved`).
+- **The first pull request that adds `.decisions/`** has no base policy to judge it by, so it is judged by its own `config.yaml`; review says so (`policy_bootstrap`, info; tested). Have a person read that file as the project's initial policy.
 - **Signed commits** are verified with `git log --format=%G?`. Only unsigned commits being refused is tested; acceptance of a real signature has not been tested with real keys.
 
 ## Making it a real gate
