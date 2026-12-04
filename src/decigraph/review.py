@@ -824,6 +824,9 @@ def _record_findings(identifier: str, decision: Decision, previous: Decision | N
         for item in (verify.dropped_changes(group, identifier, current_hash) if verify.has_fork(group) else []):
             found.append(Finding("merge_dropped_change", "warning", verify.dropped_message(decision.title, item),
                                  (identifier,), path, new=item.event.event_id in new_ids or changed))
+        for item in (verify.dropped_changes(group, identifier, current_hash, recorded=True) if verify.has_fork(group) else []):
+            found.append(Finding("merge_dropped_change_recorded", "info",
+                                 verify.recorded_dropped_message(decision.title, item), (identifier,), path))
     return found
 
 
