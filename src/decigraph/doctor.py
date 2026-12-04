@@ -154,7 +154,15 @@ def inspect(root: Path, verify_approvals: bool, policy=None, decisions=None) -> 
         warnings += [text for _, text in reachability.decision_problems(policy, list(decisions or []))]
     from decigraph import merge_driver
     driver = merge_driver.installed(Path(root))
+    command = merge_driver.command_on_path(Path(root))
+    if command is not None and not command["resolves"]:
+        warnings.append(
+            f"The git merge driver runs '{command['program']}', which is not on PATH here, so git cannot run it and "
+            "decision files conflict on parallel branches. Fix: put decigraph on PATH (pipx install decigraph-core, or "
+            "activate the virtualenv that has it), or point git at the full path: "
+            "git config merge.decigraph.driver '/full/path/to/decigraph merge-driver %O %A %B %P'.")
     return {
+        "merge_driver_command": command,
         "merge_driver": "installed" if all(driver.values()) else "missing",
         "codeowners": "present" if covered else "absent",
         "codeowners_source": owners.source,
@@ -179,7 +187,10 @@ def to_text(data: dict) -> str:
         "This clone is shallow: " + {True: "yes (review needs full history; the Action fetches it)",
                              False: "no", None: "unknown"}[data["shallow_clone"]],
         "Git merge driver for parallel branches: " + ("installed" if data["merge_driver"] == "installed"
-                                                      else "not installed (run `decigraph doctor --fix`)"),
+                                                      else "not installed (run `decigraph doctor --fix`)")
+        + (f"; its command '{data['merge_driver_command']['program']}' "
+           + ("is on PATH" if data["merge_driver_command"]["resolves"] else "is NOT on PATH (see warnings)")
+           if data.get("merge_driver_command") else ""),
         f"DeciGraph version: {data['version']}" + (" (editable install: runs from a source checkout)"
                                                     if data["editable_install"] else ""),
     ]

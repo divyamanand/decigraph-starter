@@ -150,6 +150,21 @@ def installed(root: Path, directory: str = ".decisions") -> dict:
             "git_config": configured.returncode == 0 and "merge-driver" in configured.stdout}
 
 
+def command_on_path(root: Path) -> dict | None:
+    """The program the configured merge driver runs and whether it resolves on PATH (None: no driver configured)."""
+    import shlex
+    import shutil
+    configured = _git_config(root, "--get", f"merge.{DRIVER_NAME}.driver")
+    if configured.returncode != 0 or not configured.stdout.strip():
+        return None
+    try:
+        words = shlex.split(configured.stdout.strip())
+    except ValueError:
+        words = configured.stdout.split()
+    program = words[0] if words else ""
+    return {"command": configured.stdout.strip(), "program": program, "resolves": bool(program) and shutil.which(program) is not None}
+
+
 def install(root: Path, directory: str = ".decisions", command: str = DRIVER_COMMAND) -> list[str]:
     """Add the .gitattributes lines and the (local) git config; returns what it changed."""
     root, done = Path(root), []

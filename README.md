@@ -37,6 +37,14 @@ decigraph accept dec_3fa9c1d2          # any unique prefix of the ID works
 git add .decisions && git commit -m "Record the orders store decision"
 ```
 
+Several people (or an agent acting for someone) recording decisions in one shared checkout? Review judges each
+journal event against the author of the commit that added it, so use `decigraph commit` instead of `git commit`:
+it makes one commit per person, authored by that person (the committer stays you), and leaves your other changes for
+a final commit you name (`decigraph commit --final-message "Move orders to PostgreSQL"`; `--dry-run` shows the plan).
+It refuses, and commits nothing, when a person's e-mail cannot be determined or is not a known person (the current
+git user, `identities` / `author_aliases` / approvers, or an author in the history). It fixes attribution mechanics
+only: review still judges every event against its commit author, and a forged event naming a stranger still fails.
+
 Carry out the decision and name it in the commit:
 
 ```bash
@@ -191,11 +199,12 @@ A base that has decisions but **no `config.yaml`** is judged by the defaults, so
 | Command | Does |
 |---|---|
 | `init` | Start recording decisions in this repository |
+| `commit [--final-message MSG] [--dry-run]` | Commit the uncommitted `.decisions/journal` events one commit per person (author = that person via `GIT_AUTHOR_NAME`/`GIT_AUTHOR_EMAIL`, committer = you), with each event's decision and edge files; other changes are left for the final commit you name. Refuses when a person's e-mail is unknown or not a known person, and when an existing journal file was edited. The fix for `actor_commit_mismatch` in shared checkouts; it does not make a forgery pass |
 | `propose`, `amend` | Create or edit a proposal |
 | `accept`, `approve`, `reject`, `confirm`, `deprecate` | Decide (people only, except `accept` where allowed). `confirm --all` confirms every waiting agent decision |
 | `supersede OLD --with NEW` | Replace an accepted decision |
 | `correct ID --field summary --value "..." --reason "typo"` | Fix a typo or wording (`title`, `summary`, `rationale`, `context`) of an accepted decision. People who may decide on it only. Journaled; see [Fixing a typo](#fixing-a-typo-in-an-accepted-decision) |
-| `link A depends_on B`, `unlink` | Relate decisions. `unlink A conflicts_with B --reason "..."` is how a conflict is retired on purpose (`conflict_link_unlinked`, info) |
+| `link A depends_on B`, `unlink` | (`deprecate`, `reject`, `correct` and `unlink` take `--reason`, `--note` or `-m`; the other commands take `--note`/`-m`) Relate decisions. `unlink A conflicts_with B --reason "..."` is how a conflict is retired on purpose (`conflict_link_unlinked`, info) |
 | `comment`, `implement` | Add a remark; attach commits and pull requests |
 | `list`, `search`, `show` | Find and read decisions |
 | `log`, `who` | History of actions; everyone involved in a decision |
@@ -204,7 +213,7 @@ A base that has decisions but **no `config.yaml`** is judged by the defaults, so
 | `validate` | Check the graph: loops, dangling links, overdue reviews, missing paths; also runs the whole-history integrity check |
 | `verify` | Whole-history integrity check: every decision file against its newest journal event, every per-decision chain, every relink. Exit 1 on any error. Needs no base branch |
 | `import FILE_OR_DIR [--skip-existing]` | Bulk-import decisions from a JSON file (a list of objects, or one object) or a folder of such files: all saved as **proposed** (status, approvals and revision in the input are ignored), one journal event each, one lock acquisition, all or nothing. 5,000 decisions take about 8s. `propose --from-json` also accepts a list |
-| `doctor [--fix]` | Shows which protections are on; `--fix` installs the Git merge driver for decision and edge files |
+| `doctor [--fix]` | Shows which protections are on; `--fix` installs the Git merge driver for decision and edge files, and warns when the driver's command (`decigraph`) is not on `PATH` |
 | `merge-driver` | Called by Git, not by people: merges two versions of a decision or edge file (see "Merging parallel branches") |
 | `repair [--dry-run]` | After a merge of two branches that changed one decision: appends a journaled `relink` event so the newest event vouches for the file the merge kept. Only when the chain really forked and the file is byte-identical to one branch's version; a hand edit is refused. Choosing between an accept and a reject needs an approver |
 | `anchor [--ref REF]`, `anchor --verify ANCHOR` | Prints `decigraph-anchor:v1:<events>:<digest>` of the journal; pin it somewhere an attacker with write access cannot edit (a ticket, a signed tag). `--verify` exits 1 if the first N events no longer match, or events were removed. Newer events are allowed |

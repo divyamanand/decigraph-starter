@@ -492,6 +492,20 @@ class DecisionPolicy(StrictModel):
                         f"lead_approvers are set). Fix: map the component under component_paths, scope the decision to "
                         f"a path, set lead_approvers, or add {who} to that rule's approvers in an onboarding pull "
                         "request that a CODEOWNER approves (docs/pm-guide.md, 'When approvals are stuck')")
+                blocking = [other for other, others in self.required_lists(scope)
+                            if other != "lead_approvers" and identifier not in others]
+                if len(blocking) > 1 or len(self.required_lists(scope)) > 1:
+                    names = ", ".join(f"'{other}'" for other in blocking)
+                    lead = (f"one of the lead_approvers ({', '.join(self.lead_approvers)})" if self.lead_approvers
+                            else "a lead approver (set lead_approvers in config.yaml first)")
+                    raise PolicyViolation(
+                        f"{who} is not an approver for the path_approvers rule(s) {names} in {CONFIG_FILENAME}, so "
+                        f"cannot {action} a decision whose scope touches {', '.join(blocking)}. This decision cuts "
+                        f"across several rules and the person deciding must be listed for every one of them. Fix: "
+                        f"ask someone listed for all of them, or, if it is a cross-cutting decision, scope it by tag "
+                        f"only (no --path, no component) so that {lead} can decide it, or add {who} to the rules' "
+                        "approvers in an onboarding pull request that a CODEOWNER approves "
+                        "(docs/pm-guide.md, 'When approvals are stuck')")
                 raise PolicyViolation(
                     f"{who} is not an approver for the path_approvers rule '{label}' in {CONFIG_FILENAME}, so cannot "
                     f"{action} a decision whose scope touches {label}. Fix: ask one of its approvers to do it, or "

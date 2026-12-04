@@ -235,6 +235,17 @@ def cmd_whoami(args: argparse.Namespace) -> None:
     emit(args, actor.model_dump(mode="json"), f"{actor.label()}  {actor.display()}")
 
 
+def cmd_commit(args: argparse.Namespace) -> None:
+    from decigraph import commit_helper
+    service = open_service(args)
+    try:
+        data = commit_helper.run(service.repository_root, service.policy(), final_message=args.final_message,
+                                 dry_run=args.dry_run)
+    except commit_helper.CommitRefused as error:
+        raise CliError(str(error)) from None
+    emit(args, data, commit_helper.to_text(data))
+
+
 def cmd_propose(args: argparse.Namespace) -> None:
     service = open_service(args)
     actor = current_actor(service.repository_root, agent_id=args.as_agent)
@@ -883,6 +894,11 @@ def build_parser() -> argparse.ArgumentParser:
 
     add("whoami", cmd_whoami, "Show who decigraph thinks you are")
 
+    sub = add("commit", cmd_commit, "Commit uncommitted journal events one commit per person, authored by that person")
+    sub.add_argument("--final-message", "-m", metavar="MSG",
+                     help="also commit all other changes in one final commit (as you) with this message; without it they are left alone")
+    sub.add_argument("--dry-run", action="store_true", help="show the commits that would be made; write nothing")
+
     sub = add("propose", cmd_propose, "Propose a new decision")
     content_flags(sub)
     sub.add_argument("--from-json", metavar="FILE", help="read the decision (an object, or a list of them) from a JSON file (- for stdin)")
@@ -927,7 +943,7 @@ def build_parser() -> argparse.ArgumentParser:
     ):
         sub = add(name, handler, help_text)
         sub.add_argument("id")
-        sub.add_argument("--reason", "-m", required=True)
+        sub.add_argument("--reason", "--note", "-m", required=True, help="why (--note is the same flag)")
         expected_revision_flag(sub)
     sub = add("confirm", cmd_confirm, "Confirm decisions that an AI agent accepted")
     sub.add_argument("ids", nargs="*", metavar="id")
@@ -955,7 +971,7 @@ def build_parser() -> argparse.ArgumentParser:
     sub.add_argument("--value", action="append", help="the corrected text for the --field before it")
     for name in ("title", "summary", "rationale", "context"):
         sub.add_argument(f"--{name}", help=f"corrected {name} (shortcut for --field {name} --value ...)")
-    sub.add_argument("--reason", "-m", required=True, help="why the text changes (recorded in the journal)")
+    sub.add_argument("--reason", "--note", "-m", required=True, help="why the text changes (recorded in the journal; --note is the same flag)")
     expected_revision_flag(sub)
 
     sub = add("comment", cmd_comment, "Add a remark to a decision's history")
@@ -971,7 +987,7 @@ def build_parser() -> argparse.ArgumentParser:
         if name == "link":
             sub.add_argument("--note", "-m")
         else:
-            sub.add_argument("--reason", "-m", help="why the link goes (recorded in the journal; for a conflicts_with "
+            sub.add_argument("--reason", "--note", "-m", help="why the link goes (recorded in the journal; for a conflicts_with "
                                                     "link on accepted decisions, review accepts a reasoned unlink)")
 
     sub = add("implement", cmd_implement, "Record the commits and pull requests that carry out a decision")

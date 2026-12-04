@@ -13,8 +13,15 @@ from decigraph.service.errors import IdentityError
 _AGENT_MARKERS = (("CLAUDECODE", "claude-code"), ("CURSOR_AGENT", "cursor"))
 
 
-def git_identity(root: str | Path) -> tuple[str | None, str | None]:
-    """(email, name) from Git configuration; either may be None."""
+def git_identity(root: str | Path, env: Mapping[str, str] | None = None) -> tuple[str | None, str | None]:
+    """(email, name) the way git picks an author: GIT_AUTHOR_*, then GIT_COMMITTER_*, then configuration.
+
+    Either may be None.
+    """
+    env = os.environ if env is None else env
+    from_env = (env.get("GIT_AUTHOR_EMAIL") or env.get("GIT_COMMITTER_EMAIL") or "").strip() or None
+    name_env = (env.get("GIT_AUTHOR_NAME") or env.get("GIT_COMMITTER_NAME") or "").strip() or None
+
     def read(key: str) -> str | None:
         try:
             done = subprocess.run(["git", "-C", str(root), "config", key], capture_output=True, text=True, timeout=10)
@@ -22,7 +29,7 @@ def git_identity(root: str | Path) -> tuple[str | None, str | None]:
             return None
         value = done.stdout.strip()
         return value if done.returncode == 0 and value else None
-    return read("user.email"), read("user.name")
+    return from_env or read("user.email"), name_env or read("user.name")
 
 
 def detect_agent(env: Mapping[str, str]) -> str | None:
@@ -44,7 +51,7 @@ def current_actor(root: str | Path, env: Mapping[str, str] | None = None, *, age
     """
     env = os.environ if env is None else env
     explicit = env.get("DECIGRAPH_ACTOR", "").strip()
-    email, name = git_identity(root)
+    email, name = git_identity(root, env)
     if explicit:
         kind, _, identifier = explicit.partition(":")
         if kind == "human" and identifier:

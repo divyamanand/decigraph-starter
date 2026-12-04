@@ -8,6 +8,23 @@ change is defined in [docs/semver-policy.md](docs/semver-policy.md).
 
 ## [Unreleased]
 
+### Added
+- `decigraph commit [--final-message MSG] [--dry-run]` (H47): commits uncommitted journal events one commit per person
+  (author set from the event's person via `GIT_AUTHOR_NAME`/`GIT_AUTHOR_EMAIL`, committer stays you), refusing when a
+  person's e-mail cannot be determined or is not a known person; non-decision changes wait for a final commit you
+  name. Documented in the README and pm-guide as the fix for `actor_commit_mismatch` in shared checkouts; it fixes
+  attribution mechanics only and review still judges each event against its commit author.
+- `decigraph doctor` reports whether the merge driver's command resolves on `PATH` (`merge_driver_command` in JSON) and
+  warns how to fix it (H46).
+- `deprecate`, `reject`, `correct` and `unlink` accept `--note` as an alias of `--reason` (and `-m`) (H46).
+
+### Fixed
+- `whoami` (and every command's identity) honours `GIT_AUTHOR_EMAIL`/`GIT_COMMITTER_EMAIL` (and the name variables)
+  before `git config`, as git does (H46).
+- `actor_commit_mismatch` no longer prints the event count after each person's name (the stray "6") (H46).
+- A refusal under `path_approvers` for a decision that crosses several rules names every blocking rule and points at
+  the tag-only / `lead_approvers` route (H46).
+
 ### Changed
 - `decigraph correct` is sized (H24). A pure typo fix keeps the one-approver flow. A larger change (over 10% of a
   field and more than 3 characters) or a meaning signal (changed number, negation, `sync`/`async`-style prefix flip,

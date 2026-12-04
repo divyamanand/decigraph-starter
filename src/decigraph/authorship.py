@@ -356,7 +356,7 @@ def check_authorship(root: str | Path, base_commit: str, head: str | None, direc
                 foreign.setdefault(person, []).append(event)
         if foreign:
             every = [event for events in foreign.values() for event in events]
-            who = "; ".join(f"{person} ({', '.join(sorted({e.actor.display() for e in events}))}, {len(events)})"
+            who = "; ".join(f"{person} ({', '.join(sorted({e.actor.display() for e in events}))})"
                             for person, events in sorted(foreign.items()))
             ids = ", ".join(event.event_id for event in every[:3]) + (" ..." if len(every) > 3 else "")
             findings.append(Finding(
