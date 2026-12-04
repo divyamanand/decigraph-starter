@@ -500,10 +500,15 @@ def edge_issues(edges: dict, edge_hashes: dict[str, str], events: list[HashedEve
     """Errors for edge files the journal does not back: ``unjournaled_edge``, ``edge_hash_mismatch``, ``edge_actor_mismatch``."""
     titles = titles or {}
     index: dict[str, HashedEvent] = {}
+    writers: dict[str, set[str]] = {}
+    counts: dict[str, int] = {}
     for item in ordered(events):
         for change in item.event.changes:
             if change.kind == "edge":
                 index[change.record_id] = item
+                counts[change.record_id] = counts.get(change.record_id, 0) + 1
+                if change.change != "deleted":
+                    writers.setdefault(change.record_id, set()).add(item.event.actor.label())
     issues: list[Issue] = []
     for edge_id, edge in sorted(edges.items()):
         if only is not None and edge_id not in only:
@@ -518,6 +523,16 @@ def edge_issues(edges: dict, edge_hashes: dict[str, str], events: list[HashedEve
                 "unjournaled_edge", "error",
                 f"The {label} has no journal event that created it. Links are recorded with `decigraph link`; a "
                 "hand-added edge file counts for nothing (it cannot settle triage).", ends, f".decisions/graph/edges/{edge_id}.json"))
+            continue
+        # Two branches that made the same link each journaled it; the merge driver joins the two files, so the
+        # merged file matches neither event. It is accepted when the creator is one of the journaled actors.
+        merged = counts.get(edge_id, 0) > 1
+        if merged:
+            if edge.created_by is not None and edge.created_by.lower() not in writers.get(edge_id, set()):
+                issues.append(Issue(
+                    "edge_actor_mismatch", "error",
+                    f"The {label} says it was created by {edge.created_by}, which none of the journal events that "
+                    "wrote it records.", ends, f".decisions/graph/edges/{edge_id}.json"))
             continue
         if change.after_hash is not None and edge_hashes.get(edge_id) not in (None, change.after_hash):
             issues.append(Issue(

@@ -15,3 +15,11 @@
 - doctor.py coverage 85% (target 90% on new modules): add tests for the CODEOWNERS-absent and shallow-clone branches (G6).
 - README/action pins use owner Hemlata009 (pre-existing placeholder); confirm real repo owner (git remote is divyamanand/decigraph-starter) before release. Action pins are tags not SHAs.
 - tests/test_scale.py 5,000-decision budgets are timing-sensitive: failed once under load, passed on rerun (read-path budgets list/status near 2s). Consider widening margins or measuring CPU time.
+
+## Wave 9 follow-ups
+- Merged edge files (two branches made the same link; merge driver joins them) are accepted by edge integrity when the edge has more than one journaled link event and created_by matches one of them; the file hash is not checked in that case. Needs a forgery test (hand-edit a merged edge's note) and a tighter binding.
+- Legacy edge files with no journal event now give `unjournaled_edge`; a `decigraph migrate` path to journal them is not built.
+- SSH-signed commits untested (no ssh-keygen here); web-flow key id in docs/ci-signing.md is from memory.
+- Backdating an accept before a policy raise can claim quorum grandfathering (only backdating checks flag it).
+- `clock_skew_tolerance_minutes` missing from the `init` config template comments.
+- Bulk import skips the overlap check that `propose` does; cross-path candidates only run in review.
