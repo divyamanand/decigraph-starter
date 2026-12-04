@@ -113,6 +113,63 @@ class DecisionPolicy(StrictModel):
                 result.append(key)
         return result
 
+    # Authorship (see authorship.py). The committer e-mail is never trusted; identity is bound to the commit AUTHOR.
+    # author_aliases: git author e-mail -> the person (journal identity e-mail) it may speak for, for noreply
+    # addresses, second e-mails and rewritten authors. trusted_committers: e-mails (bots) whose commits may carry
+    # events of anyone. require_signed_commits: every commit that adds a journal event must have a good signature.
+    author_aliases: dict[StrictStr, StrictStr] = Field(default_factory=dict)
+    trusted_committers: list[StrictStr] = Field(default_factory=list)
+    require_signed_commits: StrictBool = False
+
+    @field_validator("author_aliases", mode="before")
+    @classmethod
+    def _normalise_aliases(cls, value):
+        if not isinstance(value, dict):
+            raise ValueError("author_aliases must map git author e-mail addresses to person e-mail addresses")
+        result: dict[str, str] = {}
+        for email, person in value.items():
+            if not isinstance(email, str) or not isinstance(person, str):
+                raise ValueError("author_aliases must map e-mail addresses to e-mail addresses")
+            key, person = email.strip().lower(), person.strip().lower()
+            if not _EMAIL.match(key) or not _EMAIL.match(person):
+                raise ValueError(f"author_aliases: {email!r} -> {person!r} must be e-mail addresses")
+            result[key] = person
+        return result
+
+    @field_validator("trusted_committers")
+    @classmethod
+    def _normalise_trusted(cls, value: list[str]) -> list[str]:
+        result: list[str] = []
+        for entry in value:
+            key = entry.strip().lower()
+            if not _EMAIL.match(key):
+                raise ValueError(f"trusted_committers: {entry!r} is not an e-mail address")
+            if key not in result:
+                result.append(key)
+        return result
+
+    def persons_for(self, email: str | None) -> set[str]:
+        """Every person identity a commit author with this e-mail may speak for (itself, its alias, same-login e-mails)."""
+        key = (email or "").strip().lower()
+        if not key:
+            return set()
+        found = {key}
+        if key in self.author_aliases:
+            found.add(self.author_aliases[key])
+        login = self.identities.get(key)
+        if login:
+            found.update(other for other, other_login in self.identities.items() if other_login == login)
+        return found
+
+    def is_mapped(self, person: str) -> bool:
+        """Is this person known to the identity maps (identities or author_aliases, either side)?"""
+        person = person.strip().lower()
+        return (person in self.identities or person in self.author_aliases
+                or person in self.author_aliases.values())
+
+    def is_trusted_committer(self, email: str | None) -> bool:
+        return (email or "").strip().lower() in self.trusted_committers
+
     @field_validator("candidate_check", mode="before")
     @classmethod
     def _yaml_off(cls, value):
@@ -170,46 +227,53 @@ class DecisionPolicy(StrictModel):
         except (yaml.YAMLError, ValidationError, ValueError) as exc:
             raise InvalidConfig(f"Invalid settings in {CONFIG_FILENAME}: {exc}") from exc
 
-    def weakened_by(self, new: "DecisionPolicy") -> list[str]:
-        """What "new" loosens compared with this policy, one sentence per setting."""
-        found = []
+    def _changes(self, new: "DecisionPolicy") -> list[tuple[bool, str]]:
+        """(needs_owner_approval, sentence) for each loosening or identity widening that "new" makes.
+
+        needs_owner_approval is True for onboarding-type changes (a wider approvers list or path rule, new
+        identities, aliases or trusted committers): they are not a hard weakening when a CODEOWNER of the
+        policy file verifiably approved the pull request. The other entries are always a weakening.
+        """
+        found: list[tuple[bool, str]] = []
         if new.required_approvals < self.required_approvals:
-            found.append(f"required_approvals lowered from {self.required_approvals} to {new.required_approvals}")
+            found.append((False, f"required_approvals lowered from {self.required_approvals} to {new.required_approvals}"))
         old_listed = {entry.strip().lower() for entry in self.approvers}
         new_listed = {entry.strip().lower() for entry in new.approvers}
         if old_listed and not new_listed:
-            found.append("approvers emptied, so everyone may decide")
+            found.append((False, "approvers emptied, so everyone may decide"))
         elif old_listed and new_listed - old_listed:
-            found.append("approvers widened by " + ", ".join(sorted(new_listed - old_listed)))
+            found.append((True, "approvers widened by " + ", ".join(sorted(new_listed - old_listed))))
         if new.allow_self_approval and not self.allow_self_approval:
-            found.append("allow_self_approval turned on")
+            found.append((False, "allow_self_approval turned on"))
         if new.allow_agent_accept and not self.allow_agent_accept:
-            found.append("allow_agent_accept turned on")
+            found.append((False, "allow_agent_accept turned on"))
         if self.verify_approvals and not new.verify_approvals:
-            found.append("verify_approvals turned off")
+            found.append((False, "verify_approvals turned off"))
+        if self.require_signed_commits and not new.require_signed_commits:
+            found.append((False, "require_signed_commits turned off"))
         if self.candidate_check != "off" and new.candidate_check == "off":
-            found.append("candidate_check turned off")
+            found.append((False, "candidate_check turned off"))
         new_rules = {scope_paths.normalize(rule.path): rule for rule in new.path_approvers}
         for rule in self.path_approvers:
             kept = new_rules.get(scope_paths.normalize(rule.path))
             if kept is None:
-                found.append(f"path_approvers rule for {rule.path} removed")
+                found.append((False, f"path_approvers rule for {rule.path} removed"))
             elif set(kept.approvers) - set(rule.approvers):
-                found.append(f"path_approvers for {rule.path} widened by "
-                             + ", ".join(sorted(set(kept.approvers) - set(rule.approvers))))
+                found.append((True, f"path_approvers for {rule.path} widened by "
+                              + ", ".join(sorted(set(kept.approvers) - set(rule.approvers)))))
         old_map = {key: {scope_paths.normalize(x) for x in places} for key, places in self.component_paths.items()}
         new_map = {key: {scope_paths.normalize(x) for x in places} for key, places in new.component_paths.items()}
         for key, places in old_map.items():
             if key not in new_map:
-                found.append(f"component_paths entry for {key} removed")
+                found.append((False, f"component_paths entry for {key} removed"))
             elif new_map[key] != places:
-                found.append(f"component_paths for {key} changed")
+                found.append((False, f"component_paths for {key} changed"))
         if self.lead_approvers:
             if not new.lead_approvers:
-                found.append("lead_approvers emptied")
+                found.append((False, "lead_approvers emptied"))
             elif set(new.lead_approvers) - set(self.lead_approvers):
-                found.append("lead_approvers widened by "
-                             + ", ".join(sorted(set(new.lead_approvers) - set(self.lead_approvers))))
+                found.append((True, "lead_approvers widened by "
+                              + ", ".join(sorted(set(new.lead_approvers) - set(self.lead_approvers)))))
         return found
 
     def config_warnings(self) -> list[str]:
@@ -221,6 +285,33 @@ class DecisionPolicy(StrictModel):
                 "person using two e-mail addresses satisfies the quorum. List the approvers (and set "
                 "verify_approvals with identities).")
         return found
+
+    def weakened_by(self, new: "DecisionPolicy") -> list[str]:
+        """What "new" loosens compared with this policy, one sentence per setting."""
+        return [text for _, text in self._changes(new)]
+
+    def hard_weakenings(self, new: "DecisionPolicy") -> list[str]:
+        """Loosenings that no owner approval excuses."""
+        return [text for onboarding, text in self._changes(new) if not onboarding]
+
+    def onboarding_changes(self, new: "DecisionPolicy") -> list[str]:
+        """Widenings that a verified owner approval turns into a normal, reviewed change: more approvers, more identities."""
+        found = [text for onboarding, text in self._changes(new) if onboarding]
+        for attribute in ("identities", "author_aliases"):
+            old_map, new_map = getattr(self, attribute), getattr(new, attribute)
+            added = sorted(key for key, value in new_map.items() if old_map.get(key) != value)
+            if added:
+                found.append(f"{attribute} added or changed for " + ", ".join(added))
+        added_trusted = sorted(set(new.trusted_committers) - set(self.trusted_committers))
+        if added_trusted:
+            found.append("trusted_committers widened by " + ", ".join(added_trusted))
+        return found
+
+    def strengthening_only(self, new: "DecisionPolicy") -> bool:
+        """True when "new" differs only by tightening rules (nothing loosened, no identity or alias changes)."""
+        if self._changes(new) or self.onboarding_changes(new):
+            return False
+        return True
 
     @classmethod
     def load(cls, base_dir: Path) -> "DecisionPolicy":

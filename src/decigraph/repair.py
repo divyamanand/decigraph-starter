@@ -1,0 +1,114 @@
+"""``decigraph repair``: re-link decisions whose journal chain forked and whose merged file no longer matches.
+
+When two branches both change one decision, the journal merges as a plain union of event files, but the decision
+file itself conflicts in Git. Whoever resolves the conflict keeps one branch's file. If that is not the file the
+newest event recorded, ``verify`` (and ``review``) report ``hash_mismatch``. Repair appends one journaled
+``relink`` event that records the kept file, so the newest event vouches for exactly the bytes in the tree.
+
+It is deliberately narrow. It acts only when (1) the chain really forked (two or more ordinary events that no later
+event follows wrote different files) and (2) the file on disk is byte-for-byte one of those files. Anything else is
+a hand edit and is refused: repair can choose between versions the branches wrote, never approve new text.
+When the branches disagree about the status (one accepted it, one rejected it) choosing is a decision, so it needs
+a person the policy allows to approve. ``review`` and ``verify`` re-check every relink (``relink_unjustified``).
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from pathlib import Path
+
+from decigraph import review as review_module
+from decigraph import verify
+from decigraph.service.actors import Actor
+from decigraph.service.journal import JournalEvent, JournalRepository, RecordChange, serialize_event
+from decigraph.service.lock import ActionLock
+from decigraph.service.policy import DecisionPolicy
+from decigraph.service.unit_of_work import UnitOfWork
+
+
+@dataclass(frozen=True)
+class RepairItem:
+    decision_id: str
+    title: str
+    action: str                       # "relink" or "refuse"
+    reason: str
+    kept_status: str | None = None
+    other_statuses: tuple[str, ...] = ()
+    current_hash: str | None = None
+    revision: int | None = None
+
+    @property
+    def decides(self) -> bool:
+        """Does choosing the kept file also choose between different outcomes (accept vs reject)?"""
+        return bool(set(self.other_statuses) - {self.kept_status})
+
+
+def plan(root: str | Path, directory: str = ".decisions") -> list[RepairItem]:
+    """What repair would do for every decision whose file does not match its newest journal event."""
+    state = review_module.worktree_state(root, directory)
+    events = state.hashed_events()
+    items: list[RepairItem] = []
+    for decision_id in sorted(state.decisions):
+        current = state.decision_hashes.get(decision_id)
+        if verify.check_record(events, decision_id, current) != "mismatch":
+            continue
+        decision = state.decisions[decision_id]
+        title = decision.title
+        group = [item for item in verify.ordered(events) if item.primary == decision_id]
+        ordinary = [item for item in group if item.event.action != verify.RELINK]
+        followed = {item.event.prev_hash for item in ordinary if item.event.prev_hash}
+        leaves: dict[str, str | None] = {}
+        for item in ordinary:
+            change = verify.decision_change(item.event, decision_id)
+            if item.file_hash not in followed and change is not None and change.after_hash:
+                leaves[change.after_hash] = change.after_status
+        if len(leaves) < 2:
+            items.append(RepairItem(decision_id, title, "refuse",
+                                    "its journal chain is not forked, so the file was changed by hand or the journal "
+                                    "was altered; repair only resolves merges"))
+        elif current not in leaves:
+            items.append(RepairItem(decision_id, title, "refuse",
+                                    "the file matches none of the versions the merged branches wrote, so it was edited "
+                                    "by hand; resolve the merge by keeping one branch's file (git checkout --ours/--theirs)"))
+        else:
+            others = tuple(sorted({status or "" for hash_, status in leaves.items() if hash_ != current}))
+            items.append(RepairItem(decision_id, title, "relink",
+                                    "the merge kept one branch's file; record that choice in the journal",
+                                    kept_status=leaves[current], other_statuses=others, current_hash=current,
+                                    revision=decision.revision))
+    return items
+
+
+def describe(item: RepairItem) -> str:
+    if item.action == "refuse":
+        return f"refuse  '{item.title}' ({item.decision_id[:12]}): {item.reason}"
+    extra = (f"; keeps {item.kept_status} over {', '.join(item.other_statuses)}" if item.decides else "")
+    return f"relink  '{item.title}' ({item.decision_id[:12]}): {item.reason}{extra}"
+
+
+def apply(root: str | Path, items: list[RepairItem], actor: Actor, policy: DecisionPolicy,
+          directory: str = ".decisions", *, now: datetime | None = None) -> list[JournalEvent]:
+    """Append one ``relink`` event per relink item. Raises PolicyViolation when the actor may not decide."""
+    todo = [item for item in items if item.action == "relink"]
+    for item in todo:
+        if item.decides:
+            policy.check("approve", actor)          # humans on the approvers list only
+    base = Path(root) / directory
+    journal = JournalRepository(base)
+    written: list[JournalEvent] = []
+    with ActionLock(base):
+        for item in todo:
+            stamp = now or datetime.now(timezone.utc)
+            event = JournalEvent(
+                timestamp=stamp, actor=actor, action=verify.RELINK, decision_ids=[item.decision_id],
+                changes=[RecordChange(record_id=item.decision_id, kind="decision", change="updated",
+                                      after_revision=item.revision, after_status=item.kept_status,
+                                      after_hash=item.current_hash)],
+                note=("relinked after a merge" + (f"; kept {item.kept_status} over {', '.join(item.other_statuses)}"
+                                                  if item.decides else "")),
+                prev_hash=journal.previous_hash(item.decision_id))
+            unit = UnitOfWork()
+            unit.write(journal.path_for(event), serialize_event(event))
+            unit.commit()
+            written.append(event)
+    return written

@@ -83,7 +83,7 @@ def check_chain(base_events: list[HashedEvent], new_events: list[HashedEvent]) -
     ``base_events`` is what was already there; for a whole-history check pass [] and all events.
 
     Issues: ``chain_broken`` (error) for an insert, a reorder, a missing link or a rewrite, and
-    ``chain_forked`` (warning) when an event branches off the same earlier event as another one,
+    ``chain_forked`` (info) when an event branches off the same earlier event as another one,
     which is what merging two branches that both added events to one decision looks like.
     Legacy (schema 1.0) events carry no chain; the event after one links to its file.
     """
@@ -107,9 +107,10 @@ def check_chain(base_events: list[HashedEvent], new_events: list[HashedEvent]) -
                 pass
             elif prev is not None and prev in prevs and prev in known:
                 issues.append(Issue(
-                    "chain_forked", "warning",
+                    "chain_forked", "info",
                     f"Journal event {name} ({item.event.action}) branches off the same earlier event as another "
-                    "event of this decision. That is normal after merging two branches that both changed it.",
+                    "event of this decision. That is normal after merging two branches that both changed it; "
+                    "`decigraph repair` re-links it if the merged file no longer matches the newest event.",
                     (primary,)))
             else:
                 detail = ("its prev_hash does not match the previous event of this decision" if prev
@@ -123,6 +124,51 @@ def check_chain(base_events: list[HashedEvent], new_events: list[HashedEvent]) -
                 prevs.add(prev)
             known.add(item.file_hash)
             expected = item.file_hash
+    return issues
+
+
+RELINK = "relink"
+
+
+def check_relinks(events: list[HashedEvent], only: set[str] | None = None) -> list[Issue]:
+    """A ``relink`` event (written by ``decigraph repair``) is only valid on a decision whose chain really forked.
+
+    It must name, as its recorded file hash, the file one of the forked branches wrote: the decision needs at least
+    two "leaf" events (ordinary events no other ordinary event follows) that wrote different files, and the relink's
+    hash must be one of them. Anything else is ``relink_unjustified`` (error): a relink cannot bless a hand edit.
+    ``only`` limits the check to those event ids (the new events of a review).
+    """
+    by_primary: dict[str, list[HashedEvent]] = {}
+    for item in ordered(events):
+        if item.primary:
+            by_primary.setdefault(item.primary, []).append(item)
+    issues: list[Issue] = []
+    for primary, group in by_primary.items():
+        relinks = [item for item in group if item.event.action == RELINK
+                   and (only is None or item.event.event_id in only)]
+        if not relinks:
+            continue
+        ordinary = [item for item in group if item.event.action != RELINK]
+        followed = {item.event.prev_hash for item in ordinary if item.event.prev_hash}
+        leaf_hashes = set()
+        for item in ordinary:
+            change = decision_change(item.event, primary)
+            if item.file_hash not in followed and change is not None and change.after_hash:
+                leaf_hashes.add(change.after_hash)
+        for item in relinks:
+            change = decision_change(item.event, primary)
+            target = change.after_hash if change is not None else None
+            if len(leaf_hashes) < 2:
+                why = "the decision's journal chain never forked, so there was nothing to re-link"
+            elif target not in leaf_hashes:
+                why = "the file it records is not the file any of the forked branches wrote"
+            else:
+                continue
+            issues.append(Issue(
+                "relink_unjustified", "error",
+                f"Journal event {item.event.event_id} (relink) is not justified: {why}. "
+                "A relink only chooses between versions the branches wrote; it cannot approve a hand edit.",
+                (primary,)))
     return issues
 
 
@@ -144,11 +190,13 @@ class VerifyResult:
         return not self.errors
 
     def summary(self) -> str:
-        errors, warnings = len(self.errors), len(self.issues) - len(self.errors)
+        errors = len(self.errors)
+        warnings = sum(1 for issue in self.issues if issue.level == "warning")
+        notes = len(self.issues) - errors - warnings
         return (f"verify: {'ok' if self.ok else 'FAILED'}: {self.records_verified} of {self.records} decisions "
                 f"verified, {self.records_unverified} unverified; {self.events} journal events "
                 f"({self.events_unverified} legacy, unverified); {errors} error{'s' * (errors != 1)}, "
-                f"{warnings} warning{'s' * (warnings != 1)}")
+                f"{warnings} warning{'s' * (warnings != 1)}" + (f", {notes} info" if notes else ""))
 
     def to_dict(self) -> dict:
         return {
@@ -175,6 +223,9 @@ def verify_history(events: list[HashedEvent], decision_hashes: dict[str, str],
         result.issues.append(Issue("unreadable_record", "error",
                                    f"{path} cannot be read, so it cannot be verified.", path=path))
     for issue in check_chain([], events):
+        title = titles.get(issue.decision_ids[0], issue.decision_ids[0])
+        result.issues.append(Issue(issue.code, issue.level, f"'{title}': {issue.message}", issue.decision_ids))
+    for issue in check_relinks(events):
         title = titles.get(issue.decision_ids[0], issue.decision_ids[0])
         result.issues.append(Issue(issue.code, issue.level, f"'{title}': {issue.message}", issue.decision_ids))
     for decision_id, current in sorted(decision_hashes.items()):

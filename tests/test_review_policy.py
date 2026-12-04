@@ -90,7 +90,7 @@ def test_working_tree_is_judged_too(strict):
     assert "policy_weakened" in codes(review.review(repo, "main"), "error")
 
 
-def test_legitimate_tightening_passes_with_a_warning(git_repo):
+def test_legitimate_tightening_is_info_only(git_repo):
     write_config(git_repo, "allow_agent_accept: true\nrequired_approvals: 1\napprovers: []\nallow_self_approval: true\n")
     commit(git_repo, "Start")
     git(git_repo, "checkout", "-q", "-b", "feature")
@@ -98,7 +98,7 @@ def test_legitimate_tightening_passes_with_a_warning(git_repo):
                            "allow_self_approval: false\nverify_approvals: true\n")
     commit(git_repo)
     report = review.review(git_repo, "main", "HEAD")
-    assert codes(report) == ["policy_changed"] and report.findings[0].level == "warning"
+    assert codes(report) == ["policy_strengthened"] and report.findings[0].level == "info"
     assert not report.failed("conflicts") and not report.failed("errors")
 
 

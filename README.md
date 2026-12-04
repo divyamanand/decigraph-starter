@@ -105,7 +105,11 @@ verify_approvals: false     # count an approval only when the platform confirms 
 
 `decigraph init` writes `allow_agent_accept: false` for **new** repositories (use `init --allow-agent-accept` to opt in). Repositories that already have a `config.yaml` keep their settings; `init` never rewrites it.
 
-`decigraph review` judges a change by the rules on the **base** branch (the merge-base), not the rules in the pull request. A pull request that weakens them (fewer `required_approvals`, wider or emptied `approvers`, `allow_self_approval` or `allow_agent_accept` turned on, `verify_approvals` turned off) fails with `policy_weakened`; other changes to the file are a `policy_changed` warning. Deciding actions that the base rules would not have allowed are reported as `policy_violation`. A repository with no config on the base is treated as new: the head's config is the base.
+`decigraph review` judges a change by the rules on the **base** branch (the merge-base), not the rules in the pull request. A pull request that weakens them (fewer `required_approvals`, wider or emptied `approvers`, `allow_self_approval` or `allow_agent_accept` turned on, `verify_approvals` turned off) fails with `policy_weakened`. Tightening (more approvals, `verify_approvals` on, `require_signed_commits` on, fewer approvers) is `policy_strengthened`, info only. Widening who may decide (adding an approver or a `path_approvers` entry, or adding `identities`, `author_aliases` or `trusted_committers`) is the **onboarding path**: it fails (`policy_weakened` for approvers, `policy_changed` warning for identities) until a CODEOWNER of `.decisions/config.yaml` has approved the pull request on GitHub (run the check with `--github-repo`, `--pr` and a token, as the Action does); then it is `policy_change_approved`, info. A recipe that works: (1) in one pull request turn `verify_approvals: true` on and add `/.decisions/ @owner` to CODEOWNERS (tightening, passes); (2) after it merges, add the new person in a policy-only pull request that an owner approves. Owner approval never excuses a hard loosening (fewer approvals, `verify_approvals` off, ...). Other changes to the file are a `policy_changed` warning.
+
+**Who wrote an event.** `review` ties each new journal event to the commit that added it and trusts only the commit **author**; the committer e-mail is ignored because anyone can set it. Map extra author e-mails (GitHub noreply addresses, second addresses) with `author_aliases: {12345+ben@users.noreply.github.com: ben@example.com}`, rewrite old addresses with `.mailmap`, name co-authors with `Co-authored-by:` trailers, and list bots whose commits may carry anyone's events under `trusted_committers`. A squash of several people's events gives one finding per commit (info when every person is mapped). `require_signed_commits: true` makes every commit that adds an event need a good signature (`commit_unsigned`, error; only trusted-key signatures count). An event dated outside its commit's author and committer dates (plus a day) is `event_timestamp_skew`. All of these come from the base branch's config.
+
+**After merging two branches that changed one decision**, the journal chain is forked (`chain_forked`, info). If the merge kept the side whose event is not the newest, `verify` and `review` both report `hash_mismatch`; run `decigraph repair` (`--dry-run` first), which records a journaled `relink` event. It only works when the file is byte-identical to one of the branches' versions, and choosing between an accept and a reject needs a person on the approvers list. A hand edit is refused. Deciding actions that the base rules would not have allowed are reported as `policy_violation`. A repository with no config on the base is treated as new: the head's config is the base.
 
 ## Commands
 
@@ -201,19 +205,20 @@ jobs:
 
 On each pull request it reviews the merged result and posts one comment, updated in place. The job needs `pull-requests: write` to post the comment; if you turn on `verify_approvals`, the token also needs `pull-requests: read` to read reviews (`write` already includes it).
 
-| It reports | Fails the check |
+| It reports | Fails the check (tiers that fail) |
 |---|---|
-| A new conflict between two accepted decisions | yes (`conflicts` and stricter) |
-| A new graph error: a dependency loop, a dangling link, a record with merge-conflict markers | yes |
-| Tampering errors: `hash_mismatch`, `chain_broken`, `journal_modified`, `journal_deleted`, `unjournaled_change` on an accepted decision, `decision_removed`, `policy_weakened`, `approval_unverified` | yes (every level except `never`) |
-| Tampering warnings: `conflict_link_removed`, `policy_changed`, `chain_forked`, `legacy_event_added`, `actor_unchecked` | yes with `tamper` and `warnings` |
-| A decision accepted by an agent and not confirmed | only with `warnings` |
-| Which accepted decisions govern the files the pull request changes | no |
-| Problems that already exist on the base branch | no |
+| A new conflict between two accepted decisions (`accepted_decisions_conflict`) | `conflicts`, `warnings`, `tamper` |
+| A new graph error: a dependency loop, a dangling link, a record with merge-conflict markers | `errors`, `conflicts`, `warnings`, `tamper` |
+| Tampering errors: `hash_mismatch`, `chain_broken`, `journal_modified`, `journal_deleted`, `unjournaled_change` on an accepted decision, `decision_removed`, `policy_weakened`, `approval_unverified`, `actor_commit_mismatch`, `commit_unsigned` | `errors`, `conflicts`, `warnings`, `tamper` |
+| Tampering warnings: `conflict_link_removed`, `policy_changed`, `legacy_event_added`, `actor_unchecked`, `event_timestamp_skew` | `warnings`, `tamper` |
+| A decision accepted by an agent and not confirmed (`unconfirmed_agent_decision`), a candidate conflict (`candidate_conflict`) | `warnings` |
+| Informational: `chain_forked` (two branches changed one decision; `decigraph repair` re-links it), `policy_strengthened`, `policy_change_approved` | none |
+| Which accepted decisions govern the files the pull request changes | none |
+| Problems that already exist on the base branch | none |
 
 Two branches can each be valid and still form a loop once merged; the check runs on the merge result, so it catches that. Inputs: `base`, `fail-on`, `comment`, `python-version`, `github-token`.
 
-`fail-on` values: `never`, `errors`, `conflicts`, `warnings`, and `tamper` (every error plus the tampering warnings listed above, but not ordinary agent-unconfirmed warnings). The **Action defaults to `tamper`**; the **CLI (`decigraph review`) keeps `conflicts`** so existing scripts do not start failing after an upgrade. The tier is defined by one explicit list of finding codes in `src/decigraph/review.py`.
+`fail-on` values: `never`, `errors`, `conflicts`, `warnings`, and `tamper` (every error, every new conflict, and the tampering warnings listed above, but not ordinary agent-unconfirmed warnings). The **Action defaults to `tamper`**; the **CLI (`decigraph review`) keeps `conflicts`** so existing scripts do not start failing after an upgrade. The tier is defined by one explicit list of finding codes in `src/decigraph/review.py`.
 
 ### Making it a real gate
 

@@ -94,7 +94,7 @@ def test_reordered_events_are_an_error(project):
     assert ("chain_broken", "error") in chain_findings(review.review(repo, "main", "HEAD"))
 
 
-def test_merge_fork_is_a_warning_not_an_error(project):
+def test_merge_fork_is_info_not_a_warning_or_error(project):
     repo, service, pg, _ = project
     git(repo, "checkout", "-q", "main")
     git(repo, "checkout", "-q", "-b", "branch-a")
@@ -107,8 +107,8 @@ def test_merge_fork_is_a_warning_not_an_error(project):
     git(repo, "checkout", "-q", "branch-a")
     git(repo, "merge", "-q", "branch-b", "-m", "merge")
     report = review.review(repo, "main", "HEAD")
-    assert chain_findings(report) == [("chain_forked", "warning")]
-    assert not report.failed("errors") and not report.failed("conflicts")
+    assert chain_findings(report) == [("chain_forked", "info")]
+    assert not report.failed("errors") and not report.failed("conflicts") and not report.failed("tamper")
     DecisionService(repo).comment(pg.id, actor=ASHA, text="after the merge")      # chains to the newest of the fork
     commit(repo, "after")
     assert [code for code, level in chain_findings(review.review(repo, "main", "HEAD")) if level == "error"] == []
@@ -143,6 +143,6 @@ def test_pure_chain_check():
     swapped = _hashed(2, "dec_a", first.file_hash, at=0)                # claims to be older than the event it follows
     assert [i.code for i in verify.check_chain([], [first, swapped])] == ["chain_broken", "chain_broken"]
     fork = _hashed(4, "dec_a", first.file_hash)
-    assert [(i.code, i.level) for i in verify.check_chain([first], [second, fork])] == [("chain_forked", "warning")]
+    assert [(i.code, i.level) for i in verify.check_chain([first], [second, fork])] == [("chain_forked", "info")]
     other_primary = _hashed(5, "dec_b", None)
     assert verify.check_chain([first], [other_primary]) == []
