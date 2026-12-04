@@ -8,3 +8,5 @@ htmlcov/
 .env
 *.egg-info/
 .decisions/**/*.tmp
+build/
+dist/
