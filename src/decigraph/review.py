@@ -473,6 +473,56 @@ def _changed_files(root: str | Path, base_commit: str, head: str | None, directo
     return sorted({name for name in names if name and not name.startswith(prefix)})
 
 
+def _renames(root: str | Path, base_commit: str, head: str | None) -> list[tuple[str, str]]:
+    """(old, new) file paths that Git detects as renamed (or copied over) between the base and the change."""
+    try:
+        args = ["diff", "--name-status", "-M", "--relative", "-z", base_commit] + ([head] if head else [])
+        parts = gitio.run(root, *args).split("\0")
+    except gitio.GitError:
+        return []
+    found, index = [], 0
+    while index < len(parts):
+        status = parts[index]
+        if status.startswith("R") and index + 2 < len(parts) and parts[index + 1] and parts[index + 2]:
+            found.append((parts[index + 1], parts[index + 2]))
+            index += 3
+        else:
+            index += 2 if status else 1
+    return found
+
+
+def _rename_findings(root, base_commit: str, head: str | None, after: State) -> list[Finding]:
+    """An accepted decision scoped to a file that this change renamed away no longer governs it."""
+    accepted = [d for d in after.decisions.values() if d.status == "accepted"]
+    findings = []
+    for old, new in _renames(root, base_commit, head):
+        for decision in accepted:
+            patterns = decision.scope.paths
+            if (scope_paths.best_match(patterns, old) is not None
+                    and scope_paths.best_match(patterns, new) is None):
+                findings.append(Finding(
+                    "scope_path_renamed", "warning",
+                    f"'{decision.title}' is scoped to {old}, which this change renamed to {new}; the decision no "
+                    f"longer governs the file. Update the scope: decigraph amend {decision.short_id} --path {new}",
+                    (decision.id,)))
+    return findings
+
+
+def _supersede_scope_findings(report: ReviewReport, after: State) -> list[Finding]:
+    from decigraph import overlap
+    findings = []
+    for edge in report.edges_added:
+        if edge.relation.value != "supersedes":
+            continue
+        new, old = after.decisions.get(edge.source_id), after.decisions.get(edge.target_id)
+        if new is not None and old is not None and overlap.supersede_scope_mismatch(old, new):
+            findings.append(Finding(
+                "supersede_scope_mismatch", "warning",
+                f"'{new.title}' supersedes '{old.title}' but their scopes do not overlap; check that this is a "
+                "replacement and not a way to retire an unrelated decision.", (new.id, old.id)))
+    return findings
+
+
 def _flag_removed_conflicts(report: ReviewReport, before: State, after: State, policy: DecisionPolicy,
                             new_events: list[JournalEvent]) -> None:
     """A conflicts_with link must not vanish silently.
@@ -781,6 +831,8 @@ def review(root: str | Path, base: str, head: str | None = None, *, directory: s
     _flag_removed_conflicts(report, before, after, policy, new_events)
     report.findings.extend(_accepted_content_findings(policy, before, after, new_events, directory))
     report.findings.extend(_approval_binding_findings(before, after, directory))
+    report.findings.extend(_rename_findings(root, base_commit, head, after))
+    report.findings.extend(_supersede_scope_findings(report, after))
     report.findings.extend(Finding(item.code, item.level, item.message, item.decision_ids)
                            for item in candidates.review_findings(policy, before, after))
 
@@ -847,7 +899,13 @@ def _cell(text: str) -> str:
     return text.replace("|", "\\|").replace("\n", " ")
 
 
-def to_markdown(report: ReviewReport, *, fail_on: str = "conflicts", max_files: int = 30) -> str:
+def _conflict_text(report: ReviewReport, finding: Finding) -> str:
+    left, right = (finding.decision_ids + ("", ""))[:2]
+    return f"{_name(report, left)} conflicts with {_name(report, right)}"
+
+
+def to_markdown(report: ReviewReport, *, fail_on: str = "conflicts", max_files: int = 30,
+                show_existing: bool = False) -> str:
     errors, conflicts, warnings = (report.count(level) for level in ("error", "conflict", "warning"))
     failed = report.failed(fail_on)
     parts = [f"{errors} error{'s' * (errors != 1)}", f"{conflicts} conflict{'s' * (conflicts != 1)}",
@@ -863,7 +921,10 @@ def to_markdown(report: ReviewReport, *, fail_on: str = "conflicts", max_files: 
                   "Fetch full history (fetch-depth: 0) for exact results.", ""]
     body_start = len(lines)
 
-    conflict_rows = [finding for finding in report.findings if finding.level == "conflict"]
+    existing = [finding for finding in report.findings
+                if not finding.new and finding.level in ("conflict", "error", "warning")]
+    shown = report.findings if show_existing else [finding for finding in report.findings if finding.new or finding not in existing]
+    conflict_rows = [finding for finding in shown if finding.level == "conflict"]
     if conflict_rows:
         lines += ["### Conflicting decisions", "", "| Decision | Conflicts with | Introduced here |", "|---|---|---|"]
         for finding in conflict_rows:
@@ -872,7 +933,7 @@ def to_markdown(report: ReviewReport, *, fail_on: str = "conflicts", max_files: 
         lines += ["", "Both decisions are accepted and marked as conflicting. Supersede or deprecate one of them, "
                       "or remove the conflict link if it no longer applies.", ""]
 
-    problem_rows = [finding for finding in report.findings if finding.level in ("error", "warning")]
+    problem_rows = [finding for finding in shown if finding.level in ("error", "warning")]
     if problem_rows:
         lines += ["### Problems", "", "| Level | Problem | Introduced here |", "|---|---|---|"]
         for finding in problem_rows:
@@ -899,6 +960,13 @@ def to_markdown(report: ReviewReport, *, fail_on: str = "conflicts", max_files: 
                          f"{_cell(_name(report, edge.target_id))} | | |")
         lines.append("")
 
+    if existing and not show_existing:
+        lines += [f"<details><summary>{len(existing)} pre-existing problem{'s' * (len(existing) != 1)} "
+                  "(already on the base branch, not caused by this change)</summary>", ""]
+        lines += [f"- {finding.level}: {_cell(finding.message if finding.level != 'conflict' else _conflict_text(report, finding))}"
+                  for finding in existing]
+        lines += ["", "</details>", ""]
+
     overlaps = [finding for finding in report.findings if finding.code == "accepted_scope_overlap"]
     if overlaps:
         lines += ["### Accepted decisions that cover the same code", "", "| Changed here | Already covering it |", "|---|---|"]
@@ -920,7 +988,7 @@ def to_markdown(report: ReviewReport, *, fail_on: str = "conflicts", max_files: 
     if waiting:
         lines += ["### Waiting for a person", ""] + [f"- {finding.message}" for finding in waiting] + [""]
 
-    if len(lines) == body_start:
+    if len(lines) == body_start and not existing:
         lines += ["No decision changes, and no accepted decision covers the files changed here.", ""]
     return "\n".join(lines).rstrip() + "\n"
 

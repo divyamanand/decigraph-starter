@@ -255,7 +255,7 @@ class DecisionQuery(StrictModel):
     tags: list[str] = Field(default_factory=list)
     component: str | None = None
     path: str | None = None
-    limit: int = Field(default=100, ge=1, le=1_000)
+    limit: int = Field(default=100, ge=1, le=1_000_000)
 
     @field_validator("tags")
     @classmethod

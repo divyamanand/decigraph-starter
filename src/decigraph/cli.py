@@ -214,14 +214,21 @@ def cmd_propose(args: argparse.Namespace) -> None:
 def cmd_list(args: argparse.Namespace) -> None:
     service = open_service(args)
     by = getattr(args, "by", None)
-    # Filtering by author happens after the search, so the limit must not cut the candidates first.
+    # Fetch everything that matches, then cut: the notice needs the true total, and filtering by
+    # author happens after the search.
     query = DecisionQuery(statuses=set(args.status) if args.status else None, tags=args.tag or [],
-                          component=args.component, path=args.path, limit=1_000 if by else args.limit)
+                          component=args.component, path=args.path, limit=1_000_000)
     matches = service.search(getattr(args, "text", None), query)
     if by:
-        matches = [decision for decision in matches if same_author(decision.proposed_by, by)][:args.limit]
-    found = [serialize.brief(decision) for decision in matches]
-    emit(args, {"decisions": found}, "\n".join(decision_row(item) for item in found) or "No decisions match.")
+        matches = [decision for decision in matches if same_author(decision.proposed_by, by)]
+    total = len(matches)
+    shown = matches if getattr(args, "all", False) else matches[:args.limit]
+    found = [serialize.brief(decision) for decision in shown]
+    truncated = len(shown) < total
+    lines = [decision_row(item) for item in found] or ["No decisions match."]
+    if truncated:
+        lines.append(f"Showing {len(shown)} of {total} matching decisions; use --all (or a larger --limit) to see the rest.")
+    emit(args, {"decisions": found, "total": total, "truncated": truncated}, "\n".join(lines))
 
 
 def cmd_show(args: argparse.Namespace) -> None:
@@ -311,7 +318,8 @@ def cmd_supersede(args: argparse.Namespace) -> None:
     service = open_service(args)
     actor = current_actor(service.repository_root, agent_id=args.as_agent)
     replacement = getattr(args, "with") or decision_from_args(args)
-    report_result(args, service.supersede(args.id, replacement, actor=actor, note=args.note or ""), "Superseded.")
+    result = service.supersede(args.id, replacement, actor=actor, note=args.note or "")
+    report_result(args, result, "Superseded.")
 
 
 def cmd_amend(args: argparse.Namespace) -> None:
@@ -571,7 +579,7 @@ def cmd_review(args: argparse.Namespace) -> None:
     if not gitio.is_repository(root):
         raise CliError(f"{root} is not a Git repository")
     report = review_module.review(root, args.base, args.head, platform=_platform_info(args, root))
-    markdown = review_module.to_markdown(report, fail_on=args.fail_on)
+    markdown = review_module.to_markdown(report, fail_on=args.fail_on, show_existing=args.show_existing)
     if args.markdown_out:
         Path(args.markdown_out).write_text(markdown, encoding="utf-8", newline="\n")
     if args.json or args.format == "json":
@@ -588,6 +596,27 @@ def cmd_review(args: argparse.Namespace) -> None:
         print(markdown, end="")
     if report.failed(args.fail_on):
         raise SystemExit(1)
+
+
+def cmd_anchor(args: argparse.Namespace) -> None:
+    from decigraph import anchor as anchor_module
+    root = find_root(args.root)
+    if not (root / DIRECTORY).is_dir():
+        raise CliError(f"No decisions in {root} yet. Run: decigraph init")
+    state = (review_module.state_at(root, args.ref, DIRECTORY) if args.ref
+             else review_module.worktree_state(root, DIRECTORY))
+    hashes = [item.file_hash for item in verify_module.ordered(state.hashed_events())]
+    if args.verify:
+        try:
+            matches, why = anchor_module.check(hashes, args.verify)
+        except ValueError as error:
+            raise CliError(str(error)) from None
+        emit(args, {"matches": matches, "detail": why}, ("anchor matches: " if matches else "anchor does not match: ") + why)
+        if not matches:
+            raise SystemExit(1)
+        return
+    value = anchor_module.compute(hashes)
+    emit(args, {"anchor": value, "events": len(hashes)}, value)
 
 
 def cmd_export(args: argparse.Namespace) -> None:
@@ -706,6 +735,11 @@ def build_parser() -> argparse.ArgumentParser:
         sub.add_argument("--tag", action="append")
         sub.add_argument("--by", metavar="ACTOR", help="only decisions proposed by this actor (agent:bot1, bot1 or an e-mail)")
         sub.add_argument("--limit", type=int, default=100)
+        sub.add_argument("--all", action="store_true", help="show every match, ignoring --limit")
+
+    sub = add("anchor", cmd_anchor, "Print (or --verify) a journal head hash to pin outside the repository")
+    sub.add_argument("--verify", metavar="ANCHOR", help="check the journal against a pinned anchor; exit 1 if it differs")
+    sub.add_argument("--ref", help="compute the anchor from this Git ref instead of the working tree")
 
     add("show", cmd_show, "Show one decision with its people, links and history").add_argument("id")
 
@@ -795,6 +829,8 @@ def build_parser() -> argparse.ArgumentParser:
             sub.add_argument("--format", choices=("markdown", "github", "json"), default="markdown")
             sub.add_argument("--fail-on", choices=tuple(review_module.FAIL_LEVELS), default="conflicts")
             sub.add_argument("--markdown-out", metavar="FILE", help="also write the Markdown report here")
+            sub.add_argument("--show-existing", action="store_true",
+                             help="list problems that were already on the base in full (default: folded away)")
             sub.add_argument("--github-repo", metavar="OWNER/NAME",
                              help="verify approvals against this GitHub repository (token from $GITHUB_TOKEN)")
             sub.add_argument("--pr", type=int, metavar="N", help="pull request number for --github-repo")
@@ -803,7 +839,7 @@ def build_parser() -> argparse.ArgumentParser:
             sub.add_argument("--github-api-url", metavar="URL", help="GitHub API origin (default: api.github.com)")
         else:
             sub.add_argument("head", nargs="?")
-            sub.set_defaults(format="markdown", fail_on="never", markdown_out=None)
+            sub.set_defaults(format="markdown", fail_on="never", markdown_out=None, show_existing=True)
 
     sub = add("export", cmd_export, "Export decisions as MADR files, JSON or a standalone HTML graph")
     sub.add_argument("format", choices=("madr", "json", "html"))

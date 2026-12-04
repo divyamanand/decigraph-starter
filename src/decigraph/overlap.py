@@ -18,13 +18,14 @@ segment are nested) or when they share a component name (case-insensitive).
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Iterable
 
 from decigraph import paths as scope_paths
 from decigraph.schema import Decision
 
 NEAR_DUPLICATE_THRESHOLD = 0.8
+MAX_OVERLAPS = 8          # `propose` lists at most this many same-scope decisions, most relevant first
 LIVE_STATUSES = ("accepted", "proposed")
 _WORD = re.compile(r"[a-z0-9]+")
 
@@ -79,6 +80,15 @@ def scopes_overlap(paths: Iterable[str], components: Iterable[str],
     return None
 
 
+def supersede_scope_mismatch(old: Decision, new: Decision) -> bool:
+    """True when both decisions have a scope and the two scopes share no path or component."""
+    old_scoped = bool(old.scope.paths or old.scope.components)
+    new_scoped = bool(new.scope.paths or new.scope.components)
+    if not (old_scoped and new_scoped):
+        return False
+    return scopes_overlap(old.scope.paths, old.scope.components, new.scope.paths, new.scope.components) is None
+
+
 def lost_paths(old: Iterable[str], new: Iterable[str]) -> list[str]:
     """Old scope patterns that no pattern of the new scope covers any more."""
     kept = list(new)
@@ -89,6 +99,7 @@ def lost_paths(old: Iterable[str], new: Iterable[str]) -> list[str]:
 class Overlap:
     decision: Decision
     reason: str
+    why: str = ""           # ranking signal: what makes it relevant to the new decision (empty = scope only)
 
 
 @dataclass(frozen=True)
@@ -102,22 +113,41 @@ class Duplicate:
 class OverlapReport:
     overlaps: list[Overlap]
     duplicates: list[Duplicate]
+    superseded: list[Duplicate] = field(default_factory=list)   # superseded decisions the new title repeats
+    total_overlaps: int = 0                                     # before the cap
 
 
 def find_overlaps(decisions: Iterable[Decision], scope_paths_: Iterable[str], title: str, *,
                   components: Iterable[str] = (), exclude_id: str | None = None,
-                  threshold: float = NEAR_DUPLICATE_THRESHOLD) -> OverlapReport:
+                  threshold: float = NEAR_DUPLICATE_THRESHOLD, new: Decision | None = None,
+                  limit: int | None = None) -> OverlapReport:
     """Accepted and proposed decisions whose scope overlaps, and those whose title duplicates ``title``.
 
     Overlaps are listed accepted first, then proposed, each by id. Duplicates are exact first, then
     by falling similarity. Duplicates need no scope overlap: the same title anywhere is worth a look.
+
+    With ``new`` (the decision being proposed) the overlaps are RANKED by relevance instead: those whose
+    wording contradicts or repeats ``new`` first, then accepted before proposed, then by shared title
+    words; ``limit`` caps the list (``total_overlaps`` keeps the uncapped count). Superseded decisions
+    whose title ``new`` repeats are reported in ``superseded``.
     """
     wanted_paths, wanted_components = list(scope_paths_), list(components)
     tokens, normal = title_tokens(title), normalise_title(title)
     overlaps: list[Overlap] = []
     duplicates: list[Duplicate] = []
+    superseded: list[Duplicate] = []
     for item in decisions:
-        if item.status not in LIVE_STATUSES or item.id == exclude_id:
+        if item.id == exclude_id:
+            continue
+        if item.status == "superseded" and tokens:
+            from decigraph import contradiction
+            score = max(jaccard(tokens, title_tokens(item.title)),
+                        jaccard(contradiction.title_stems(title), contradiction.title_stems(item.title)))
+            if normalise_title(item.title) == normal or score >= threshold:
+                superseded.append(Duplicate(item, "exact" if normalise_title(item.title) == normal else "near",
+                                            round(score, 2)))
+            continue
+        if item.status not in LIVE_STATUSES:
             continue
         reason = scopes_overlap(wanted_paths, wanted_components, item.scope.paths, item.scope.components)
         if reason:
@@ -131,7 +161,26 @@ def find_overlaps(decisions: Iterable[Decision], scope_paths_: Iterable[str], ti
                     duplicates.append(Duplicate(item, "near", round(score, 2)))
     overlaps.sort(key=lambda found: (found.decision.status != "accepted", found.decision.id))
     duplicates.sort(key=lambda found: (found.kind != "exact", -found.similarity, found.decision.id))
-    return OverlapReport(overlaps, duplicates)
+    superseded.sort(key=lambda found: (found.kind != "exact", -found.similarity, found.decision.id))
+    total = len(overlaps)
+    if new is not None:
+        overlaps = _rank(overlaps, new)
+    if limit is not None:
+        overlaps = overlaps[:limit]
+    return OverlapReport(overlaps, duplicates, superseded, total)
+
+
+def _rank(overlaps: list[Overlap], new: Decision) -> list[Overlap]:
+    from decigraph import contradiction
+    wanted = set(title_tokens(new.title))
+    ranked = []
+    for found in overlaps:
+        signals = contradiction.contradiction_reasons(new, found.decision)
+        similarity = jaccard(wanted, title_tokens(found.decision.title))
+        ranked.append((bool(signals), found.decision.status == "accepted", similarity, found.decision.id,
+                       Overlap(found.decision, found.reason, "may contradict or repeat it: " + signals[0] if signals else "")))
+    ranked.sort(key=lambda row: (not row[0], not row[1], -row[2], row[3]))
+    return [row[4] for row in ranked]
 
 
 def duplicate_pairs(decisions: list[Decision]) -> list[tuple[Decision, Decision]]:
@@ -160,7 +209,12 @@ def to_json(report: OverlapReport) -> dict:
     def brief(item: Decision) -> dict:
         return {"id": item.id, "short_id": item.short_id, "title": item.title, "status": item.status}
     return {
-        "overlaps": [{**brief(found.decision), "reason": found.reason} for found in report.overlaps],
+        "overlaps": [{**brief(found.decision), "reason": found.reason, "why": found.why}
+                     for found in report.overlaps],
+        "overlaps_total": report.total_overlaps or len(report.overlaps),
+        "superseded_matches": [{**brief(found.decision), "kind": found.kind, "similarity": found.similarity,
+                                "advice": "this decision was superseded; check why before proposing it again"}
+                               for found in report.superseded],
         "duplicates": [{**brief(found.decision), "kind": found.kind, "similarity": found.similarity,
                         "advice": f"looks like a duplicate of {found.decision.short_id}; consider supersede or comment"}
                        for found in report.duplicates],
@@ -173,7 +227,13 @@ def to_lines(report: OverlapReport) -> list[str]:
     if report.overlaps:
         lines.append("Decisions already covering the same scope:")
         lines += [f"  {found.decision.short_id}  {found.decision.status:<9}  {found.decision.title}"
-                  for found in report.overlaps]
+                  + (f"  <- {found.why}" if found.why else "") for found in report.overlaps]
+        hidden = (report.total_overlaps or len(report.overlaps)) - len(report.overlaps)
+        if hidden > 0:
+            lines.append(f"  ... and {hidden} more; `decigraph why <path>` lists them all")
+    for found in report.superseded:
+        lines.append(f"Repeats superseded decision {found.decision.short_id} ({found.decision.title!r}); "
+                     "check why it was replaced (`decigraph show`) before proposing it again.")
     for found in report.duplicates:
         lines.append(f"Looks like a {'duplicate' if found.kind == 'exact' else 'near-duplicate'} of "
                      f"{found.decision.short_id} ({found.decision.title!r}); consider supersede or comment.")

@@ -81,6 +81,12 @@ class DecisionPolicy(StrictModel):
     verify_approvals: StrictBool = False
     # Candidate-conflict check run by `decigraph review` (see candidates.py): the built-in heuristic, or off.
     candidate_check: Literal["heuristic", "off"] = "heuristic"
+    # `decigraph review` fails (error triage_required) when a new or newly accepted decision has an unresolved
+    # candidate conflict with an accepted one: link the pair (conflicts_with, supersedes, depends_on, related_to
+    # with a note such as "independent: ...") to resolve it.
+    required_triage: StrictBool = False
+    # Seconds a writer waits for the repository write lock (DECIGRAPH_LOCK_TIMEOUT overrides it).
+    lock_timeout_seconds: Annotated[float, Field(gt=0, le=3600)] = 60.0
     identities: dict[StrictStr, StrictStr] = Field(default_factory=dict)
     # To decide on a decision whose scope touches a rule's path, the actor must be listed for every such rule.
     path_approvers: list[PathApprovers] = Field(default_factory=list)
@@ -251,6 +257,8 @@ class DecisionPolicy(StrictModel):
             found.append((False, "verify_approvals turned off"))
         if self.require_signed_commits and not new.require_signed_commits:
             found.append((False, "require_signed_commits turned off"))
+        if self.required_triage and not new.required_triage:
+            found.append((False, "required_triage turned off"))
         if self.candidate_check != "off" and new.candidate_check == "off":
             found.append((False, "candidate_check turned off"))
         new_rules = {scope_paths.normalize(rule.path): rule for rule in new.path_approvers}

@@ -74,7 +74,9 @@ def test_new_conflict_between_accepted_decisions_fails_the_review(project):
     (repo / "README.md").write_text("hello\n", encoding="utf-8")
     later = review.review(repo, "main")
     assert [(f.level, f.new) for f in later.findings] == [("conflict", False)] and not later.failed("warnings")
-    assert "| no |" in review.to_markdown(later) and review.to_annotations(later) == ""
+    assert "| no |" in review.to_markdown(later, show_existing=True) and review.to_annotations(later) == ""
+    folded = review.to_markdown(later)
+    assert "pre-existing" in folded and "| no |" not in folded      # folded by default: not this change's noise
 
 
 def test_two_valid_branches_that_form_a_cycle_when_merged(project):

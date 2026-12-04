@@ -8,6 +8,19 @@ change is defined in [docs/semver-policy.md](docs/semver-policy.md).
 
 ## [Unreleased]
 
+### Added
+- Stronger deterministic contradiction detection (`decigraph.contradiction`): polarity, antonym pairs, same-category
+  technology choices and near-duplicate wording feed `candidate_conflict`. New `required_triage` setting
+  (`triage_required` error), `superseded_repeat` warning, and a ranked, capped (8) same-scope list on `propose`.
+- `decigraph anchor [--verify ANCHOR] [--ref REF]` prints or checks a journal head to pin outside the repository.
+- `list`/`search` print "Showing N of M" when cut and accept `--all`.
+- `lock_timeout_seconds` / `DECIGRAPH_LOCK_TIMEOUT`; the write lock now backs off with jitter (default wait 60s).
+- Review warns about `scope_path_renamed` and `supersede_scope_mismatch`; pre-existing problems are folded in the
+  Markdown report (`--show-existing` lists them). `decigraph-mcp --root`. `validate(check_integrity=True)`.
+
+### Security
+- Hook output quotes decision text as data, strips control characters and caps its length.
+
 ### Changed
 - `decigraph review` now replays every deciding event (and the re-scoping of accepted decisions) against the base
   `path_approvers`, with normalised paths, glob overlap, and new `component_paths` / `lead_approvers` settings.

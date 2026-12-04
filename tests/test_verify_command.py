@@ -45,8 +45,10 @@ def test_hand_edited_decision_fails(repo, capsys):
     path = decisions(repo)[0]
     path.write_text(path.read_text(encoding="utf-8").replace("title:", "title: X", 1), encoding="utf-8")
     code, data = verify_json(capsys)
-    assert code == 1 and sorted(i["code"] for i in data["issues"]) == ["approval_hash_mismatch", "hash_mismatch"]
-    assert data["issues"][0]["decision_ids"] == [path.stem]
+    codes = {i["code"] for i in data["issues"]}
+    # Which decision sorts first is random; only one that was approved also breaks its approval binding.
+    assert code == 1 and "hash_mismatch" in codes and codes <= {"approval_hash_mismatch", "hash_mismatch"}
+    assert all(i["decision_ids"] == [path.stem] for i in data["issues"])
 
 
 def test_rewritten_after_hash_in_a_journal_event_fails(repo, capsys):

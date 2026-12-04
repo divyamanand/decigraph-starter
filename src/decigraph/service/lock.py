@@ -2,9 +2,11 @@
 from __future__ import annotations
 
 import os
+import random
 import threading
 import time
 from pathlib import Path
+from typing import Mapping
 
 from decigraph.service.errors import RepositoryBusy
 
@@ -15,14 +17,48 @@ except ImportError:  # Windows
     import msvcrt
 
 LOCK_FILENAME = ".lock"
+DEFAULT_TIMEOUT = 60.0
+MIN_BACKOFF = 0.01
+MAX_BACKOFF = 0.25
+TIMEOUT_ENV = "DECIGRAPH_LOCK_TIMEOUT"
+
+
+def backoff_delay(attempt: int, rand=random.random) -> float:
+    """Exponential delay with jitter (x0.5 to x1.5), capped, so waiting writers do not retry in lockstep."""
+    base = min(MAX_BACKOFF, MIN_BACKOFF * (2 ** min(attempt, 10)))
+    return base * (0.5 + rand())
+
+
+def _positive(value) -> float | None:
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return None
+    return number if number > 0 else None
+
+
+def resolve_timeout(base_dir: str | Path, env: Mapping[str, str] | None = None) -> float:
+    """Seconds to wait for the write lock: DECIGRAPH_LOCK_TIMEOUT, else lock_timeout_seconds in config.yaml, else 60."""
+    env = os.environ if env is None else env
+    from_env = _positive(env.get(TIMEOUT_ENV))
+    if from_env is not None:
+        return from_env
+    try:
+        import yaml
+        payload = yaml.safe_load((Path(base_dir) / "config.yaml").read_text(encoding="utf-8"))
+        configured = _positive(payload.get("lock_timeout_seconds")) if isinstance(payload, dict) else None
+    except Exception:
+        configured = None
+    return configured if configured is not None else DEFAULT_TIMEOUT
 
 
 class ActionLock:
     """Re-entrant in one thread; blocks other threads and other processes."""
 
-    def __init__(self, base_dir: str | Path, timeout: float = 10.0) -> None:
+    def __init__(self, base_dir: str | Path, timeout: float | None = None) -> None:
         self._path = Path(base_dir) / LOCK_FILENAME
         self._timeout = timeout
+        self._base = Path(base_dir)
         self._thread_lock = threading.RLock()
         self._depth = 0
         self._handle = None
@@ -47,7 +83,9 @@ class ActionLock:
     def _acquire_file(self) -> None:
         self._path.parent.mkdir(parents=True, exist_ok=True)
         handle = open(self._path, "a+")
-        deadline = time.monotonic() + self._timeout
+        timeout = self._timeout if self._timeout is not None else resolve_timeout(self._base)
+        deadline = time.monotonic() + timeout
+        attempt = 0
         while True:
             try:
                 if fcntl is not None:
@@ -60,8 +98,11 @@ class ActionLock:
                 if time.monotonic() >= deadline:
                     handle.close()
                     raise RepositoryBusy(
-                        f"Another process is writing to {self._path.parent}; try again in a moment") from None
-                time.sleep(0.05)
+                        f"Another process is writing to {self._path.parent}; try again in a moment "
+                        f"(waited {timeout:g}s; raise it with {TIMEOUT_ENV} or lock_timeout_seconds in config.yaml)"
+                    ) from None
+                time.sleep(min(backoff_delay(attempt), max(0.0, deadline - time.monotonic())))
+                attempt += 1
         self._handle = handle
 
     def _release_file(self) -> None:

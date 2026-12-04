@@ -166,7 +166,7 @@ def test_full_legitimate_cli_workflow_on_a_feature_branch_has_zero_findings(cli)
     cli("accept", draft, env=ben)
     commit(repo, "Ben amends and accepts", author=("Ben Okoro", "ben@example.com"))
     cli("amend", draft, "--path", "src/cache2")                         # scope edit on an accepted decision
-    replacement = short(cli, "Cache with Valkey", "--path", "src/valkey")
+    replacement = short(cli, "Cache with Valkey", "--path", "src/cache2")
     cli("accept", replacement)
     cli("supersede", draft, "--with", replacement)
     cli("link", replacement, "depends_on", base)
