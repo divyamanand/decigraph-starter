@@ -11,6 +11,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from decigraph import gitio
+from decigraph.diagnose import unreadable_reason
 from decigraph import paths as scope_paths
 from decigraph.graph.merge import MergeAnalyzer
 from decigraph.graph.models import Edge
@@ -35,6 +36,7 @@ class State:
     edges: dict[str, Edge] = field(default_factory=dict)
     events: list[JournalEvent] = field(default_factory=list)
     unreadable: list[str] = field(default_factory=list)
+    unreadable_reasons: dict[str, str] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -69,6 +71,8 @@ class ReviewReport:
     touched: set[str] = field(default_factory=set)
     # True when history was too shallow to find the common ancestor, so the base tip was used instead.
     shallow: bool = False
+    # The commit the comparison started from, when it is not the tip of the base ref.
+    merge_base: str | None = None
 
     def count(self, level: str, *, new_only: bool = True) -> int:
         return sum(1 for finding in self.findings if finding.level == level and (finding.new or not new_only))
@@ -106,6 +110,7 @@ def _absorb(state: State, kind: str, shown_path: str, text: str) -> None:
             state.events.append(JournalEvent.model_validate(json.loads(text)))
     except Exception:
         state.unreadable.append(shown_path)
+        state.unreadable_reasons[shown_path] = unreadable_reason(text, kind)
 
 
 def worktree_state(root: str | Path, directory: str = ".decisions") -> State:
@@ -215,13 +220,15 @@ def review(root: str | Path, base: str, head: str | None = None, *, directory: s
     before = state_at(root, base_commit, directory)
     after = state_at(root, head, directory) if head else worktree_state(root, directory)
     report = ReviewReport(base=base, head=head or "working tree", shallow=shallow)
+    if not shallow and base_commit != gitio.run(root, "rev-parse", "--verify", f"{base}^{{commit}}").strip():
+        report.merge_base = base_commit
     report.titles = {identifier: decision.title for identifier, decision in {**before.decisions, **after.decisions}.items()}
 
     known_unreadable = set(before.unreadable)
     for path in after.unreadable:
         report.findings.append(Finding(
             "unreadable_record", "error",
-            f"{path} cannot be read as a decision record. If it contains merge conflict markers, resolve them.",
+            f"{path} cannot be read as a decision record: {after.unreadable_reasons.get(path, 'it is not a valid record')}.",
             path=path, new=path not in known_unreadable))
 
     # Who made each change: the newest journal event added by this change.
@@ -334,7 +341,10 @@ def to_markdown(report: ReviewReport, *, fail_on: str = "conflicts", max_files: 
              f"{warnings} warning{'s' * (warnings != 1)}"]
     lines = [MARKER, "## Decision review", "",
              f"**{'Failed' if failed else 'Passed'}** — " + ", ".join(parts)
-             + f". Compared {_TICK}{report.base}{_TICK} with {_TICK}{report.head}{_TICK}.", ""]
+             + f". Compared {_TICK}{report.base}{_TICK}"
+             + (f" (merge base {_TICK}{report.merge_base[:8]}{_TICK})" if report.merge_base else "")
+             + (" with the working tree" if report.head == "working tree" else f" with {_TICK}{report.head}{_TICK}")
+             + ".", ""]
     if report.shallow:
         lines += ["History here is shallow, so the comparison is against the tip of the base branch. "
                   "Fetch full history (fetch-depth: 0) for exact results.", ""]

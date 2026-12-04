@@ -10,6 +10,7 @@ from typing import Any, Callable, Iterable
 from pydantic import ValidationError
 
 from decigraph import paths as scope_paths
+from decigraph.diagnose import describe_validation_error, unreadable_reason
 from decigraph.graph.builder import GraphBuilder
 from decigraph.graph.models import Edge
 from decigraph.graph.relationships import RelationType, relationship_spec
@@ -32,6 +33,14 @@ from decigraph.service.unit_of_work import UnitOfWork
 GraphState = tuple[list[Decision], list[Edge]]
 
 _ID_PREFIX = re.compile(r"^(?:dec_)?([0-9a-f]{4,32})$")
+_SHORT_PREFIX = re.compile(r"^(?:dec_)?([0-9a-f]{1,3})$")
+
+
+def _prefix_problem(reference: str, matches: list) -> str:
+    shown = ", ".join(sorted(decision.short_id for decision in matches)[:5])
+    more = f" and {len(matches) - 5} more" if len(matches) > 5 else ""
+    return (f"id prefix too short (need 4+ characters after dec_) or ambiguous: "
+            f"{reference!r} matches {len(matches)} decisions: {shown}{more}")
 _WORD = re.compile(r"[a-z0-9]+")
 _STOP_WORDS = frozenset(
     "a an and are as at be by for from how in is it of on or that the this to was we what when which who why with".split())
@@ -149,7 +158,7 @@ class DecisionService:
         status change are written together or not at all. Returns decisions == [new, old].
         """
         with self._lock:
-            before = self._begin("supersede", actor)
+            before = self._begin("supersede", actor, old_id)
             old = self._require(before[0], old_id)
             self._require_status("supersede", old, {"accepted"})
             now = self._clock()
@@ -250,7 +259,7 @@ class DecisionService:
             try:
                 revised = self._revise(current, now, implementation=merged)
             except ValidationError as error:
-                raise InvalidAction(f"Invalid implementation details: {error.errors()[0]['msg']}") from None
+                raise InvalidAction(f"Invalid implementation details: {describe_validation_error(error)}") from None
             if revised.implementation == existing:
                 return ActionResult(action="implement", decisions=[current], edges=[], removed_edges=[],
                                     event=None, warnings=[])
@@ -454,9 +463,9 @@ class DecisionService:
     def _freshness_issues(self, decisions: list[Decision], today: date) -> list[ValidationIssue]:
         issues = []
         for decision in decisions:
-            if decision.status != "accepted":
+            if decision.status not in ("accepted", "proposed"):
                 continue
-            if decision.review_by is not None and decision.review_by < today:
+            if decision.status == "accepted" and decision.review_by is not None and decision.review_by < today:
                 issues.append(ValidationIssue(
                     "review_overdue", "warning",
                     f"Decision '{decision.title}' was due for review on {decision.review_by.isoformat()}",
@@ -466,8 +475,10 @@ class DecisionService:
                        and not (self.repository_root / scope_paths.normalize(pattern)).exists()]
             if missing:
                 issues.append(ValidationIssue(
-                    "scope_path_missing", "warning",
-                    f"Decision '{decision.title}' covers paths that no longer exist: {', '.join(missing)}",
+                    "scope_path_missing", "warning" if decision.status == "accepted" else "info",
+                    f"Decision '{decision.title}' covers paths that "
+                    + ("no longer exist" if decision.status == "accepted" else "do not exist yet")
+                    + f": {', '.join(missing)}",
                     (decision.id,)))
         return issues
 
@@ -509,10 +520,21 @@ class DecisionService:
                 return False
         return True
 
-    def _begin(self, action: str, actor: Actor) -> GraphState:
-        """Start of every write action: permission check, then a full, strict load."""
+    def _begin(self, action: str, actor: Actor, *references: str) -> GraphState:
+        """Start of every write action: permission check, then a full, strict load.
+
+        When the action names decisions that do not exist, "does not exist" is reported
+        in preference to a permission refusal: there is nothing to be refused on.
+        """
         self._policy = DecisionPolicy.load(self.base_dir)
-        self._policy.check(action, actor)
+        try:
+            self._policy.check(action, actor)
+        except PolicyViolation:
+            if references:
+                decisions, _ = self._load()
+                for reference in references:
+                    self._require(decisions, reference)
+            raise
         return self._load()
 
     def _load(self) -> GraphState:
@@ -524,6 +546,7 @@ class DecisionService:
         decisions: list[Decision] = []
         edges: list[Edge] = []
         unreadable: list[Path] = []
+        reasons: dict[Path, str] = {}
         for repository, pattern, records in (
             (self.decisions, "dec_*.md", decisions),
             (self.edges, "edge_*.json", edges),
@@ -533,11 +556,16 @@ class DecisionService:
                     record = repository.get(path.stem)
                 except (RepositoryError, ValueError):
                     unreadable.append(path)
+                    try:
+                        text = path.read_text(encoding="utf-8")
+                    except (OSError, UnicodeDecodeError):
+                        text = None
+                    reasons[path] = unreadable_reason(text, "decision" if pattern.startswith("dec_") else "edge")
                     continue
                 if record is not None:
                     records.append(record)
         if unreadable:
-            raise RepositoryUnreadable(unreadable)
+            raise RepositoryUnreadable(unreadable, reasons)
         return decisions, edges
 
     @staticmethod
@@ -555,9 +583,11 @@ class DecisionService:
                 if len(matches) == 1:
                     return matches[0]
                 if len(matches) > 1:
-                    raise InvalidAction(
-                        f"{reference!r} matches {len(matches)} decisions; use more characters: "
-                        + ", ".join(sorted(decision.short_id for decision in matches)[:5]))
+                    raise InvalidAction(_prefix_problem(reference, matches))
+            elif (short := _SHORT_PREFIX.fullmatch(reference)) is not None:
+                matches = [decision for decision in decisions if decision.id.startswith("dec_" + short.group(1))]
+                if matches:
+                    raise InvalidAction(_prefix_problem(reference, matches))
         raise NotFound(f"Decision {reference!r} does not exist")
 
     def _expand(self, decisions: Iterable[Decision], reference: str) -> str:
@@ -606,7 +636,7 @@ class DecisionService:
         action's own state rules (inside "changes", which raises InvalidAction).
         """
         with self._lock:
-            before = self._begin(action, actor)
+            before = self._begin(action, actor, decision_id)
             current = self._require(before[0], decision_id)
             if expected_revision is not None and current.revision != expected_revision:
                 raise RevisionConflict(
@@ -616,9 +646,7 @@ class DecisionService:
             try:
                 revised = self._revise(current, now, **update)
             except ValidationError as error:
-                first = error.errors()[0]
-                where = ".".join(str(part) for part in first["loc"])
-                raise InvalidAction(f"Invalid value for {where or 'decision'}: {first['msg']}") from None
+                raise InvalidAction(describe_validation_error(error)) from None
             return self._apply(action, actor, now, before=before, put_decisions=[revised], note=note)
 
     @staticmethod

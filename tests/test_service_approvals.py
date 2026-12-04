@@ -99,7 +99,7 @@ def test_accepted_decision_text_is_fixed(service):
         service.amend(d.id, actor=ASHA, title="Something else")
     with pytest.raises(InvalidAction, match="amend takes"):
         service.amend(d.id, actor=ASHA, status="rejected")
-    with pytest.raises(InvalidAction, match="Invalid value for title"):
+    with pytest.raises(InvalidAction, match="title must be at least 3 characters"):
         service.amend(propose(service, title="Second").id, actor=ASHA, title="x")
     after = repo_snapshot(service.repository_root)
     assert {k: v for k, v in after.items() if k in before} == before      # only the new proposal was added
