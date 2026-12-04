@@ -80,6 +80,38 @@ def scopes_overlap(paths: Iterable[str], components: Iterable[str],
     return None
 
 
+def _is_file(path: str) -> bool:
+    last = scope_paths.normalize(path).rsplit("/", 1)[-1]
+    return "." in last.lstrip(".")
+
+
+def nested_only(paths: Iterable[str], components: Iterable[str],
+                other_paths: Iterable[str], other_components: Iterable[str]) -> bool:
+    """True when two scopes overlap ONLY because one folder lies strictly inside the other.
+
+    Such decisions govern different sub-areas ("api/public" inside "api"): a different technology choice
+    in the child folder is not a conflict with the parent's choice (GraphQL for api/public next to gRPC
+    for api). Not nested-only: a shared component, the same path, a glob, or a child that is a file
+    ("src/orders/store.py" under "src/orders"), because then both decisions govern the very same thing.
+    """
+    if {item.lower() for item in components} & {item.lower() for item in other_components}:
+        return False
+    other_list = list(other_paths)
+    nested = False
+    for mine in paths:
+        for theirs in other_list:
+            if not paths_overlap(mine, theirs):
+                continue
+            first, second = scope_paths.normalize(mine), scope_paths.normalize(theirs)
+            if first == second or scope_paths.is_glob(first) or scope_paths.is_glob(second):
+                return False
+            child = second if scope_paths.covers(first, second) else first
+            if _is_file(child):
+                return False
+            nested = True
+    return nested
+
+
 def supersede_scope_mismatch(old: Decision, new: Decision) -> bool:
     """True when both decisions have a scope and the two scopes share no path or component."""
     old_scoped = bool(old.scope.paths or old.scope.components)
@@ -100,6 +132,7 @@ class Overlap:
     decision: Decision
     reason: str
     why: str = ""           # ranking signal: what makes it relevant to the new decision (empty = scope only)
+    reasons: tuple[str, ...] = ()   # every contradiction/duplicate signal behind ``why``
 
 
 @dataclass(frozen=True)
@@ -175,10 +208,13 @@ def _rank(overlaps: list[Overlap], new: Decision) -> list[Overlap]:
     wanted = set(title_tokens(new.title))
     ranked = []
     for found in overlaps:
-        signals = contradiction.contradiction_reasons(new, found.decision)
+        nested = nested_only(new.scope.paths, new.scope.components,
+                             found.decision.scope.paths, found.decision.scope.components)
+        signals = contradiction.contradiction_reasons(new, found.decision, categories=not nested)
         similarity = jaccard(wanted, title_tokens(found.decision.title))
         ranked.append((bool(signals), found.decision.status == "accepted", similarity, found.decision.id,
-                       Overlap(found.decision, found.reason, "may contradict or repeat it: " + signals[0] if signals else "")))
+                       Overlap(found.decision, found.reason, "may contradict or repeat it: " + signals[0] if signals else "",
+                tuple(signals))))
     ranked.sort(key=lambda row: (not row[0], not row[1], -row[2], row[3]))
     return [row[4] for row in ranked]
 
@@ -220,6 +256,11 @@ def to_json(report: OverlapReport) -> dict:
         "superseded_matches": [{**brief(found.decision), "kind": found.kind, "similarity": found.similarity,
                                 "advice": "this decision was superseded; check why before proposing it again"}
                                for found in report.superseded],
+        "candidate_conflicts": [{**brief(found.decision), "reasons": list(found.reasons)}
+                                for found in report.overlaps if found.reasons],
+        "candidate_conflict_advice": "if one of these contradicts your proposal run `decigraph link <yours> "
+                                     "conflicts_with <other>` (or supersede it); if it is independent, a person "
+                                     "links them related_to with a note starting 'independent:'.",
         "duplicates": [{**brief(found.decision), "kind": found.kind, "similarity": found.similarity,
                         "advice": f"looks like a duplicate of {found.decision.short_id}; consider supersede or comment"}
                        for found in report.duplicates],

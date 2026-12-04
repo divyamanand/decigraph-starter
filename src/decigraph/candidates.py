@@ -26,18 +26,35 @@ same-slot  both titles read "<choice verb> X for Y" (use, adopt, choose, select,
            "Use PostgreSQL for orders" against "Use MongoDB for orders".
 
 contradiction  see ``decigraph.contradiction``: negation/polarity, antonym pairs (sync/async, enable/disable,
-           keep/replace ...), different members of one technology category, near-duplicate wording. Recall on
-           the author-written paraphrase fixture in tests/test_contradiction_fixture.py is 12 of 13 with 1 false
-           positive in 432 unrelated pairs; the fixture was written by the same author as the lexicon, so expect
-           lower recall in the wild. What is still missed is listed in the contradiction module docstring.
+           keep/replace, true/false ...), different members of one technology category, different numbers for one
+           subject, near-duplicate wording. Recall on the author-written fixtures is 12 of 13 (tests/
+           test_contradiction_fixture.py) and 32 of 33 (tests/test_contradiction_h9.py) with 3 false positives in
+           1,824 unrelated pairs; the fixtures were written by the same author as the lexicon, so expect lower
+           recall in the wild. What is still missed is listed in the contradiction module docstring.
 
 ``superseded_repeat`` (warning): a new decision repeats the title of a SUPERSEDED decision.
 ``triage_required`` (error): with ``required_triage: true`` in config.yaml every ``candidate_conflict`` becomes
     this error until the pair is linked (conflicts_with, supersedes, depends_on, or related_to with a note).
     Turning required_triage off is a policy weakening.
 
-Already linked pairs (conflicts_with or supersedes, either direction) are skipped: the graph already
-knows. Pairs are reported once, from the newer decision.
+Already linked pairs are skipped: the graph already knows. A link settles a pair when it is conflicts_with,
+supersedes (new -> old, so a superseding decision never needs triage against the one it supersedes), depends_on,
+or related_to made by a HUMAN with a note ("independent: why"). A related_to made by an agent is ignored here
+(the service lets agents link, review does not let them waive), so the pair stays a candidate/triage_required. Pairs are reported once, from the newer decision.
+
+Scope rule (H21)
+----------------
+Scopes must overlap for any finding. When they overlap ONLY because one folder lies strictly inside the other
+(``overlap.nested_only``: "api/public" inside "api", no shared component, no glob, the child is not a file),
+the two decisions govern different sub-areas, so the "same purpose, different choice" rule and the "different
+member of one technology category" signal are not applied: GraphQL for api/public next to gRPC for api (and
+api/orders ...) is not a conflict (round-3 r6). They stay candidates when the scopes are the same path, share a
+component, are globs, or the child is a file ("src/orders/store.py" under "src/orders"); negation/polarity,
+antonym, value and duplicate signals apply to nested scopes as before. Sibling folders never overlap.
+
+Opt-in for existing repositories: ``decigraph init`` writes ``required_triage: true`` and
+``candidate_check: heuristic`` into a NEW config.yaml. A repository initialised earlier keeps whatever it has
+(``required_triage`` defaults to false); add the two lines to ``.decisions/config.yaml`` to opt in.
 
 Known false positives / misses (heuristic, hence a warning)
 -----------------------------------------------------------
@@ -168,9 +185,13 @@ def heuristic_checker(to_check: list[Decision], accepted: list[Decision],
             hits = replacement_hits(text, subject_words(other.title))
             if hits:
                 reasons.append("its text uses replacement or negation language about " + ", ".join(sorted(hits)))
-            if _same_slot(new.title, other.title):
+            # Folder strictly inside folder (api/public in api): different sub-areas, so a different technology
+            # choice is not a conflict. Same path, glob, shared component or a file child still are.
+            nested = overlap.nested_only(new.scope.paths, new.scope.components,
+                                         other.scope.paths, other.scope.components)
+            if not nested and _same_slot(new.title, other.title):
                 reasons.append("both choose something for the same purpose, but different things")
-            reasons.extend(contradiction.contradiction_reasons(new, other))
+            reasons.extend(contradiction.contradiction_reasons(new, other, categories=not nested))
             if not reasons:
                 continue
             seen.add(key)
@@ -215,14 +236,25 @@ def review_findings(policy, before, after) -> list[CandidateFinding]:
     if not to_check:
         return []
     accepted = [item for item in after.decisions.values() if item.status == "accepted"]
-    linked = {_pair_of(edge) for edge in after.edges.values()
-              if edge.relation.value in ("conflicts_with", "supersedes", "related_to", "depends_on")}
+    linked = {_pair_of(edge) for edge in after.edges.values() if _resolves(edge)}
     found = checker(to_check, accepted, linked)
     if triage:
         found = [_as_triage(item) for item in found]
     if checker is heuristic_checker:
         found += superseded_findings(to_check, list(after.decisions.values()), linked)
     return found
+
+
+def _resolves(edge) -> bool:
+    """Does this link settle a candidate pair? conflicts_with, supersedes and depends_on always do. related_to is a
+    WAIVER ("independent: why"): it counts only when a human made it and gave a note; an agent cannot waive."""
+    relation = edge.relation.value
+    if relation in ("conflicts_with", "supersedes", "depends_on"):
+        return True
+    if relation != "related_to":
+        return False
+    author = edge.created_by or ""
+    return bool(edge.note.strip()) and not author.startswith("agent:")
 
 
 def _as_triage(item: CandidateFinding) -> CandidateFinding:
