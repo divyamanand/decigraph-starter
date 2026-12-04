@@ -241,7 +241,8 @@ class DecisionService:
                 if set(fields) - _AMENDABLE_WHEN_ACCEPTED:
                     raise InvalidAction(
                         f"Decision {current.id} is accepted; only its scope and review date can change. "
-                        "Use supersede to replace what was decided")
+                        "Use supersede to replace what was decided, or `decigraph correct` (a person who may decide) "
+                        "to fix a typo or wording in its title, summary, rationale or context")
                 # Narrowing a scope can switch a decision off, so it is a deciding action.
                 self._policy.check("rescope", actor)
                 if isinstance(fields.get("scope"), Scope):
@@ -409,8 +410,19 @@ class DecisionService:
                 self._policy.check("unlink_conflict", actor)
                 for item in ends:
                     self._policy.check_scope("unlink_conflict", actor, item.scope)
-            return self._apply("unlink", actor, self._clock(), before=before, remove_edges=[edge],
-                               note=(reason or "").strip())
+            result = self._apply("unlink", actor, self._clock(), before=before, remove_edges=[edge],
+                                 note=(reason or "").strip())
+            if relation.value == "conflicts_with" and any(item.status == "accepted" for item in ends):
+                if (reason or "").strip():
+                    text = ("Removing a conflict between accepted decisions is reviewed: `decigraph review` reports it as "
+                            "conflict_link_unlinked (info) only while neither decision's text changes in the same pull "
+                            "request; otherwise as conflict_link_removed (warning).")
+                else:
+                    text = ("No --reason given: `decigraph review` reports this as conflict_link_removed (a warning that "
+                            "fails --fail-on tamper). Record why the decisions no longer conflict with --reason next time.")
+                result = dataclasses.replace(result, warnings=[
+                    *result.warnings, ValidationIssue("unlink_reviewed", "warning", text, tuple(i.id for i in ends))])
+            return result
 
     # ---------------------------------------------------------------------- reads
 

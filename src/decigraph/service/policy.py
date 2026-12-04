@@ -420,6 +420,13 @@ class DecisionPolicy(StrictModel):
                 f"Only the approvers listed in {CONFIG_FILENAME} may {action} decisions, "
                 f"and {actor.label()} is not acting for one of them")
 
+    def _placed(self, scope: Scope) -> list[str]:
+        """The repository paths a scope can be placed at (its own paths plus those of its mapped components)."""
+        locations = list(scope.paths)
+        for component in scope.components:
+            locations.extend(self.component_paths.get(component) or [])
+        return locations
+
     def required_lists(self, scope: Scope) -> list[tuple[str, list[str]]]:
         """(label, approvers) pairs the actor must appear in to decide on "scope"; empty when no path rule applies."""
         if not self.path_approvers:
@@ -462,6 +469,16 @@ class DecisionPolicy(StrictModel):
                         f"cannot be placed under any path (tags only, or a component missing from component_paths), "
                         f"so only the lead approvers may {action} it. Fix: map the component under component_paths, "
                         f"scope the decision to a path, or add {who} to lead_approvers in an onboarding pull "
+                        "request that a CODEOWNER approves (docs/pm-guide.md, 'When approvals are stuck')")
+                unmapped = [c for c in scope.components if not self.component_paths.get(c)]
+                if unmapped and not any(_touches(label, place) for place in self._placed(scope)):
+                    # The rule is on the list only because the scope cannot be placed, not because it touches it.
+                    raise PolicyViolation(
+                        f"{who} is not an approver for the path_approvers rule '{label}' in {CONFIG_FILENAME}. "
+                        f"This decision's scope names component(s) {', '.join(unmapped)} that are missing from "
+                        f"component_paths, so it cannot be placed under a path and every path rule applies (no "
+                        f"lead_approvers are set). Fix: map the component under component_paths, scope the decision to "
+                        f"a path, set lead_approvers, or add {who} to that rule's approvers in an onboarding pull "
                         "request that a CODEOWNER approves (docs/pm-guide.md, 'When approvals are stuck')")
                 raise PolicyViolation(
                     f"{who} is not an approver for the path_approvers rule '{label}' in {CONFIG_FILENAME}, so cannot "

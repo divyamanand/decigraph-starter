@@ -352,7 +352,9 @@ def amend_decision(
     """Correct a proposal that has not been accepted yet. Changing it drops approvals already given.
 
     An accepted decision cannot be amended by an agent. To change what it says, use
-    supersede_decision. To change which paths it governs (for example after files moved),
+    supersede_decision. To fix a typo or wording in an accepted decision, ask the user to run:
+    decigraph correct <id> --field summary --value "..." --reason "..." (there is no MCP tool for it:
+    correcting an accepted decision is a person's action). To change which paths it governs (for example after files moved),
     ask the user to run: decigraph amend <id> --path <new path>
     """
     def run():
