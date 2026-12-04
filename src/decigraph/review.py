@@ -431,6 +431,7 @@ def review(root: str | Path, base: str, head: str | None = None, *, directory: s
         from decigraph import approvals_check
         report.findings.extend(approvals_check.verify_change(
             root, base_commit, policy, new_events, before, after, platform, directory))
+        report.findings = approvals_check.dedupe_self_approval(report.findings)
 
     touched: set[str] = set()
     for identifier, decision in sorted(after.decisions.items(), key=lambda item: item[1].created_at):
