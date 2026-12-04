@@ -413,6 +413,9 @@ def review(root: str | Path, base: str, head: str | None = None, *, directory: s
     policy, policy_findings = _policy_findings(root, base_commit, head, directory)
     report.findings.extend(policy_findings)
     report.findings.extend(_journal_findings(root, base_commit, head, directory))
+    for issue in verify.check_chain(before.hashed_events(), new_hashed):
+        title = report.titles.get(issue.decision_ids[0], issue.decision_ids[0])
+        report.findings.append(Finding(issue.code, issue.level, f"'{title}': {issue.message}", issue.decision_ids))
     report.findings.extend(_policy_violations(policy, new_events, after, before))
 
     touched: set[str] = set()
