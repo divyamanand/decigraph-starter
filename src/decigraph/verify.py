@@ -408,3 +408,57 @@ def approval_issues(decisions: dict) -> list[Issue]:
                     f"'{decision.title}': the approval by {signoff.by} was given for different text than the "
                     "decision now has (text edited after approval).", (identifier,)))
     return issues
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# Edge files (H26). A link is a record like a decision: the journal event that wrote it names its content hash and
+# its actor, and the file must agree. A hand-added edge (no event), an edge edited after it was journaled, or an edge
+# whose created_by is not the journaled actor can no longer pass for a person's triage waiver.
+# ---------------------------------------------------------------------------------------------------------------
+
+def edge_event(events: list[HashedEvent], edge_id: str) -> HashedEvent | None:
+    """The newest journal event that wrote or deleted this edge, or None."""
+    touching = [item for item in ordered(events)
+                if any(c.kind == "edge" and c.record_id == edge_id for c in item.event.changes)]
+    return touching[-1] if touching else None
+
+
+def edge_change(event: JournalEvent, edge_id: str) -> RecordChange | None:
+    return next((c for c in event.changes if c.kind == "edge" and c.record_id == edge_id), None)
+
+
+def edge_issues(edges: dict, edge_hashes: dict[str, str], events: list[HashedEvent],
+                titles: dict[str, str] | None = None, only: set[str] | None = None) -> list[Issue]:
+    """Errors for edge files the journal does not back: ``unjournaled_edge``, ``edge_hash_mismatch``, ``edge_actor_mismatch``."""
+    titles = titles or {}
+    index: dict[str, HashedEvent] = {}
+    for item in ordered(events):
+        for change in item.event.changes:
+            if change.kind == "edge":
+                index[change.record_id] = item
+    issues: list[Issue] = []
+    for edge_id, edge in sorted(edges.items()):
+        if only is not None and edge_id not in only:
+            continue
+        ends = (edge.source_id, edge.target_id)
+        label = (f"{edge.relation.value.replace('_', ' ')} link between "
+                 f"'{titles.get(edge.source_id, edge.source_id)}' and '{titles.get(edge.target_id, edge.target_id)}'")
+        item = index.get(edge_id)
+        change = edge_change(item.event, edge_id) if item is not None else None
+        if item is None or change is None or change.change == "deleted":
+            issues.append(Issue(
+                "unjournaled_edge", "error",
+                f"The {label} has no journal event that created it. Links are recorded with `decigraph link`; a "
+                "hand-added edge file counts for nothing (it cannot settle triage).", ends, f".decisions/graph/edges/{edge_id}.json"))
+            continue
+        if change.after_hash is not None and edge_hashes.get(edge_id) not in (None, change.after_hash):
+            issues.append(Issue(
+                "edge_hash_mismatch", "error",
+                f"The {label} was edited after journal event {item.event.event_id} wrote it (the file's hash is "
+                "not the one the journal recorded).", ends, f".decisions/graph/edges/{edge_id}.json"))
+        if edge.created_by is not None and edge.created_by.lower() != item.event.actor.label():
+            issues.append(Issue(
+                "edge_actor_mismatch", "error",
+                f"The {label} says it was created by {edge.created_by}, but the journal event that wrote it "
+                f"({item.event.event_id}) records {item.event.actor.label()}.", ends, f".decisions/graph/edges/{edge_id}.json"))
+    return issues

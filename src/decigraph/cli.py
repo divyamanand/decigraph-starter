@@ -313,7 +313,13 @@ cmd_approve = _single("approve", "Approval recorded.", lambda s, a, actor: s.app
 cmd_reject = _single("reject", "Rejected.", lambda s, a, actor: s.reject(a.id, actor=actor, reason=a.reason, expected_revision=a.expected_revision))
 cmd_deprecate = _single("deprecate", "Deprecated.", lambda s, a, actor: s.deprecate(a.id, actor=actor, reason=a.reason, expected_revision=a.expected_revision))
 cmd_comment = _single("comment", "Comment added.", lambda s, a, actor: s.comment(a.id, actor=actor, text=a.message))
-cmd_link = _single("link", "Linked.", lambda s, a, actor: s.link(a.source, a.relation, a.target, actor=actor, note=a.note or ""))
+def cmd_link(args: argparse.Namespace) -> None:
+    service = open_service(args)
+    actor = current_actor(service.repository_root, agent_id=args.as_agent)
+    result = service.link(args.source, args.relation, args.target, actor=actor, note=args.note or "")
+    # H25: never say "Linked." when review will ignore the link as a triage waiver.
+    ignored = any(item.code == "waiver_not_counted" for item in result.warnings)
+    report_result(args, result, "Link recorded, but it does NOT count as a triage waiver." if ignored else "Linked.")
 cmd_unlink = _single("unlink", "Unlinked.", lambda s, a, actor: s.unlink(a.source, a.relation, a.target, actor=actor, reason=a.reason or ""))
 cmd_implement = _single("implement", "Implementation recorded.", lambda s, a, actor: s.implement(
     a.id, actor=actor, commits=a.commit or [], pull_requests=a.pr or [], status=a.status, notes=a.notes))
@@ -478,6 +484,9 @@ def cmd_validate(args: argparse.Namespace) -> None:
         {identifier: item.title for identifier, item in state.decisions.items()}, state.unreadable, sorted(state.stray))
     quorum = quorum_module.check_accepted(state.decisions, state.events, service.policy())
     integrity.issues.extend(quorum.issues)
+    integrity.issues.extend(verify_module.edge_issues(
+        state.edges, state.edge_hashes, state.hashed_events(),
+        {identifier: item.title for identifier, item in state.decisions.items()}))
     # One tally over everything printed, integrity and quorum errors included.
     levels = [item.severity for item in shown] + [issue.level for issue in integrity.issues]
     tally = {level: levels.count(level) for level in ("error", "warning", "info")}

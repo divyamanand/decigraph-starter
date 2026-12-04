@@ -8,6 +8,23 @@ change is defined in [docs/semver-policy.md](docs/semver-policy.md).
 
 ## [Unreleased]
 
+### Changed
+- `decigraph correct` is sized (H24). A pure typo fix keeps the one-approver flow. A larger change (over 10% of a
+  field and more than 3 characters) or a meaning signal (changed number, negation, `sync`/`async`-style prefix flip,
+  a different word, more than two words added or removed) sends the decision back to `proposed` so a second person
+  must approve it, even with `required_approvals: 1`; rewriting over 50% of a field is refused with advice to
+  `supersede`. `review` shows old and new text of every correction (`decision_corrected`, a "Corrected text" section,
+  `corrections` in JSON), warns `correction_meaning_may_change` (part of `--fail-on tamper`) and errors with
+  `correction_needs_second_approver` / `correction_too_large` when a journaled correction skipped those rules.
+- Triage waivers (H25, breaking for repositories that waived their own pairs): with `required_triage` every link other
+  than `conflicts_with` and `supersedes` (`related_to` with a note, `depends_on`) counts only when the creating journal
+  event records a human who proposed neither decision (nor acts for either proposer). `decigraph link` and the MCP
+  `link_decisions` tool report `waiver_not_counted`, and the CLI prints "Link recorded, but it does NOT count as a
+  triage waiver" instead of "Linked.".
+- Edge files are journaled records (H26): review (new or changed edge files), `verify` and `validate` (all edges)
+  report `unjournaled_edge`, `edge_hash_mismatch` and `edge_actor_mismatch` as errors, and such an edge never settles
+  triage.
+
 ### Added
 - Authorship (breaking for squash/pair workflows): `review` judges every new journal event on its own. An event by a
   person other than the commit author is an `actor_commit_mismatch` error, even when all people are mapped, unless the

@@ -53,7 +53,9 @@ Accepted text is frozen, so do not edit the file. Use:
 decigraph correct dec_3fa9c1d2 --field summary --value "Orders live in PostgreSQL 16." --reason "typo"
 ```
 
-Fields are `title`, `summary`, `rationale`, `context`. It is journaled, and approvals given for the old wording are re-collected (with one required approval you become the approval; with more, the decision goes back to proposed until the others approve). To change what was decided, use `decigraph supersede` instead.
+Fields are `title`, `summary`, `rationale`, `context`. It is journaled, and approvals given for the old wording are re-collected (with one required approval you become the approval; with more, the decision goes back to proposed until the others approve).
+
+Corrections are for typos, so DeciGraph sizes them. A pure typo fix keeps this one-approver flow. If the change is bigger than a typo, or looks like it changes the meaning (a number, a "not", "sync" versus "async", a different word), the decision goes back to proposed and a **second approver** must run `decigraph approve` on the corrected text, even when one approval is normally enough. A rewrite of more than half a field is refused: use `decigraph supersede` instead. In the pull request, the review comment shows the old and the new text of every correction under "Corrected text"; read it, because a warning `correction_meaning_may_change` means a person must check that the decision still says what was agreed. To change what was decided, use `decigraph supersede` instead.
 
 ## 6. What fails the check, and why
 
@@ -67,6 +69,9 @@ Fields are `title`, `summary`, `rationale`, `context`. It is journaled, and appr
 | `policy_weakened`, `policy_changed` | The pull request loosens `config.yaml` | Split it out and have a CODEOWNER approve it |
 | `conflict_link_removed` (error) | A conflict link was deleted by hand | Use `decigraph unlink A conflicts_with B --reason "..."`, or supersede one decision |
 | `verification_skipped` | `verify_approvals` is on but no pull request was given (CI only) | Run on `pull_request`; locally use `decigraph review --local` |
+| `correction_meaning_may_change` (warning), `correction_needs_second_approver`, `correction_too_large` | A `correct` may have changed what a decision says, or skipped the second approver / rewrote too much | Read the old and new text in the comment; have a second approver approve it, or supersede the decision |
+| `triage_required` | Two decisions on the same code look contradictory and nobody has triaged the pair | Link them `conflicts_with`, supersede one, or have a person who proposed neither run `decigraph link A related_to B -m "independent: why"`. A proposer's or an agent's link is recorded but does **not** count (the command says so) |
+| `unjournaled_edge`, `edge_hash_mismatch`, `edge_actor_mismatch` | A link file under `.decisions/graph/edges/` was added or edited by hand, or names a different person than the journal | Remove it and create the link with `decigraph link` |
 | `quorum_unreachable` (warning) | The rules can never gather enough approvals | See "When approvals are stuck" below |
 
 Run the same check before you push: `decigraph review --base main --head HEAD` (locally, approvals that need GitHub are reported as info). `decigraph validate` checks the working tree.

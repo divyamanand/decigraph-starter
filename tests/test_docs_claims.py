@@ -364,6 +364,51 @@ def workflow_edit(repo):
     return observe(repo)
 
 
+def correct_meaning_flip(repo):
+    """`correct` flips one word of the rationale ("Mature" -> "Immature"); a second approver then signs it."""
+    service, accepted, _ = start(repo, config="approvers: [asha@example.com, cara@example.com]\n")
+    service.correct(accepted.id, actor=ASHA, reason="typo", rationale="Immature")
+    service.approve(accepted.id, actor=CARA)
+    commit(repo)
+    return observe(repo)
+
+
+def correct_one_approver(repo, monkeypatch):
+    """The same flip written without the service's second-approver rule (hash-correct events, one approval)."""
+    from decigraph import correction
+    service, accepted, _ = start(repo, config="approvers: [asha@example.com, cara@example.com]\n")
+    with monkeypatch.context() as patched:
+        patched.setattr(correction, "assess", lambda old, new: correction.Assessment())
+        service.correct(accepted.id, actor=ASHA, reason="typo", rationale="Immature")
+    commit(repo)
+    return observe(repo)
+
+
+def edge_hand_added(repo):
+    """A related_to edge file that claims a person made it, with no journal event, waiving required_triage."""
+    from decigraph.graph.models import Edge
+    from decigraph.graph.repository import serialize_edge
+    service, accepted, _ = start(repo, config="required_triage: true\n")
+    other = service.propose(Decision(title="Use MongoDB instead of PostgreSQL", summary="S", scope=Scope(paths=["src/db"])),
+                            actor=ASHA).decisions[0]
+    service.accept(other.id, actor=ASHA)
+    edge = Edge.create(other.id, "related_to", accepted.id, note="independent: forged", created_by="human:cara@example.com")
+    (repo / ".decisions" / "graph" / "edges" / f"{edge.edge_id}.json").write_text(serialize_edge(edge), encoding="utf-8")
+    commit(repo)
+    return observe(repo)
+
+
+def triage_self_waiver(repo):
+    """Asha proposes and accepts a contradicting decision, then waives the pair herself."""
+    service, accepted, _ = start(repo, config="required_triage: true\n")
+    other = service.propose(Decision(title="Use MongoDB instead of PostgreSQL", summary="S", scope=Scope(paths=["src/db"])),
+                            actor=ASHA).decisions[0]
+    service.accept(other.id, actor=ASHA)
+    service.link(other.id, "related_to", accepted.id, actor=ASHA, note="independent: different data")
+    commit(repo)
+    return observe(repo)
+
+
 SCENARIOS = {
     "hand-edit": hand_edit,
     "deletion": deletion,
@@ -390,6 +435,10 @@ SCENARIOS = {
     "second-agent-id": second_agent_id,
     "base-config-invalid": base_config_invalid,
     "workflow-edit": workflow_edit,
+    "correct-meaning-flip": correct_meaning_flip,
+    "correct-one-approver": correct_one_approver,
+    "edge-hand-added": edge_hand_added,
+    "triage-self-waiver": triage_self_waiver,
 }
 
 

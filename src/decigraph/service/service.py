@@ -307,10 +307,15 @@ class DecisionService:
                 retexted = Decision.model_validate({**current.model_dump(mode="python"), **changed})
             except ValidationError as error:
                 raise InvalidAction(describe_validation_error(error)) from None
+            # H24: a correction is for typos. Bigger or meaning-looking changes need a second person; rewrites are refused.
+            assessment = correction.assess(current, retexted)
+            if assessment.refused:
+                raise InvalidAction(correction.advice_to_supersede(assessment))
+            second_approver = assessment.guarded
             signoff = {"by": actor.label(), "name": actor.name, "at": now, "note": f"corrected: {reason.strip()}",
                        "content_hash": retexted.text_digest()}
             update: dict[str, Any] = {**changed, "approvals": [signoff]}
-            if self._policy.required_approvals > 1:
+            if self._policy.required_approvals > 1 or second_approver:
                 update.update(status="proposed", decided_by=None, decided_at=None, approval=None)
             elif current.approval is None or current.approval.mode != "human":
                 update.update(decided_by=actor.label(), decided_at=now, approval={"mode": "human"})
@@ -321,10 +326,14 @@ class DecisionService:
             note = correction.binding_note(reason, list(changed), current.text_digest(), revised.text_digest())
             result = self._apply("correct", actor, now, before=before, put_decisions=[revised], note=note)
             if revised.status == "proposed":
+                needed = max(self._policy.required_approvals, 2 if second_approver else 1)
+                why = ("; this correction may change the meaning (" + "; ".join(assessment.signals[:3]) + ")"
+                       if assessment.signals else
+                       f"; this correction is larger than a typo fix ({assessment.describe()})" if second_approver else "")
                 result.warnings.append(ValidationIssue(
                     "awaiting_approvals", "warning",
-                    f"1 of {self._policy.required_approvals} approvals recorded for the corrected text; the decision "
-                    "is proposed again until the others approve it (decigraph approve)", (revised.id,)))
+                    f"1 of {needed} approvals recorded for the corrected text{why}; the decision "
+                    "is proposed again until another person approves it (decigraph approve)", (revised.id,)))
             return result
 
     def implement(self, decision_id: str, *, actor: Actor, commits: Iterable[str] = (),
@@ -383,7 +392,19 @@ class DecisionService:
                 return ActionResult(action="link", decisions=[], edges=[existing], removed_edges=[],
                                     event=None, warnings=[])
             self._refuse_cycle(before.edges, edge)
-            return self._apply("link", actor, now, before=before, put_edges=[edge], note=note)
+            result = self._apply("link", actor, now, before=before, put_edges=[edge], note=note)
+            if self._policy.required_triage and relation.value in ("related_to", "depends_on"):
+                # H25: say so when this link will not settle a triage_required finding, instead of looking like it did.
+                from decigraph import candidates
+                problem = candidates.waiver_problem(relation.value, note, actor, (source, target))
+                if problem and candidates.pair_is_candidate(source, target):
+                    result.warnings.append(ValidationIssue(
+                        "waiver_not_counted", "warning",
+                        f"This link does NOT count as a triage waiver: {problem}. `decigraph review` will still report "
+                        "the pair as triage_required until a person who proposed neither decision links it "
+                        "(related_to with an \"independent: why\" note), or it is linked conflicts_with or superseded.",
+                        (source.id, target.id)))
+            return result
 
     def unlink(self, source_id: str, relation: RelationType | str, target_id: str, *,
                actor: Actor, reason: str = "") -> ActionResult:
@@ -846,7 +867,9 @@ class DecisionService:
             approvals = [*[signoff.model_dump(mode="python") for signoff in current.approvals],
                          {"by": actor.label(), "name": actor.name, "at": now, "note": note,
                           "content_hash": current.text_digest()}]
-            if len(approvals) < self._policy.required_approvals:
+            # A decision that is proposed yet already carries an approval was sent back by a guarded `correct`
+            # (H24): the corrector's approval alone must not accept the corrected text.
+            if len(approvals) < max(self._policy.required_approvals, 2 if current.approvals else 1):
                 return {"approvals": approvals}
             return {"approvals": approvals, "status": "accepted", "decided_by": actor.label(),
                     "decided_at": now, "approval": {"mode": "human"}}
