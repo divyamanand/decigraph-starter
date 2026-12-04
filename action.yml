@@ -51,6 +51,12 @@ runs:
         PR_BASE: ${{ github.base_ref }}
         DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         FAIL_ON: ${{ inputs.fail-on }}
+        # Read by `decigraph review` from the environment; only used when the base policy sets verify_approvals.
+        GITHUB_TOKEN: ${{ inputs.github-token }}
+        EVENT_NAME: ${{ github.event_name }}
+        REPOSITORY: ${{ github.repository }}
+        PR_NUMBER: ${{ github.event.pull_request.number }}
+        PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
       run: |
         base="${INPUT_BASE:-${PR_BASE:-$DEFAULT_BRANCH}}"
         if [ ! -d .decisions ]; then
@@ -66,9 +72,16 @@ runs:
         else
           git fetch --no-tags --quiet origin "+refs/heads/$base:refs/remotes/origin/$base"
         fi
+        # Pull request events only: hand over the PR so approvals can be checked against GitHub reviews.
+        # The CLI ignores these unless the base branch's policy has verify_approvals: true. The reviewed
+        # commit is a merge commit, so the PR's real head commit is passed for matching reviews.
+        platform=()
+        if [ "$EVENT_NAME" = "pull_request" ]; then
+          platform=(--github-repo "$REPOSITORY" --pr "$PR_NUMBER" --github-head-sha "$PR_HEAD_SHA")
+        fi
         status=0
         python -m decigraph review --base "origin/$base" --head HEAD --format github --fail-on "$FAIL_ON" \
-          --markdown-out "$RUNNER_TEMP/decigraph-review.md" || status=$?
+          --markdown-out "$RUNNER_TEMP/decigraph-review.md" "${platform[@]}" || status=$?
         if [ "$status" -eq 0 ]; then echo "result=passed" >> "$GITHUB_OUTPUT"; else echo "result=failed" >> "$GITHUB_OUTPUT"; fi
         echo "status=$status" >> "$GITHUB_OUTPUT"
 
