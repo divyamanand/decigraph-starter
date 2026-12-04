@@ -85,6 +85,22 @@ _HEAD_SIGNATURE_HINTS = {
 }
 
 
+def _helper_in_use(root: Path) -> bool:
+    """Do recent commits look like `decigraph commit` output (its message, or author differing from committer)?"""
+    try:
+        log = gitio.run(root, "log", "-n", "300", "--format=%aE\x1f%cE\x1f%s")
+    except gitio.GitError:
+        return False
+    for line in log.splitlines():
+        author, _, rest = line.partition("\x1f")
+        committer, _, subject = rest.partition("\x1f")
+        if subject.startswith("Record ") and " decision event(s) by " in subject:
+            return True
+        if author and committer and author.lower() != committer.lower() and "decision event" in subject:
+            return True
+    return False
+
+
 def _signing(root: Path, policy) -> tuple[dict, list[str]]:
     """What the signing settings are, what they leave open, and (when signing is required) what git says about HEAD."""
     required = bool(policy.require_signed_commits)
@@ -113,6 +129,13 @@ def _signing(root: Path, policy) -> tuple[dict, list[str]]:
                 warnings.append(
                     "trusted_committers skip the signing_keys check (their commits still need a good signature, "
                     "by any trusted key): " + ", ".join(policy.trusted_committers) + ".")
+        if policy.signing_keys and _helper_in_use(root):
+            warnings.append(
+                "The shared-checkout helper (`decigraph commit`) is in use here, but require_signed_commits and "
+                "signing_keys are on: it commits as each person and signs with YOUR key, so review judges those "
+                "commits signer_mismatch (or commit_unsigned). `decigraph commit` now refuses under this policy "
+                "(use --as-me for your own events). Supported routes: each person commits and signs their own events, "
+                "or a bot listed under trusted_committers makes and signs the commits.")
         try:
             status = gitio.run(root, "log", "-1", "--format=%G?", "HEAD").strip() or "N"
         except gitio.GitError:

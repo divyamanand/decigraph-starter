@@ -42,6 +42,27 @@ class PersonCommit:
 class Plan:
     people: list[PersonCommit]
     remaining: list[str]
+    left_alone: list[str] = field(default_factory=list)      # untracked files outside .decisions/: never swept in
+
+
+def signing_conflict(policy: DecisionPolicy, committer_email: str | None) -> str | None:
+    """Why per-person commits cannot pass review under this policy (None when they can).
+
+    With ``require_signed_commits`` and ``signing_keys`` the signer must be one of the commit AUTHOR's keys. This helper
+    sets each commit's author to the person but the committer (and so the signer) stays the current user, so a commit
+    authored by someone else is judged ``signer_mismatch``. A ``trusted_committers`` entry skips that key check.
+    """
+    if not (policy.require_signed_commits and policy.signing_keys):
+        return None
+    if committer_email and policy.is_trusted_committer(committer_email):
+        return None
+    return (
+        "this project requires signed commits and maps signing keys (require_signed_commits and signing_keys in "
+        "config.yaml). `decigraph commit` can only author a commit as a person and sign it with YOUR key, and review "
+        "judges such a commit signer_mismatch (or commit_unsigned) because the signer is not the author's key. "
+        "Nothing was committed. Supported routes: (1) each person commits and signs their own events with their own "
+        "key (git commit -S); (2) a bot or user listed under trusted_committers makes the commits and signs them; "
+        "(3) if every event here belongs to you, run `decigraph commit --as-me`.")
 
 
 def _status(root: Path) -> list[tuple[str, str]]:
@@ -86,18 +107,19 @@ def _email_for(person: str, policy: DecisionPolicy) -> str | None:
     return None
 
 
-def plan(root: Path, policy: DecisionPolicy) -> Plan:
+def plan(root: Path, policy: DecisionPolicy, *, as_me: bool = False, paths: list[str] | None = None) -> Plan:
     changes = _status(root)
     base = DIRECTORY + "/"
     me_email, me_name = git_identity(root)
     known, names = _known_people(root, policy)
     if me_email:
-        known.add(me_email.lower())
-        names.setdefault(me_email.lower(), me_name or "")
+        known.add(me_email.lower())              # the name is NOT taken from the local git config (see below)
+    conflict = signing_conflict(policy, me_email)
 
     event_paths: list[str] = []
     changed_records: dict[str, str] = {}                     # path -> status, for decision and edge files
     others: list[str] = []
+    untracked: list[str] = []
     for code, path in changes:
         kind = layout.classify(path[len(base):]) if path.startswith(base) else None
         if kind in ("event", "stray") and path.startswith(base + "journal/"):
@@ -111,6 +133,8 @@ def plan(root: Path, policy: DecisionPolicy) -> Plan:
                 event_paths.append(path)
         elif kind in ("decision", "edge"):
             changed_records[path] = code
+        elif code == "??" and not path.startswith(base):
+            untracked.append(path)
         else:
             others.append(path)
 
@@ -131,6 +155,12 @@ def plan(root: Path, policy: DecisionPolicy) -> Plan:
             raise CommitRefused(
                 f"{path}: the e-mail of '{who}' cannot be determined (it is not an e-mail address and no `identities` "
                 "entry maps a GitHub login of that name). Nothing was committed.")
+        if conflict and (not as_me or not me_email or email != me_email.lower()):
+            if not as_me:
+                raise CommitRefused(f"{path}: {conflict}")
+            raise CommitRefused(f"{path}: --as-me is only for events that all belong to you ({me_email or 'unknown'}), "
+                                f"but this one is by {email}. Nothing was committed. "
+                                + conflict.split("Nothing was committed. ", 1)[1])
         if email not in known:
             raise CommitRefused(
                 f"{path}: {email} is not a known person here (not the current git user, not in identities / "
@@ -139,6 +169,7 @@ def plan(root: Path, policy: DecisionPolicy) -> Plan:
                 "Nothing was committed.")
         group = groups.get(email)
         if group is None:
+            # The name git history knows for that e-mail; never the committer's local git name.
             name = names.get(email) or (event.actor.name if event.actor.kind == "human" and event.actor.name else "") \
                 or email.split("@")[0]
             group = groups[email] = PersonCommit(email=email, name=name, first=event.timestamp)
@@ -153,7 +184,18 @@ def plan(root: Path, policy: DecisionPolicy) -> Plan:
     for record, (_, email) in latest.items():
         groups[email].files.append(record)
     remaining = sorted(others + [path for path in changed_records if path not in latest])
-    return Plan(people=sorted(groups.values(), key=lambda g: (g.first, g.email)), remaining=remaining)
+    left_alone = sorted(untracked)
+    if paths:
+        wanted = [item.strip().rstrip("/") for item in paths]
+        pool = remaining + left_alone
+        picked = [path for path in pool if any(path == w or path.startswith(w + "/") for w in wanted)]
+        missing = [w for w in wanted if not any(path == w or path.startswith(w + "/") for path in pool)]
+        if missing:
+            raise CommitRefused("--path names no changed file: " + ", ".join(missing) + ". Nothing was committed.")
+        left_alone = [path for path in pool if path not in picked]
+        remaining = picked
+    return Plan(people=sorted(groups.values(), key=lambda g: (g.first, g.email)), remaining=remaining,
+                left_alone=left_alone)
 
 
 def _message(person: PersonCommit) -> str:
@@ -175,11 +217,13 @@ def _commit(root: Path, files: list[str], message: str, author: tuple[str, str] 
     return gitio.run(root, "rev-parse", "--short", "HEAD").strip()
 
 
-def run(root: Path, policy: DecisionPolicy, *, final_message: str | None = None, dry_run: bool = False) -> dict:
-    result = plan(root, policy)
+def run(root: Path, policy: DecisionPolicy, *, final_message: str | None = None, dry_run: bool = False,
+        as_me: bool = False, paths: list[str] | None = None) -> dict:
+    result = plan(root, policy, as_me=as_me, paths=paths)
     data = {"commits": [{"author": f"{p.name} <{p.email}>", "events": len(p.events), "files": p.files}
                         for p in result.people],
-            "remaining": result.remaining, "dry_run": dry_run, "final_commit": None}
+            "remaining": result.remaining, "left_alone": result.left_alone, "dry_run": dry_run,
+            "final_commit": None}
     if dry_run:
         return data
     for person, entry in zip(result.people, data["commits"]):
@@ -191,7 +235,7 @@ def run(root: Path, policy: DecisionPolicy, *, final_message: str | None = None,
 
 
 def to_text(data: dict) -> str:
-    if not data["commits"] and not data["remaining"]:
+    if not data["commits"] and not data["remaining"] and not data.get("left_alone"):
         return "Nothing to commit: no uncommitted journal events or other changes."
     verb = "Would make" if data["dry_run"] else "Made"
     lines = [f"{verb} {len(data['commits'])} commit(s) for {len(data['commits'])} people, authored by each person "
@@ -204,5 +248,8 @@ def to_text(data: dict) -> str:
     elif data["remaining"]:
         lines.append(f"{len(data['remaining'])} other changed file(s) left uncommitted (run again with "
                      "--final-message \"...\" to commit them as you): " + ", ".join(data["remaining"][:8]))
+    if data.get("left_alone"):
+        lines.append(f"Left alone ({len(data['left_alone'])} untracked file(s) outside .decisions/; never swept into the "
+                     "final commit; name them with --path to include them): " + ", ".join(data["left_alone"][:8]))
     lines.append("This only fixes who is named as author. Review still judges each event against its commit author.")
     return "\n".join(lines)

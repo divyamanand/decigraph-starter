@@ -7,10 +7,11 @@ decisions govern the code that was touched.
 from __future__ import annotations
 
 import json
+import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from decigraph import authorship, candidates, correction, gitio, index_cache, journal_witness, layout, meta_files, verify
+from decigraph import authorship, candidates, codeowners, correction, gitio, index_cache, journal_witness, layout, meta_files, verify
 from decigraph.integrity import content_hash
 from decigraph.diagnose import has_conflict_markers, unreadable_reason
 from decigraph import paths as scope_paths
@@ -210,6 +211,7 @@ def verify_worktree(root: str | Path, directory: str = ".decisions") -> verify.V
     result.issues.extend(quorum.check_accepted(
         state.decisions, state.events, policy, required_at=quorum.required_history(root, directory)).issues)
     result.issues.extend(verify.edge_issues(state.edges, state.edge_hashes, state.hashed_events(), titles))
+    result.issues.extend(replay_issues(root, directory, state, policy))
     if config_problem:
         result.issues.append(verify.Issue("policy_invalid", "error", config_problem, path=f"{directory}/{CONFIG_FILENAME}"))
     hidden = meta_files.hidden_record_kinds(root, directory)
@@ -470,13 +472,18 @@ def _distinct_principals(decision: Decision, events: list[JournalEvent]) -> int:
     return len(people)
 
 
-def _policy_violations(policy: DecisionPolicy, events: list[JournalEvent], after: State, before: State) -> list[Finding]:
+SELF_APPROVAL_REASON = "approved their own proposal"
+
+
+def _policy_violations(policy: DecisionPolicy, events: list[JournalEvent], after: State, before: State, *,
+                       quorum_count: bool = True, source: str | None = None) -> list[Finding]:
     """Deciding actions recorded in this change that the base policy would not have allowed."""
     found: dict[tuple[str, str], Finding] = {}
+    source = source or f"the base branch's {CONFIG_FILENAME}"
 
     def add(decision_id: str, reason: str) -> None:
         title = after.decisions[decision_id].title if decision_id in after.decisions else decision_id
-        message = f"'{title}': {reason} (rules from the base branch's {CONFIG_FILENAME})"
+        message = f"'{title}': {reason} (rules from {source})"
         found.setdefault((decision_id, reason), Finding("policy_violation", "error", message, (decision_id,)))
 
     for event in events:
@@ -493,12 +500,12 @@ def _policy_violations(policy: DecisionPolicy, events: list[JournalEvent], after
             decision = after.decisions.get(decision_id)
             if (event.action in ("accept", "approve") and decision is not None and not policy.allow_self_approval
                     and _is_own_proposal(decision, event.actor)):
-                add(decision_id, f"{event.actor.display()} approved their own proposal")
+                add(decision_id, f"{event.actor.display()} {SELF_APPROVAL_REASON}")
     approved_by_event = {decision_id for event in events if event.action in _CHECKED_ACTIONS
                          for decision_id in event.decision_ids}
     for decision_id, decision in after.decisions.items():
         previous = before.decisions.get(decision_id)
-        if (decision.status == "accepted" and (previous is None or previous.status != "accepted")
+        if (quorum_count and decision.status == "accepted" and (previous is None or previous.status != "accepted")
                 and decision_id in approved_by_event and decision.approval is not None
                 and decision.approval.mode == "human"
                 and _distinct_principals(decision, after.events) < policy.required_approvals):
@@ -540,7 +547,8 @@ def _amend_kind(event: JournalEvent, decision_id: str) -> str | None:
     return {"proposed": "proposal", "accepted": "accepted"}.get(change.before_status or "")
 
 
-def _path_violations(policy: DecisionPolicy, events: list[JournalEvent], after: State, before: State) -> list[Finding]:
+def _path_violations(policy: DecisionPolicy, events: list[JournalEvent], after: State, before: State, *,
+                     only: set[str] | None = None, source: str | None = None) -> list[Finding]:
     """Replay every deciding event of this change against the BASE path_approvers (and component mapping).
 
     A decision is judged by the union of its scope on the base and at the head, so moving it out of a governed
@@ -554,6 +562,7 @@ def _path_violations(policy: DecisionPolicy, events: list[JournalEvent], after: 
     if not policy.path_approvers:
         return []
     found: dict[tuple[str, str, str], Finding] = {}
+    source = source or f"the base branch's {CONFIG_FILENAME}"
 
     def scope_of(decision_id: str):
         scopes = [state.decisions[decision_id].scope for state in (before, after) if decision_id in state.decisions]
@@ -581,6 +590,8 @@ def _path_violations(policy: DecisionPolicy, events: list[JournalEvent], after: 
 
     for position, event in enumerate(events):
         action = event.action
+        if only is not None and event.event_id not in only:
+            continue
         for decision_id in event.decision_ids:
             scope = scope_of(decision_id)
             if scope is None:
@@ -609,8 +620,117 @@ def _path_violations(policy: DecisionPolicy, events: list[JournalEvent], after: 
                 reason = f"{action_name} by {event.actor.display()} is not allowed: {error}"
                 found.setdefault((decision_id, action_name, event.actor.label()), Finding(
                     "policy_violation", "error",
-                    f"'{title}': {reason} (rules from the base branch's {CONFIG_FILENAME})", (decision_id,)))
+                    f"'{title}': {reason} (rules from {source})", (decision_id,)))
     return list(found.values())
+
+
+def replay_issues(root: str | Path, directory: str, state: State, current: DecisionPolicy) -> list[verify.Issue]:
+    """Whole-tree replay (``verify`` / ``validate``, no base): judge every journaled deciding event by the rules of its day.
+
+    The rules are the committed ``config.yaml`` in force when the event was written (see ``quorum.policy_history``),
+    so a config that was loosened only locally, used, and restored cannot hide a violation. An event older than the
+    first committed config, or a tree with no Git history, is judged by the CURRENT config instead and reported as a
+    warning (the rules may have been different then). Covers ``approvers`` / agent rules, ``path_approvers`` and an
+    accept or approve by the proposer's own principal (a second agent id of the same person), which is an error
+    whichever config is used. Rescopes (``amend``) are not replayed: without a base there is nothing to compare.
+    """
+    from decigraph import quorum
+    history = quorum.policy_history(root, directory)
+    groups: dict[int, tuple[DecisionPolicy, bool, list[JournalEvent]]] = {}
+    ordered = sorted((e for e in state.events if e.schema_version != "1.0"), key=lambda e: (e.timestamp, e.event_id))
+    for event in ordered:
+        found = history(event.timestamp)
+        policy = found if found is not None else current
+        groups.setdefault(id(policy), (policy, found is not None, []))[2].append(event)
+    empty = State()
+    issues: list[verify.Issue] = []
+    seen: set[tuple[str, str]] = set()
+    for policy, exact, events in groups.values():
+        source = f"{CONFIG_FILENAME} as committed when the event was written" if exact else \
+            f"the current {CONFIG_FILENAME} (no committed config is that old, so earlier rules are unknown)"
+        ids = {event.event_id for event in events if event.action != "amend"}
+        found_here = _policy_violations(policy, events, state, empty, quorum_count=False, source=source)
+        found_here += _path_violations(policy, ordered, state, empty, only=ids, source=source)
+        for finding in found_here:
+            key = (finding.message, ",".join(finding.decision_ids))
+            if key in seen:
+                continue
+            seen.add(key)
+            level = "error" if exact or SELF_APPROVAL_REASON in finding.message else "warning"
+            issues.append(verify.Issue("policy_violation", level, finding.message, finding.decision_ids))
+    return issues
+
+
+_RUNS_REVIEW = re.compile(r"decigraph[\s._-]*review|uses:\s*\S*decigraph", re.IGNORECASE)
+
+
+def _tree_text(root: Path, ref: str | None, relative: str) -> str | None:
+    try:
+        if ref is None:
+            return (Path(root) / relative).read_text(encoding="utf-8", errors="replace")
+        top = gitio.run(root, "rev-parse", "--show-prefix").strip()
+        return gitio.run(root, "show", f"{ref}:{top}{relative}")
+    except (OSError, gitio.GitError):
+        return None
+
+
+def _workflow_texts(root: Path, ref: str | None) -> dict[str, str]:
+    names: list[str] = []
+    try:
+        if ref is None:
+            folder = Path(root) / ".github" / "workflows"
+            names = [f".github/workflows/{p.name}" for p in sorted(folder.glob("*.y*ml"))] if folder.is_dir() else []
+        else:
+            top = gitio.run(root, "rev-parse", "--show-prefix").strip()
+            listing = gitio.run(root, "ls-tree", "-r", "--name-only", ref, "--", f"{top}.github/workflows")
+            names = [line[len(top):] for line in listing.splitlines() if line.endswith((".yml", ".yaml"))]
+    except (OSError, gitio.GitError):
+        return {}
+    return {name: text for name in names if (text := _tree_text(root, ref, name)) is not None}
+
+
+def _owners_at(root: Path, ref: str | None, directory: str) -> list[str]:
+    for location in codeowners.LOCATIONS:
+        text = _tree_text(root, ref, location)
+        if text is not None:
+            return codeowners.parse(text.lstrip("\ufeff")).owners_for(directory.strip("/") + "/")
+    return []
+
+
+def _governance_findings(root: Path, base_commit: str, head: str | None, directory: str) -> list[Finding]:
+    """H53: the files that make the gate bite must not vanish quietly.
+
+    ``governance_file_removed`` (error) when the base had it and the head does not: the CODEOWNERS entry covering
+    ``.decisions/`` (removed or emptied), every workflow that runs ``decigraph review``, or the ``identities`` map.
+    Nothing is reported when the base had none of them.
+    """
+    findings: list[Finding] = []
+    was = _owners_at(root, base_commit, directory)
+    if was and not _owners_at(root, head, directory):
+        findings.append(Finding(
+            "governance_file_removed", "error",
+            f"CODEOWNERS no longer assigns an owner to {directory}/ (the base branch had {', '.join(was)}). Without it "
+            "no Code Owner review is required for decision records. Restore the entry in this change, or land its "
+            "removal on its own with a reviewer who owns CODEOWNERS.", path=".github/CODEOWNERS"))
+    flows = [name for name, text in _workflow_texts(root, base_commit).items() if _RUNS_REVIEW.search(text)]
+    if flows and not any(_RUNS_REVIEW.search(text) for text in _workflow_texts(root, head).values()):
+        findings.append(Finding(
+            "governance_file_removed", "error",
+            f"No workflow under .github/workflows runs `decigraph review` any more (the base branch had "
+            f"{', '.join(flows)}). The check that judges this change is the thing being removed. Restore it in this "
+            "change, or land the removal on its own with a reviewer who owns .github/.", path=flows[0]))
+    base_policy = _parse_policy(_config_text(root, base_commit, directory))
+    if base_policy is not None and base_policy.identities:
+        head_policy = _parse_policy(_config_text(root, head, directory))
+        if head_policy is None and _config_text(root, head, directory) is None or \
+                head_policy is not None and not head_policy.identities:
+            findings.append(Finding(
+                "governance_file_removed", "error",
+                f"The `identities` map in {directory}/{CONFIG_FILENAME} was removed or emptied ({len(base_policy.identities)} "
+                "entries on the base branch). It maps Git e-mails to GitHub logins for verify_approvals and for "
+                "treating several e-mails as one person. Restore it in this change.",
+                path=f"{directory}/{CONFIG_FILENAME}"))
+    return findings
 
 
 def _meta_text(root: Path, ref: str | None, directory: str, name: str) -> str | None:
@@ -1221,6 +1341,7 @@ def review(root: str | Path, base: str, head: str | None = None, *, directory: s
 
     policy, policy_findings = _policy_findings(root, base_commit, head, directory, platform)
     report.findings.extend(policy_findings)
+    report.findings.extend(_governance_findings(root, base_commit, head, directory))
     report.findings.extend(_journal_findings(root, base_commit, head, directory))
     report.findings.extend(_meta_file_findings(root, base_commit, head, directory))
     report.findings.extend(_quorum_reach_findings(root, base_commit, head, directory, policy, after))
