@@ -14,7 +14,7 @@ a person the policy allows to approve. ``review`` and ``verify`` re-check every 
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from decigraph import review as review_module
@@ -36,6 +36,7 @@ class RepairItem:
     other_statuses: tuple[str, ...] = ()
     current_hash: str | None = None
     revision: int | None = None
+    dropped: tuple[str, ...] = ()      # journal changes of the branch(es) the kept file does not contain
 
     @property
     def decides(self) -> bool:
@@ -72,10 +73,11 @@ def plan(root: str | Path, directory: str = ".decisions") -> list[RepairItem]:
                                     "by hand; resolve the merge by keeping one branch's file (git checkout --ours/--theirs)"))
         else:
             others = tuple(sorted({status or "" for hash_, status in leaves.items() if hash_ != current}))
+            dropped = tuple(verify.dropped_message(title, item) for item in verify.dropped_changes(group, decision_id, current))
             items.append(RepairItem(decision_id, title, "relink",
                                     "the merge kept one branch's file; record that choice in the journal",
                                     kept_status=leaves[current], other_statuses=others, current_hash=current,
-                                    revision=decision.revision))
+                                    revision=decision.revision, dropped=dropped))
     return items
 
 
@@ -83,7 +85,16 @@ def describe(item: RepairItem) -> str:
     if item.action == "refuse":
         return f"refuse  '{item.title}' ({item.decision_id[:12]}): {item.reason}"
     extra = (f"; keeps {item.kept_status} over {', '.join(item.other_statuses)}" if item.decides else "")
-    return f"relink  '{item.title}' ({item.decision_id[:12]}): {item.reason}{extra}"
+    text = f"relink  '{item.title}' ({item.decision_id[:12]}): {item.reason}{extra}"
+    if item.dropped:
+        text += "\n" + "\n".join(f"  drops: {line}" for line in item.dropped)
+    return text
+
+
+def dropped_in_tree(root: str | Path, directory: str = ".decisions") -> list[str]:
+    """merge_dropped_change messages for a tree that needs no repair (a merge kept the newest side)."""
+    return [issue.message for issue in review_module.verify_worktree(root, directory).issues
+            if issue.code == "merge_dropped_change"]
 
 
 def apply(root: str | Path, items: list[RepairItem], actor: Actor, policy: DecisionPolicy,
@@ -99,13 +110,18 @@ def apply(root: str | Path, items: list[RepairItem], actor: Actor, policy: Decis
     with ActionLock(base):
         for item in todo:
             stamp = now or datetime.now(timezone.utc)
+            # The relink must sort after every event it joins, or the chain would point at a later event.
+            newest = max((e.timestamp for e in journal.list_all() if e.decision_ids[:1] == [item.decision_id]), default=None)
+            if newest is not None and stamp <= newest:
+                stamp = newest + timedelta(microseconds=1)
             event = JournalEvent(
                 timestamp=stamp, actor=actor, action=verify.RELINK, decision_ids=[item.decision_id],
                 changes=[RecordChange(record_id=item.decision_id, kind="decision", change="updated",
                                       after_revision=item.revision, after_status=item.kept_status,
                                       after_hash=item.current_hash)],
                 note=("relinked after a merge" + (f"; kept {item.kept_status} over {', '.join(item.other_statuses)}"
-                                                  if item.decides else "")),
+                                                  if item.decides else "")
+                      + (f"; dropped {len(item.dropped)} change(s) of the other branch" if item.dropped else "")),
                 prev_hash=journal.previous_hash(item.decision_id))
             unit = UnitOfWork()
             unit.write(journal.path_for(event), serialize_event(event))

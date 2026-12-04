@@ -435,7 +435,7 @@ def cmd_validate(args: argparse.Namespace) -> None:
     state = review_module.worktree_state(service.repository_root, DIRECTORY)
     integrity = verify_module.verify_history(
         state.hashed_events(), state.decision_hashes,
-        {identifier: item.title for identifier, item in state.decisions.items()}, state.unreadable)
+        {identifier: item.title for identifier, item in state.decisions.items()}, state.unreadable, sorted(state.stray))
     quorum = quorum_module.check_accepted(state.decisions, state.events, service.policy())
     integrity.issues.extend(quorum.issues)
     data = {"valid": report.is_valid and integrity.ok, "issues": [serialize.issue(item) for item in shown],
@@ -477,8 +477,11 @@ def cmd_repair(args: argparse.Namespace) -> None:
                             "dry_run": bool(args.dry_run)}
     refused = [item for item in items if item.action == "refuse"]
     if not items:
-        emit(args, data, "Nothing to repair: every decision file matches its newest journal event.")
+        dropped = repair_module.dropped_in_tree(root, DIRECTORY)
+        data["dropped"] = dropped
+        emit(args, data, "\n".join([*dropped, "Nothing to repair: every decision file matches its newest journal event."]))
         return
+    data["dropped"] = [line for item in items for line in item.dropped]
     lines = [repair_module.describe(item) for item in items]
     if not args.dry_run:
         actor = current_actor(root, agent_id=args.as_agent)

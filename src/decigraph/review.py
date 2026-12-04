@@ -10,7 +10,7 @@ import json
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from decigraph import authorship, candidates, gitio, index_cache, verify
+from decigraph import authorship, candidates, gitio, index_cache, layout, verify
 from decigraph.integrity import content_hash
 from decigraph.diagnose import unreadable_reason
 from decigraph import paths as scope_paths
@@ -53,6 +53,8 @@ class State:
     events: list[JournalEvent] = field(default_factory=list)
     unreadable: list[str] = field(default_factory=list)
     unreadable_reasons: dict[str, str] = field(default_factory=dict)
+    # Files under decisions/, journal/ or graph/ that are not records (see decigraph.layout): path -> git blob id.
+    stray: dict[str, str] = field(default_factory=dict)
     # Canonical content hashes of the record files as read: decision id and event id -> hash.
     decision_hashes: dict[str, str] = field(default_factory=dict)
     event_hashes: dict[str, str] = field(default_factory=dict)
@@ -109,15 +111,8 @@ class ReviewReport:
                    for finding in self.findings)
 
 
-def _kind(relative: str) -> str | None:
-    name = relative.rsplit("/", 1)[-1]
-    if relative.startswith("decisions/") and name.startswith("dec_") and name.endswith(".md"):
-        return "decision"
-    if relative.startswith("graph/edges/") and name.startswith("edge_") and name.endswith(".json"):
-        return "edge"
-    if relative.startswith("journal/") and name.endswith(".json"):
-        return "event"
-    return None
+def _kind(relative: str, *, symlink: bool = False) -> str | None:
+    return layout.classify(relative, symlink=symlink)
 
 
 def _absorb(state: State, kind: str, shown_path: str, text: str) -> None:
@@ -152,8 +147,13 @@ def worktree_state(root: str | Path, directory: str = ".decisions") -> State:
         return state
     for path in sorted(base.rglob("*")):
         relative = path.relative_to(base).as_posix()
-        kind = _kind(relative)
-        if kind is None or not path.is_file():
+        kind = _kind(relative, symlink=path.is_symlink())
+        if kind is None or path.is_dir() and not path.is_symlink():
+            continue
+        if kind == "stray":
+            state.stray[f"{directory}/{relative}"] = layout.blob_id_of(path)
+            continue
+        if not path.is_file():
             continue
         try:
             text = path.read_text(encoding="utf-8")
@@ -170,7 +170,7 @@ def verify_worktree(root: str | Path, directory: str = ".decisions") -> verify.V
     """Whole-history integrity check of the records on disk (see decigraph.verify)."""
     state = worktree_state(root, directory)
     titles = {identifier: decision.title for identifier, decision in state.decisions.items()}
-    result = verify.verify_history(state.hashed_events(), state.decision_hashes, titles, state.unreadable)
+    result = verify.verify_history(state.hashed_events(), state.decision_hashes, titles, state.unreadable, sorted(state.stray))
     result.issues.extend(verify.approval_issues(state.decisions))
     return result
 
@@ -197,12 +197,16 @@ def state_at(root: str | Path, ref: str, directory: str = ".decisions") -> State
         fields = meta.split(" ")
         if len(fields) != 3 or not name.startswith(top):
             continue
-        kind = _kind(name[len(top):])
+        mode = fields[0]
+        kind = _kind(name[len(top):], symlink=mode == "120000")
         if kind is None:
             continue
         shown = f"{directory}/{name[len(top):]}"
         if "\n" in name:
             state.unreadable.append(shown)   # cannot be asked for in a line-based batch, and is never ours
+            continue
+        if kind == "stray":
+            state.stray[shown] = fields[2]
             continue
         wanted.append((name, shown, kind, fields[2]))
     if not wanted:
@@ -642,7 +646,8 @@ def _pair_key(finding_ids: tuple[str, ...]) -> tuple[str, ...]:
 
 def _record_findings(identifier: str, decision: Decision, previous: Decision | None,
                      new_events: list[verify.HashedEvent], current_hash: str | None, directory: str,
-                     all_events: list[verify.HashedEvent] | None = None, changed: bool = True) -> list[Finding]:
+                     all_events: list[verify.HashedEvent] | None = None, changed: bool = True,
+                     groups: dict[str, list[verify.HashedEvent]] | None = None) -> list[Finding]:
     """A decision file changed (or got new events) in this review: the newest event that wrote it must vouch for it.
 
     "Newest" is judged over ALL events of the merged tree, exactly as ``verify`` does, so the two always agree:
@@ -659,13 +664,21 @@ def _record_findings(identifier: str, decision: Decision, previous: Decision | N
             "unjournaled_change", "error",
             f"'{decision.title}' was changed without a journal entry, so there is no record of who did it. "
             "Change decisions through decigraph, not by editing the files.", (identifier,), path)]
+    found: list[Finding] = []
+    pool = all_events if all_events is not None else new_events
     if status == "mismatch":
-        return [Finding(
-            "hash_mismatch", "error",
-            f"'{decision.title}' does not match the journal: the file differs from what the newest journal event "
-            "recorded for it, so it was edited by hand or the event was written by hand. "
-            "Change decisions through decigraph, not by editing the files.", (identifier,), path)]
-    return []
+        found.append(Finding("hash_mismatch", "error",
+                             verify.mismatch_message(decision.title, verify.is_forked(pool, identifier))
+                             + ("" if verify.is_forked(pool, identifier)
+                                else " Change decisions through decigraph, not by editing the files."),
+                             (identifier,), path))
+    if status in ("ok", "mismatch"):
+        group = (groups if groups is not None else verify.group_by_primary(pool)).get(identifier, [])
+        new_ids = {item.event.event_id for item in new_events}
+        for item in (verify.dropped_changes(group, identifier, current_hash) if verify.has_fork(group) else []):
+            found.append(Finding("merge_dropped_change", "warning", verify.dropped_message(decision.title, item),
+                                 (identifier,), path, new=item.event.event_id in new_ids or changed))
+    return found
 
 
 _EFFECT_ACTIONS = {"deprecate": ("deprecate",), "supersede": ("supersede",), "rescope": ("amend",),
@@ -854,6 +867,11 @@ def review(root: str | Path, base: str, head: str | None = None, *, directory: s
             f"{path} cannot be read as a decision record: {after.unreadable_reasons.get(path, 'it is not a valid record')}.",
             path=path, new=path not in known_unreadable))
 
+    for path, blob in sorted(after.stray.items()):
+        report.findings.append(Finding(
+            "stray_decision_file", "error", verify.stray_message(path), path=path,
+            new=before.stray.get(path) != blob))
+
     # Who made each change: the newest journal event added by this change.
     old_event_ids = {event.event_id for event in before.events}
     new_events = [event for event in after.events if event.event_id not in old_event_ids]
@@ -911,6 +929,7 @@ def review(root: str | Path, base: str, head: str | None = None, *, directory: s
             continue
         touched.add(identifier)
     all_after = after.hashed_events()
+    groups = verify.group_by_primary(all_after)
     for identifier in sorted(after.decisions):
         changed = before.decision_hashes.get(identifier) != after.decision_hashes.get(identifier)
         has_new_events = any(verify.decision_change(item.event, identifier) is not None for item in new_hashed)
@@ -918,7 +937,7 @@ def review(root: str | Path, base: str, head: str | None = None, *, directory: s
             continue
         report.findings.extend(_record_findings(
             identifier, after.decisions[identifier], before.decisions.get(identifier), new_hashed,
-            after.decision_hashes.get(identifier), directory, all_after, changed))
+            after.decision_hashes.get(identifier), directory, all_after, changed, groups))
     for identifier, decision in before.decisions.items():
         if identifier not in after.decisions:
             report.changes.append(DecisionChange(decision, "removed", decision.status, None, "unknown"))

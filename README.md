@@ -165,7 +165,9 @@ A base that has decisions but **no `config.yaml`** is judged by the defaults, so
 
 **Who wrote an event.** `review` ties each new journal event to the commit that added it and trusts only the commit **author**. Map extra author e-mails with `author_aliases`, rewrite old addresses with `.mailmap`, name co-authors with `Co-authored-by:` trailers, and list bots under `trusted_committers`. A squash of several people's events gives one finding per commit (info when every person is mapped).
 
-**After merging two branches that changed one decision**, the journal chain is forked (`chain_forked`, info). If the merge kept the side whose event is not the newest, `verify` and `review` both report `hash_mismatch`; run `decigraph repair`.
+**After merging two branches that changed one decision**, the journal chain is forked (`chain_forked`, info). If the merge kept the side whose event is not the newest, `verify` and `review` both report `hash_mismatch`; run `decigraph repair` (`--dry-run` first). Forks are fine however the two branches' events interleave in time; only a dangling or looping `prev_hash` is `chain_broken`. If the merge kept one side's file and the other side's `amend`, `rescope` or `implement` is not in it, `verify` and `review` warn `merge_dropped_change` and `repair` prints what it dropped.
+
+**Stray files.** Only `decisions/dec_<id>.md`, `journal/*.json` and `graph/edges/edge_*.json` are records. Anything else under those folders (a subfolder, a `.bak` copy, a symlink, a wrongly named file) is the error `stray_decision_file` in `verify`, `validate` and `review`, because `list`, `why` and the edit hook cannot see it.
 
 ## Commands
 

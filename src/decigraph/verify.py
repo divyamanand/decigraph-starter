@@ -86,55 +86,81 @@ def check_record(events: list[HashedEvent], decision_id: str, current_hash: str 
     return "ok" if expected == current_hash else "mismatch"
 
 
-def check_chain(base_events: list[HashedEvent], new_events: list[HashedEvent]) -> list[Issue]:
-    """The new events must extend each decision's chain from the base side's last event, in order.
+def _reaches(group: list[HashedEvent], position: dict[str, int], start: int, goal: int) -> bool:
+    """Does following prev_hash from event ``goal`` lead back to event ``start``? (A cycle; hashes make it near impossible.)"""
+    seen: set[int] = set()
+    here = goal
+    while here is not None and here not in seen:
+        if here == start:
+            return True
+        seen.add(here)
+        prev = group[here].event.prev_hash
+        here = position.get(prev) if prev else None
+    return False
 
-    Each event's ``prev_hash`` is the file hash of the previous event of its primary decision
+
+def check_chain(base_events: list[HashedEvent], new_events: list[HashedEvent]) -> list[Issue]:
+    """The new events must hang off each decision's existing events: the chain is a DAG over ``prev_hash``.
+
+    Each event's ``prev_hash`` is the file hash of an earlier event of its primary decision
     (``decision_ids[0]``; an event naming several decisions chains only under the first, a known gap).
     ``base_events`` is what was already there; for a whole-history check pass [] and all events.
 
+    Rules, per decision, over base and new events together ordered by (timestamp, file name):
+    the first event has no ``prev_hash`` and no event is older than it; every other event's ``prev_hash`` names
+    an existing, earlier event of that decision (a legacy event may sort later) and following ``prev_hash`` never loops. Forks are allowed (two events
+    with the same ``prev_hash``: what merging two branches that both added events looks like, however their
+    events interleave in time); dangling references, cycles and a missing ``prev_hash`` after the first event
+    are errors.
+
     Issues: ``chain_broken`` (error) for an insert, a reorder, a missing link or a rewrite, and
-    ``chain_forked`` (info) when an event branches off the same earlier event as another one,
-    which is what merging two branches that both added events to one decision looks like.
+    ``chain_forked`` (info) for an event that shares its ``prev_hash`` with an earlier one.
     Legacy (schema 1.0) events carry no chain; the event after one links to its file.
     """
     issues: list[Issue] = []
-    base_by_primary: dict[str, list[HashedEvent]] = {}
-    for item in ordered(base_events):
-        if item.primary:
-            base_by_primary.setdefault(item.primary, []).append(item)
-    new_by_primary: dict[str, list[HashedEvent]] = {}
-    for item in ordered(new_events):
-        if item.primary:
-            new_by_primary.setdefault(item.primary, []).append(item)
-    for primary, group in new_by_primary.items():
-        base = base_by_primary.get(primary, [])
-        expected = base[-1].file_hash if base else None
-        known = {item.file_hash for item in base}
-        prevs = {item.event.prev_hash for item in base if item.event.prev_hash}
-        for item in group:
+    seen: set[str] = set()
+    by_primary: dict[str, list[HashedEvent]] = {}
+    for item in ordered([*base_events, *new_events]):
+        if item.primary and item.event.event_id not in seen:
+            seen.add(item.event.event_id)
+            by_primary.setdefault(item.primary, []).append(item)
+    new_ids = {item.event.event_id for item in new_events}
+    for primary, group in by_primary.items():
+        if not any(item.event.event_id in new_ids for item in group):
+            continue
+        position = {item.file_hash: index for index, item in reversed(list(enumerate(group)))}
+        first_with_prev: dict[str, int] = {}
+        for index, item in enumerate(group):
             prev, name = item.event.prev_hash, item.event.event_id
-            if item.legacy or prev == expected:
-                pass
-            elif prev is not None and prev in prevs and prev in known:
+            fork_of = first_with_prev.get(prev) if prev else None
+            if prev and prev not in first_with_prev:
+                first_with_prev[prev] = index
+            if item.legacy or name not in new_ids:
+                continue
+            if not prev:
+                if index == 0:
+                    continue
+                detail = "it claims to be the first event of this decision, but earlier events exist"
+            elif prev not in position:
+                detail = "its prev_hash does not name any event of this decision"
+            elif position[prev] == index or _reaches(group, position, index, position[prev]):
+                detail = "its prev_hash leads back to itself (a cyclic link)"
+            elif position[prev] > index and not group[position[prev]].legacy:
+                detail = "its prev_hash names an event that is not earlier than it (a reordered or backdated link)"
+            elif fork_of is not None:
                 issues.append(Issue(
                     "chain_forked", "info",
                     f"Journal event {name} ({item.event.action}) branches off the same earlier event as another "
                     "event of this decision. That is normal after merging two branches that both changed it; "
                     "`decigraph repair` re-links it if the merged file no longer matches the newest event.",
                     (primary,)))
+                continue
             else:
-                detail = ("its prev_hash does not match the previous event of this decision" if prev
-                          else "it claims to be the first event of this decision, but earlier events exist" if expected
-                          else "it has no prev_hash")
-                issues.append(Issue(
-                    "chain_broken", "error",
-                    f"Journal event {name} ({item.event.action}) breaks this decision's journal chain: {detail}. "
-                    "An event was inserted, reordered, removed or hand-written.", (primary,)))
-            if prev:
-                prevs.add(prev)
-            known.add(item.file_hash)
-            expected = item.file_hash
+                continue
+            issues.append(Issue(
+                "chain_broken", "error",
+                f"Journal event {name} ({item.event.action}) breaks this decision's journal chain: {detail}. "
+                "An event was inserted, reordered, removed or hand-written.", (primary,)))
     return issues
 
 
@@ -149,10 +175,7 @@ def check_relinks(events: list[HashedEvent], only: set[str] | None = None) -> li
     hash must be one of them. Anything else is ``relink_unjustified`` (error): a relink cannot bless a hand edit.
     ``only`` limits the check to those event ids (the new events of a review).
     """
-    by_primary: dict[str, list[HashedEvent]] = {}
-    for item in ordered(events):
-        if item.primary:
-            by_primary.setdefault(item.primary, []).append(item)
+    by_primary = group_by_primary(events)
     issues: list[Issue] = []
     for primary, group in by_primary.items():
         relinks = [item for item in group if item.event.action == RELINK
@@ -181,6 +204,95 @@ def check_relinks(events: list[HashedEvent], only: set[str] | None = None) -> li
                 "A relink only chooses between versions the branches wrote; it cannot approve a hand edit.",
                 (primary,)))
     return issues
+
+
+def group_by_primary(events: list[HashedEvent]) -> dict[str, list[HashedEvent]]:
+    groups: dict[str, list[HashedEvent]] = {}
+    for item in ordered(events):
+        if item.primary:
+            groups.setdefault(item.primary, []).append(item)
+    return groups
+
+
+def has_fork(group: list[HashedEvent]) -> bool:
+    prevs = [item.event.prev_hash for item in group if item.event.prev_hash]
+    return len(set(prevs)) < len(prevs)
+
+
+def stray_message(path: str) -> str:
+    return (f"{path} is not a decision, edge or journal record, but it sits where records live. DeciGraph ignores it "
+            "(list, why and the edit hook cannot see it), so a decision parked there stops governing anything. "
+            "Decisions are `decisions/dec_<id>.md` directly in that folder, events `journal/*.json`, edges "
+            "`graph/edges/edge_*.json`; remove the file or move it out of .decisions/.")
+
+
+def leaf_hashes(events: list[HashedEvent], decision_id: str) -> dict[str, str | None]:
+    """after_hash -> status of the ordinary events of a decision that no other ordinary event follows (the fork tips)."""
+    ordinary = [item for item in ordered(events) if item.primary == decision_id and item.event.action != RELINK]
+    followed = {item.event.prev_hash for item in ordinary if item.event.prev_hash}
+    tips: dict[str, str | None] = {}
+    for item in ordinary:
+        change = decision_change(item.event, decision_id)
+        if item.file_hash not in followed and change is not None and change.after_hash:
+            tips[change.after_hash] = change.after_status
+    return tips
+
+
+def is_forked(events: list[HashedEvent], decision_id: str) -> bool:
+    return len(leaf_hashes(events, decision_id)) >= 2
+
+
+def mismatch_message(title: str, forked: bool) -> str:
+    if forked:
+        return (f"'{title}' does not match its journal: the file differs from what the newest event recorded, and the "
+                "journal for this decision has a fork (chain_forked), so this looks like a merge: run "
+                "`decigraph repair --dry-run` to see what it would record.")
+    return (f"'{title}' does not match its journal: the file differs from what the newest event recorded. "
+            "It was edited by hand, or the journal was altered.")
+
+
+# Events that change what the decision says or carries; a dropped accept/reject is a choice repair asks a person about.
+CONTENT_ACTIONS = frozenset({"amend", "rescope", "implement", "correct"})
+
+
+def dropped_changes(group: list[HashedEvent], decision_id: str, current_hash: str | None) -> list[HashedEvent]:
+    """Content-changing events of this decision's chain that the file on disk does not contain.
+
+    ``group`` is the ordered events whose primary decision is ``decision_id``. The file is taken to be the version
+    some event wrote (hash match); every event that is neither that event nor one of its ancestors was on a branch
+    the merge did not keep. Empty when the file matches no event (a hand edit is a different finding) or when a
+    ``relink`` already records the choice (``decigraph repair`` printed what it dropped).
+    """
+    if current_hash is None:
+        return []
+    by_hash = {item.file_hash: item for item in group}
+    kept = [item for item in group if item.event.action in CONTENT_ACTIONS
+            and (c := decision_change(item.event, decision_id)) is not None and c.after_hash == current_hash]
+    if not kept:
+        return []
+    for item in group:
+        c = decision_change(item.event, decision_id)
+        if item.event.action == RELINK and c is not None and c.after_hash == current_hash:
+            return []
+    keep: set[str] = set()
+    todo = list(kept)
+    while todo:
+        item = todo.pop()
+        if item.event.event_id in keep:
+            continue
+        keep.add(item.event.event_id)
+        parent = by_hash.get(item.event.prev_hash or "")
+        if parent is not None:
+            todo.append(parent)
+    return [item for item in group if item.event.event_id not in keep and item.event.action in CONTENT_ACTIONS
+            and (c := decision_change(item.event, decision_id)) is not None and c.after_hash]
+
+
+def dropped_message(title: str, item: HashedEvent) -> str:
+    note = f': "{item.event.note}"' if item.event.note else ""
+    return (f"'{title}': a merge kept only one side of this decision's file, and journal event {item.event.event_id} "
+            f"({item.event.action} by {item.event.actor.display()}{note}) is not reflected in it, so that change was "
+            "dropped. Re-apply it with decigraph if it is still wanted.")
 
 
 @dataclass
@@ -221,7 +333,8 @@ class VerifyResult:
 
 
 def verify_history(events: list[HashedEvent], decision_hashes: dict[str, str],
-                   titles: dict[str, str] | None = None, unreadable: list[str] | None = None) -> VerifyResult:
+                   titles: dict[str, str] | None = None, unreadable: list[str] | None = None,
+                   stray: list[str] | None = None) -> VerifyResult:
     """Check a whole working tree: every decision against its newest hashed event, and every chain from the start.
 
     Legacy events are counted as unverified, never as failures. Fails (errors) on: a decision file whose hash
@@ -233,6 +346,8 @@ def verify_history(events: list[HashedEvent], decision_hashes: dict[str, str],
     for path in unreadable or []:
         result.issues.append(Issue("unreadable_record", "error",
                                    f"{path} cannot be read, so it cannot be verified.", path=path))
+    for path in stray or []:
+        result.issues.append(Issue("stray_decision_file", "error", stray_message(path), path=path))
     for issue in check_chain([], events):
         title = titles.get(issue.decision_ids[0], issue.decision_ids[0])
         result.issues.append(Issue(issue.code, issue.level, f"'{title}': {issue.message}", issue.decision_ids))
@@ -240,18 +355,23 @@ def verify_history(events: list[HashedEvent], decision_hashes: dict[str, str],
         title = titles.get(issue.decision_ids[0], issue.decision_ids[0])
         result.issues.append(Issue(issue.code, issue.level, f"'{title}': {issue.message}", issue.decision_ids))
     index = changes_index(events)
+    by_primary = group_by_primary(events)
+    # Only a decision whose chain forked can have had a branch dropped by a merge.
+    forked_primaries = {primary for primary, group in by_primary.items() if has_fork(group)}
     for decision_id, current in sorted(decision_hashes.items()):
         result.records += 1
         title = titles.get(decision_id, decision_id)
         status = check_record(events, decision_id, current, index)
         if status == "ok":
             result.records_verified += 1
+        if status in ("ok", "mismatch") and decision_id in forked_primaries:
+            for item in dropped_changes(by_primary.get(decision_id, []), decision_id, current):
+                result.issues.append(Issue("merge_dropped_change", "warning", dropped_message(title, item), (decision_id,)))
+        if status == "ok":
             continue
         if status == "mismatch":
-            result.issues.append(Issue(
-                "hash_mismatch", "error",
-                f"'{title}' does not match its journal: the file differs from what the newest event recorded. "
-                "It was edited by hand, or the journal was altered.", (decision_id,)))
+            result.issues.append(Issue("hash_mismatch", "error",
+                                       mismatch_message(title, is_forked(events, decision_id)), (decision_id,)))
             continue
         result.records_unverified += 1
         if status == "unjournaled":
