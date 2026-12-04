@@ -1,5 +1,5 @@
-# Round 2 reviewer findings (DRAFT: r1, r2, r4, r5, r6, r7 in; r3 pending)
-Scores so far: r1 4, r2 5, r4 4, r5 5, r6 4, r7 4. No reviewer would adopt. Round 1 was min 3 / median 4.
+# Round 2 reviewer findings (COMPLETE: 7 of 7 in)
+Scores: r1 4, r2 5, r3 4, r4 4, r5 5, r6 4, r7 4 (min 4, median 4, 0/7 would adopt). No reviewer would adopt. Round 1 was min 3 / median 4.
 Each finding becomes a deterministic failing test in the unit that fixes it. "n" = reviewers who found it.
 
 | ID | Finding | n | Goal | Fixing unit |
@@ -37,4 +37,14 @@ Held up in all reports: concurrency (no lost writes up to 40 writers), naive tam
 | G25 | With approvers: [] (the init default) two e-mails of one person satisfy required_approvals 2 (sybil approvals) | r1,r5 | G1 | X10b: doctor/review warn when approvers is empty and required_approvals > 1 or verify_approvals off; init asks for an approvers list |
 | G26 | `validate` says valid for a hand-edited accepted decision that `verify` fails; decigraph-mcp has no --root while `decigraph mcp --root` does; scope_path_missing noise at scale | r1 | G6 | X16 batch |
 | G27 | squash/multi-person commit produces one warning per event (32 for 48 events) | r1 | G6 | X2b: one aggregated finding per commit |
+
+## Added from r3 (score 4)
+| ID | Finding | n | Goal | Fixing unit |
+|----|---------|---|------|-------------|
+| G28 | path_approvers is enforced only by the service; `review` never applies it (accept as a non-approver with config temporarily stripped, then restore: review passes). The same trick with `approvers` IS caught | r3 | G1 | X18: review replays every deciding event against BASE path_approvers (accept/approve/reject/deprecate/supersede/confirm) |
+| G29 | path_approvers matching holes: glob scopes, rescope of an accepted decision via amend, component/tag-only scope, unnormalised `a//b` paths | r3 | G1 | X18: normalise paths; globs match any rule path they can cover; amend scope of an accepted decision is governed; decisions with no paths but a component map via component->path rule or require lead approvers |
+| G30 | verify_approvals incompatible with per-team ownership: only CODEOWNERS of `.decisions/` counts; decisions live in one flat dir | r3,r6 | G1 | X18b: a path_approvers owner who approved the PR on GitHub (via identities) counts as a verified approver for decisions in their paths, replacing the whole-directory CODEOWNERS requirement when path_approvers apply |
+| G31 | accept vs reject of one decision on two branches: manual git conflict, resolved merge passes review (warning) but verify fails (hash_mismatch) | r3,r1,r2 | G4 | X5: same repair/merge helper; review and verify must agree (hash_mismatch is also an error in review on merged trees) |
+| G32 | path_approvers undocumented, absent from doctor; config template says identities 'Not used yet'; plus-addressed emails count as separate people when verify_approvals off | r3 | G6 | X10b/X17 |
+| G33 | Lock failures under 5-way contention on a 283-decision repo (2 of 40 failed; agents without retry dropped 30 of 200 decisions) | r3,r5,r1 | G4 | X13 |
 
