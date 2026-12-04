@@ -953,6 +953,31 @@ class DecisionService:
                     (decision.id,)))
             return result
 
+    def may_approve(self, decision: Decision, actor: Actor, policy: DecisionPolicy | None = None) -> bool:
+        """Could this actor approve this proposed decision right now? (Never your own proposal; used by `status`.)
+
+        Answers from the approvers list, path_approvers, agent rules, authorship and earlier sign-offs, without
+        writing anything. Cheap enough to ask once per proposal.
+        """
+        policy = policy or self._policy
+        if decision.status != "proposed":
+            return False
+        label = actor.label()
+        if any(signoff.by.lower() == label for signoff in decision.approvals):
+            return False
+        proposer = (decision.proposed_by or "").lower()
+        principal = (decision.proposed_for or "").lower()
+        if not principal and proposer.startswith("human:"):
+            principal = proposer[len("human:"):]
+        if proposer == label or (principal and principal == actor.principal()):
+            return False
+        try:
+            policy.check("accept", actor)
+            policy.check_scope("accept", actor, decision.scope)
+        except PolicyViolation:
+            return False
+        return True
+
     def _refuse_self_approval(self, decision: Decision, actor: Actor) -> None:
         """Refuse when the actor is, or acts for the same person as, the proposer."""
         if self._policy.allow_self_approval:

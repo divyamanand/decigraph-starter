@@ -667,8 +667,8 @@ def cmd_status(args: argparse.Namespace) -> None:
     counts = {status: sum(1 for decision in decisions if decision.status == status) for status in STATUSES}
     proposed = [decision for decision in decisions if decision.status == "proposed"]
     waiting_for_me = [decision for decision in proposed
-                      if me is not None and me.kind == "human" and policy.is_approver(me)
-                      and all(signoff.by != me.label() for signoff in decision.approvals)]
+                      if me is not None and service.may_approve(decision, me, policy)]
+    waiting_ids = {decision.id for decision in waiting_for_me}
     unconfirmed = [decision for decision in decisions if serialize.brief(decision)["needs_human_confirmation"]]
     report = service.validate(check_files=True)
     from decigraph.graph.merge import MergeAnalyzer
@@ -703,7 +703,7 @@ def cmd_status(args: argparse.Namespace) -> None:
 
     if waiting_for_me:
         lines += grouped("Waiting for your approval:", waiting_for_me)
-    others = [decision for decision in proposed if decision not in waiting_for_me]
+    others = [decision for decision in proposed if decision.id not in waiting_ids]
     if others:
         lines += grouped("Waiting for other people:", others)
     if unconfirmed:
