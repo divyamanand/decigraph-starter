@@ -26,6 +26,7 @@ from decigraph.service.policy import CONFIG_FILENAME
 
 DIRECTORY = ".decisions"
 RELATIONS = ("depends_on", "conflicts_with", "related_to")
+LINK_RELATIONS = (*RELATIONS, "supersedes")      # supersedes: a proposed replacement onto an accepted decision only
 STATUSES = ("proposed", "accepted", "rejected", "deprecated", "superseded")
 
 _CONFIG_TEMPLATE = """# DeciGraph settings for this repository.
@@ -37,12 +38,15 @@ allow_agent_accept: {allow_agent_accept}
 # How many people must approve a proposal before it is accepted.
 required_approvals: {required_approvals}
 
-# Who may approve, reject, deprecate, confirm and supersede (Git e-mail addresses).
-# Leave empty to allow everyone.
-approvers: []
+# Optional settings are written commented out so that adding one later never repeats a key (a key written twice
+# is a policy_invalid error). Remove the "# " to switch one on; the values shown are the defaults unless noted.
 
-# May people approve their own proposals?
-allow_self_approval: true
+# Who may approve, reject, deprecate, confirm and supersede (their commit e-mail addresses).
+# Not set: everyone may.
+# approvers: [asha@example.com, ben@example.com]
+
+# May people approve their own proposals? (default: true; set false so a second person must approve)
+# allow_self_approval: true
 
 # Check that approvals come from the GitHub account they claim. Needs `identities` below
 # and a GitHub repository and pull request given to `decigraph review` (the Action does this).
@@ -57,7 +61,7 @@ allow_self_approval: true
 # is an error until the pair is linked (conflicts_with, supersedes, or a HUMAN's
 # `decigraph link A related_to B -m "independent: why"`; an agent's related_to is ignored).
 # Written by `decigraph init`; a repository set up earlier should add these two lines to opt in.
-candidate_check: heuristic
+# candidate_check: heuristic     # the default; "off" disables the check
 required_triage: true
 
 # Per-path ownership: who may decide on decisions whose scope touches a path. `decigraph review`
@@ -221,8 +225,15 @@ def cmd_doctor(args: argparse.Namespace) -> None:
     fixed = merge_driver.install(service.repository_root, DIRECTORY) if getattr(args, "fix", False) else []
     data = doctor_module.inspect(service.repository_root, policy.verify_approvals, policy, service._load()[0])
     data["fixed"] = fixed
+    strict = bool(getattr(args, "strict", False))
+    failures = doctor_module.strict_failures(data) if strict else []
+    if strict:
+        data["strict"] = True
+        data["strict_failures"] = failures
     text = doctor_module.to_text(data)
     emit(args, data, text + ("\n\nFixed:\n" + "\n".join(f"  - {item}" for item in fixed) if fixed else ""))
+    if failures:
+        raise SystemExit(1)
 
 
 def cmd_merge_driver(args: argparse.Namespace) -> None:
@@ -508,8 +519,17 @@ def _report_sign_off(args: argparse.Namespace, result) -> None:
 
 cmd_accept = _bulk_sign_off("accept", "Recorded.", lambda s, a, actor: s.accept(a.id, actor=actor, note=a.note or "", expected_revision=a.expected_revision))
 cmd_approve = _bulk_sign_off("approve", "Approval recorded.", lambda s, a, actor: s.approve(a.id, actor=actor, note=a.note or "", expected_revision=a.expected_revision))
-cmd_reject = _single("reject", "Rejected.", lambda s, a, actor: s.reject(a.id, actor=actor, reason=a.reason, expected_revision=a.expected_revision))
-cmd_deprecate = _single("deprecate", "Deprecated.", lambda s, a, actor: s.deprecate(a.id, actor=actor, reason=a.reason, expected_revision=a.expected_revision))
+def _need_reason(args: argparse.Namespace, verb: str) -> str:
+    """H54: a missing --reason is a decigraph message, not an argparse usage error."""
+    reason = getattr(args, "reason", None)
+    if not isinstance(reason, str) or not reason.strip():
+        raise CliError(f'--reason "why" is required to {verb} a decision (for example: decigraph {verb} <id> --reason "typo"; '
+                       "--note and -m are the same flag)")
+    return reason
+
+
+cmd_reject = _single("reject", "Rejected.", lambda s, a, actor: s.reject(a.id, actor=actor, reason=_need_reason(a, "reject"), expected_revision=a.expected_revision))
+cmd_deprecate = _single("deprecate", "Deprecated.", lambda s, a, actor: s.deprecate(a.id, actor=actor, reason=_need_reason(a, "deprecate"), expected_revision=a.expected_revision))
 cmd_comment = _single("comment", "Comment added.", lambda s, a, actor: s.comment(a.id, actor=actor, text=a.message))
 def cmd_link(args: argparse.Namespace) -> None:
     service = open_service(args)
@@ -632,6 +652,7 @@ def cmd_amend(args: argparse.Namespace) -> None:
 def cmd_correct(args: argparse.Namespace) -> None:
     service = open_service(args)
     actor = current_actor(service.repository_root, agent_id=args.as_agent)
+    _need_reason(args, "correct")
     names, values = list(args.field or []), list(args.value or [])
     if len(names) != len(values):
         raise CliError("Give one --value for every --field (for example: --field summary --value 'the fixed text')")
@@ -813,7 +834,11 @@ def cmd_repair(args: argparse.Namespace) -> None:
         actor = current_actor(root, agent_id=args.as_agent)
         written = repair_module.apply(root, items, actor, DecisionPolicy.load(root / DIRECTORY), DIRECTORY)
         data["events"] = [event.event_id for event in written]
-        lines.append(f"Recorded {len(written)} relink/merge event(s). Review the result, then commit .decisions/journal.")
+        if written:
+            lines.append(f"Recorded {len(written)} relink/merge event(s). Review the result, then commit .decisions/journal.")
+        elif refused:
+            lines.append("Nothing was recorded: every item above was refused (repair only chooses between versions the "
+                         "branches wrote).")
     emit(args, data, "\n".join(lines))
     if refused and not args.dry_run:
         raise CliError("; ".join(f"'{item.title}': {item.reason}" for item in refused))
@@ -904,6 +929,15 @@ def _platform_info(args: argparse.Namespace, root: Path):
                         args.github_api_url or DEFAULT_API_URL)
 
 
+CI_VARIABLES = ("CI", "GITHUB_ACTIONS", "GITLAB_CI", "BUILDKITE", "CIRCLECI", "JENKINS_URL", "TF_BUILD")
+
+
+def running_in_ci() -> bool:
+    """H54: any of the usual CI variables counts (CI=true, GITHUB_ACTIONS, GITLAB_CI, BUILDKITE, CIRCLECI, JENKINS_URL,
+    TF_BUILD); a value of "", "0" or "false" does not."""
+    return any(os.environ.get(name, "").strip().lower() not in ("", "0", "false") for name in CI_VARIABLES)
+
+
 def cmd_review(args: argparse.Namespace) -> None:
     root = find_root(args.root)
     if not gitio.is_repository(root):
@@ -911,8 +945,8 @@ def cmd_review(args: argparse.Namespace) -> None:
     platform = _platform_info(args, root)
     # A local preflight: asked for with --local, or implied when there is no pull request information and this is
     # not CI. In CI (GITHUB_ACTIONS) or with --github-repo, a review that cannot verify approvals stays an error.
-    in_ci = bool(os.environ.get("GITHUB_ACTIONS"))
-    local = platform is None and not in_ci          # --local states it; it is also the default off CI
+    in_ci = running_in_ci()
+    local = platform is None and not in_ci          # --local states it; it is also the default off CI (never in CI)
     report = review_module.review(root, args.base, args.head, platform=platform, local=local)
     markdown = review_module.to_markdown(report, fail_on=args.fail_on, show_existing=args.show_existing,
                                          show_all=bool(getattr(args, "show_all", False)))
@@ -1124,7 +1158,7 @@ def build_parser() -> argparse.ArgumentParser:
     ):
         sub = add(name, handler, help_text)
         sub.add_argument("id")
-        sub.add_argument("--reason", "--note", "-m", required=True, help="why (--note is the same flag)")
+        sub.add_argument("--reason", "--note", "-m", help='why (required; --note is the same flag)')
         expected_revision_flag(sub)
     sub = add("confirm", cmd_confirm, "Confirm decisions that an AI agent accepted")
     sub.add_argument("ids", nargs="*", metavar="id")
@@ -1152,7 +1186,7 @@ def build_parser() -> argparse.ArgumentParser:
     sub.add_argument("--value", action="append", help="the corrected text for the --field before it")
     for name in ("title", "summary", "rationale", "context"):
         sub.add_argument(f"--{name}", help=f"corrected {name} (shortcut for --field {name} --value ...)")
-    sub.add_argument("--reason", "--note", "-m", required=True, help="why the text changes (recorded in the journal; --note is the same flag)")
+    sub.add_argument("--reason", "--note", "-m", help="why the text changes (required; recorded in the journal; --note is the same flag)")
     expected_revision_flag(sub)
 
     sub = add("triage", cmd_triage, "Waive triage for many candidate pairs at once (a person, one journaled event)")
@@ -1171,7 +1205,7 @@ def build_parser() -> argparse.ArgumentParser:
                                      ("unlink", cmd_unlink, "Remove a relationship")):
         sub = add(name, handler, help_text)
         sub.add_argument("source")
-        sub.add_argument("relation", choices=RELATIONS)
+        sub.add_argument("relation", choices=LINK_RELATIONS if name == "link" else RELATIONS)
         sub.add_argument("target")
         if name == "link":
             sub.add_argument("--note", "-m")
@@ -1206,8 +1240,12 @@ def build_parser() -> argparse.ArgumentParser:
     sub.add_argument("--acknowledge", action="store_true",
                      help="also record that a merged fork whose file already matches is settled (stops chain_forked notes)")
 
-    add("doctor", cmd_doctor, "Show which protections are on (informational; always exits 0)").add_argument(
-        "--fix", action="store_true", help="install the Git merge driver for decision and edge files (.gitattributes + git config)")
+    sub = add("doctor", cmd_doctor, "Show which protections are on (informational; exits 0 unless --strict)")
+    sub.add_argument("--fix", action="store_true",
+                     help="install the Git merge driver for decision and edge files (.gitattributes + git config)")
+    sub.add_argument("--strict", action="store_true",
+                     help="readiness gate: exit 1 and list each missing item when verify_approvals, require_signed_commits, "
+                          "CODEOWNERS for .decisions/ or the merge driver are not in place (see docs/rollout-checklist.md)")
 
     add("status", cmd_status, "Show what needs attention")
 
@@ -1224,7 +1262,8 @@ def build_parser() -> argparse.ArgumentParser:
                              help="list problems that were already on the base in full (default: folded away)")
             sub.add_argument("--local", action="store_true",
                              help="local preflight: approvals that need GitHub are reported as info, not failures "
-                                  "(implied when no --github-repo is given and GITHUB_ACTIONS is unset)")
+                                  "(implied when no --github-repo is given and none of CI, GITHUB_ACTIONS, GITLAB_CI, BUILDKITE, "
+                                  "CIRCLECI, JENKINS_URL, TF_BUILD is set; in CI it is ignored: CI never downgrades the skip)")
             sub.add_argument("--show-all", action="store_true",
                              help="list every row in the Markdown report (default: at most 50 per table, then a count)")
             sub.add_argument("--github-repo", metavar="OWNER/NAME",

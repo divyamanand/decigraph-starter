@@ -134,6 +134,7 @@ def check_chain(base_events: list[HashedEvent], new_events: list[HashedEvent],
             seen.add(item.event.event_id)
             by_primary.setdefault(item.primary, []).append(item)
     new_ids = {item.event.event_id for item in new_events}
+    forked_reported: set[str] = set()
     relinked = {}   # primary -> timestamp of the newest relink: a fork it joins is settled
     for primary, group in by_primary.items():
         stamps = [item.event.timestamp for item in group if item.event.action == RELINK]
@@ -171,12 +172,16 @@ def check_chain(base_events: list[HashedEvent], new_events: list[HashedEvent],
             elif fork_of is not None:
                 if primary in relinked and relinked[primary] > item.event.timestamp:
                     continue
+                if primary in forked_reported:
+                    continue                  # H54: once per decision, however many branches were merged
+                forked_reported.add(primary)
                 issues.append(Issue(
                     "chain_forked", "info",
                     f"Journal event {name} ({item.event.action}) branches off the same earlier event as another "
-                    "event of this decision. That is normal after merging two branches that both changed it; "
-                    "`decigraph repair` re-links it if the merged file no longer matches the newest event, "
-                    "and `decigraph repair --acknowledge` records that the merge is settled.",
+                    "event of this decision. That is normal after merging branches that both changed it, and it is "
+                    "shown once per decision. It stays until the merge is settled: run `decigraph repair` if the "
+                    "merged file no longer matches the newest event, or `decigraph repair --acknowledge` to record "
+                    "that the merge needs no repair (it appends one journaled relink event; then the note goes away).",
                     (primary,)))
                 continue
             else:

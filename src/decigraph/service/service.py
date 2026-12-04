@@ -132,15 +132,22 @@ class DecisionService:
                 known.setdefault(prefix.lower(), set()).add(prefix)
         for path in wanted:
             parts = path.split("/")
+            mismatch = False
+            fixed: list[str] = []
             for end in range(1, len(parts) + 1):
                 prefix = "/".join(parts[:end])
                 spellings = known.get(prefix.lower())
                 if spellings and prefix not in spellings:
-                    exact = sorted(spellings)[0]
-                    raise InvalidAction(
-                        f"Scope path {path!r} differs only in letter case from the tracked path {exact!r}. On a "
-                        "case-insensitive checkout they are the same folder, but DeciGraph compares paths as "
-                        f"written, so the decision and its path_approvers rules would not agree. Use {exact!r}")
+                    mismatch = True
+                    fixed.append(sorted(spellings)[0].rsplit("/", 1)[-1])
+                else:
+                    fixed.append(parts[end - 1])
+            if mismatch:
+                exact = "/".join(fixed)
+                raise InvalidAction(
+                    f"Scope path {path!r} differs only in letter case from the tracked path {exact!r}. On a "
+                    "case-insensitive checkout they are the same folder, but DeciGraph compares paths as "
+                    f"written, so the decision and its path_approvers rules would not agree. Use {exact!r}")
 
     def propose(self, decision: Decision, *, actor: Actor) -> ActionResult:
         """Save a new decision as proposed, whatever status the input carries."""
@@ -565,11 +572,16 @@ class DecisionService:
         """Relate two existing decisions. Linking an already-linked pair changes nothing."""
         with self._lock:
             before = self._begin("link", actor)
-            relation = self._linkable_relation(relation)
+            relation = self._linkable_relation(relation, allow_pending_supersedes=True)
             source = before.get(source_id)
             target = before.get(target_id)
             if source.id == target.id:
                 raise InvalidAction("A decision cannot be linked to itself")
+            if relation is RelationType.SUPERSEDES and not (source.status == "proposed" and target.status == "accepted"):
+                raise InvalidAction(
+                    "link supersedes is for a PROPOSED replacement onto an ACCEPTED decision (it records the intent; the "
+                    "old decision stays accepted until the replacement is accepted and you run `decigraph supersede OLD "
+                    "--with NEW`). To replace a decision now, use supersede() / `decigraph supersede`")
             now = self._clock()
             edge = Edge(source_id=source.id, relation=relation, target_id=target.id,
                         note=note, created_by=actor.label(), created_at=now)
@@ -579,7 +591,7 @@ class DecisionService:
                 replaced = self._replaceable_waiver(existing, edge, actor, (source, target))
                 if not replaced:
                     return ActionResult(action="link", decisions=[], edges=[existing], removed_edges=[],
-                                        event=None, warnings=[])
+                                        event=None, warnings=[self._already_linked(existing, (source, target))])
             else:
                 self._refuse_cycle(before.edges, edge)
             result = self._apply("link", actor, now, before=before, put_edges=[edge],
@@ -661,6 +673,26 @@ class DecisionService:
                     f"{len(put)} pair(s) waived; {skipped_own} left out because you proposed one of the decisions "
                     f"(someone else has to waive those), {already} were already settled.", ()))
             return result
+
+    def _already_linked(self, existing: Edge, ends) -> ValidationIssue:
+        """H54: say who made the existing link and whether it counts, instead of a bare "Nothing to change"."""
+        from decigraph import candidates
+        relation = existing.relation.value
+        touching = [event for event in self.journal.list_all()
+                    if any(change.kind == "edge" and change.record_id == existing.edge_id for change in event.changes)]
+        creator = max(touching, key=lambda event: (event.timestamp, event.event_id)).actor if touching else None
+        who = (creator.label().partition(":")[2] or creator.label()) if creator is not None else (existing.created_by or "someone")
+        problem = candidates.waiver_problem(relation, existing.note, creator, ends)
+        if relation in ("conflicts_with", "supersedes"):
+            verdict = f"which counts (a {relation} link always settles the pair)"
+        elif problem is None:
+            verdict = "which counts as a triage waiver"
+        else:
+            verdict = f"which does not count as a triage waiver: {problem}"
+        return ValidationIssue(
+            "link_unchanged", "info",
+            f"Already linked by {who}, {verdict}; nothing changed. To change the link, `decigraph unlink` it and link "
+            "again.", tuple(item.id for item in ends))
 
     def _replaceable_waiver(self, existing: Edge, edge: Edge, actor: Actor, ends, latest: dict | None = None) -> str:
         """H41: why ``existing`` (same pair, same relation) does not settle triage although this new link would;
@@ -1247,7 +1279,23 @@ class DecisionService:
                     "awaiting_approvals", "warning",
                     f"{len(decision.approvals)} of {needed} approvals recorded; the decision stays proposed",
                     (decision.id,)))
+            elif decision.status == "accepted":
+                self._pending_supersede_hint(result, decision)
             return result
+
+    def _pending_supersede_hint(self, result: ActionResult, decision: Decision) -> None:
+        """H54: a replacement linked `supersedes` while it was proposed retires nothing by itself; say what is left."""
+        graph = self._open_graph()                       # lazy: only the decisions an edge points at are opened
+        for edge in graph.edges:
+            if edge.relation is not RelationType.SUPERSEDES or edge.source_id != decision.id:
+                continue
+            old = graph.find(edge.target_id)
+            if old is not None and old.status == "accepted":
+                result.warnings.append(ValidationIssue(
+                    "supersede_pending", "warning",
+                    f"'{decision.title}' is accepted and is linked as superseding '{old.title}', which is still "
+                    f"accepted. Retire it now: decigraph supersede {old.short_id} --with {decision.short_id}",
+                    (decision.id, old.id)))
 
     def may_approve(self, decision: Decision, actor: Actor, policy: DecisionPolicy | None = None) -> bool:
         """Could this actor approve this proposed decision right now? (Never your own proposal; used by `status`.)
@@ -1333,13 +1381,13 @@ class DecisionService:
                 f"(allowed from: {', '.join(sorted(allowed))}).{fix}")
 
     @staticmethod
-    def _linkable_relation(relation: RelationType | str) -> RelationType:
+    def _linkable_relation(relation: RelationType | str, *, allow_pending_supersedes: bool = False) -> RelationType:
         try:
             relation = relation if isinstance(relation, RelationType) else RelationType(relation)
         except ValueError:
             known = ", ".join(item.value for item in RelationType if item is not RelationType.SUPERSEDES)
             raise InvalidAction(f"Unknown relationship type {relation!r}; use one of: {known}") from None
-        if relation is RelationType.SUPERSEDES:
+        if relation is RelationType.SUPERSEDES and not allow_pending_supersedes:
             # The edge and the old decision's status must change together.
             raise InvalidAction("supersedes relationships are managed only through supersede()")
         return relation
@@ -1357,8 +1405,7 @@ class DecisionService:
     @staticmethod
     def _require_reason(action: str, reason: str) -> None:
         if not isinstance(reason, str) or not reason.strip():
-            raise InvalidAction(f"A reason is required to {action} a decision. Fix: pass --reason \"why\" "
-                                f"(decigraph {action} ... --reason \"typo\")")
+            raise InvalidAction(f'--reason "why" is required to {action} a decision (decigraph {action} ... --reason "typo")')
 
     def _apply(self, action: str, actor: Actor, now: datetime, *, before: LazyGraph,
                put_decisions: Iterable[Decision] = (), put_edges: Iterable[Edge] = (),

@@ -283,7 +283,10 @@ def heuristic_checker(to_check: list[Decision], accepted: list[Decision],
                 f"'{new.title}' may conflict with accepted '{other.title}' ({other.short_id}): "
                 + "; ".join(reasons) + f"; scopes overlap ({found.reason}). If they conflict, run "
                 f"`decigraph link {new.short_id} conflicts_with {other.short_id}`; if one replaces the other, "
-                "supersede it. If they are unrelated, ignore this.", (new.id, other.id)))
+                "supersede it. If they are unrelated, a person who proposed neither decision records that with "
+                f"`decigraph link {new.short_id} related_to {other.short_id} -m \"independent: why\"` (with "
+                "required_triage on, this pair blocks the merge as triage_required until someone does).",
+                (new.id, other.id)))
         findings.extend(_cross_path_findings(new, topics, overlapping, linked, seen))
     return findings
 
@@ -305,7 +308,7 @@ def _cross_path_findings(new: Decision, topics: _TopicIndex, overlapping: set[st
             f"'{new.title}' ({_paths(new)}) may conflict with accepted '{other.title}' ({other.short_id}, {_paths(other)}): "
             + "; ".join(reasons) + f". The scopes do not overlap, but the titles share {', '.join(shared)}. If they "
             f"conflict, run `decigraph link {new.short_id} conflicts_with {other.short_id}` (or supersede); if they "
-            "govern different things, ignore this (it never blocks a merge).", (new.id, other.id)))
+            "govern different things, no action is needed (this warning never blocks a merge).", (new.id, other.id)))
         if len(found) >= CROSS_PATH_MAX_PER_DECISION:
             break
     return found
@@ -439,7 +442,7 @@ def _as_triage(item: CandidateFinding) -> CandidateFinding:
         return item
     return CandidateFinding(
         TRIAGE_CODE, "error",
-        "required_triage is on and this pair is not triaged: " + item.message
+        "required_triage is on, so this pair blocks the merge until it is triaged: " + item.message
         + " Resolve it with a link (conflicts_with, supersedes, or `decigraph link A related_to B -m \"independent: why\"`).",
         item.decision_ids)
 

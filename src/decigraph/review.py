@@ -1248,6 +1248,22 @@ def _quorum_reach_findings(root: Path, base_commit: str, head: str | None, direc
     return found
 
 
+OVERLAP_INFO_PER_FOLDER = 10     # H54: more overlap info lines than this per folder collapse into "and N more"
+
+
+def _overlap_folder(decisions: dict, ids: tuple[str, ...]) -> str:
+    """The first path (or component) two decisions share: the folder their overlap is reported under."""
+    from decigraph.graph.merge import MergeAnalyzer
+    pair = [decisions[i] for i in ids if i in decisions]
+    if len(pair) < 2:
+        return "the same code"
+    paths = sorted(MergeAnalyzer._overlapping_paths(pair[0].scope.paths, pair[1].scope.paths))
+    if paths:
+        return paths[0].rstrip("/") or paths[0]
+    components = sorted(set(pair[0].scope.components) & set(pair[1].scope.components))
+    return f"component {components[0]}" if components else "the same code"
+
+
 GROUP_INFO_AT = 50      # more informational findings of one code than this become one grouped finding
 _GROUPED_INFO = {
     "awaiting_decision": "{n} proposed decisions are waiting for a person to accept or reject them",
@@ -1356,8 +1372,12 @@ def review(root: str | Path, base: str, head: str | None = None, *, directory: s
     report.findings.extend(_policy_violations(policy, new_events, after, before))
     report.findings.extend(_quorum_findings(root, base_commit, directory, policy, before, after, new_events))
     report.findings.extend(_path_violations(policy, new_events, after, before))
-    for warning in policy.config_warnings():
-        report.findings.append(Finding("approvers_empty", "warning", warning, path=f"{directory}/{CONFIG_FILENAME}"))
+    # H54: a weak setting the base already has is not "introduced here"; one that only the head's config has is.
+    head_policy = _parse_policy(_config_text(root, head, directory)) or policy
+    already_weak = set(policy.config_warnings())
+    for warning in dict.fromkeys([*policy.config_warnings(), *head_policy.config_warnings()]):
+        report.findings.append(Finding("approvers_empty", "warning", warning, path=f"{directory}/{CONFIG_FILENAME}",
+                                       new=warning not in already_weak))
     if (before.decisions or before.events) and not after.decisions and not after.events:
         report.findings.append(Finding(
             "decisions_removed", "error",
@@ -1410,11 +1430,22 @@ def review(root: str | Path, base: str, head: str | None = None, *, directory: s
         if identifier not in after.decisions:
             report.changes.append(DecisionChange(decision, "removed", decision.status, None, "not recorded"))
             accepted_at_base = decision.status == "accepted"
+            shown = f"{directory}/decisions/{identifier}.md"
+            if shown in after.unreadable:
+                # H54: the file is still there; it just cannot be parsed, so it is not "deleted".
+                report.findings.append(Finding(
+                    "decision_removed", "error",
+                    f"'{decision.title}' cannot be read as a decision record any more" + (" although it was accepted" if accepted_at_base else "")
+                    + f": {after.unreadable_reasons.get(shown, 'it is not a valid record')}. The file {shown} is still "
+                    "there but does not parse as a decision, so the decision is effectively gone. Restore the file "
+                    "from the base branch (or fix it); never hide a decision by corrupting it.",
+                    (identifier,), shown))
+                continue
             report.findings.append(Finding(
                 "decision_removed", "error",
                 f"'{decision.title}' was deleted" + (" although it was accepted" if accepted_at_base else "")
                 + ". Deprecate or supersede decisions instead so their history is kept.",
-                (identifier,), f"{directory}/decisions/{identifier}.md"))
+                (identifier,), shown))
     report.touched = set(touched)
     report.edges_added = [edge for identifier, edge in after.edges.items() if identifier not in before.edges]
     report.edges_removed = [edge for identifier, edge in before.edges.items() if identifier not in after.edges]
@@ -1461,6 +1492,8 @@ def review(root: str | Path, base: str, head: str | None = None, *, directory: s
                        if item.code == "accepted_decisions_conflict"}
     conflicting = {_pair_key(item.decision_ids) for item in after_analysis.findings
                    if item.code == "accepted_decisions_conflict"}
+    overlap_seen: dict[str, int] = {}
+    overlap_extra: dict[str, tuple[str, ...]] = {}
     for item in after_analysis.findings:
         if item.code == "accepted_decisions_conflict":
             report.findings.append(Finding(item.code, "conflict", item.message, item.decision_ids,
@@ -1468,7 +1501,20 @@ def review(root: str | Path, base: str, head: str | None = None, *, directory: s
         elif (item.code == "accepted_scope_overlap" and set(item.decision_ids) & touched
               and _pair_key(item.decision_ids) not in conflicting):
             # Several decisions governing one file is normal: worth a look, not a warning.
-            report.findings.append(Finding(item.code, "info", item.message, item.decision_ids))
+            folder = _overlap_folder(after.decisions, item.decision_ids)
+            overlap_seen[folder] = overlap_seen.get(folder, 0) + 1
+            if overlap_seen[folder] <= OVERLAP_INFO_PER_FOLDER:
+                report.findings.append(Finding(item.code, "info", item.message, item.decision_ids))
+            else:
+                overlap_extra.setdefault(folder, item.decision_ids[:1])
+    for folder, count_seen in overlap_seen.items():
+        if count_seen > OVERLAP_INFO_PER_FOLDER:
+            more = count_seen - OVERLAP_INFO_PER_FOLDER
+            report.findings.append(Finding(
+                "accepted_scope_overlap", "info",
+                f"and {more} more accepted decisions overlap with the changed ones in {folder} "
+                f"({count_seen} in total; `decigraph validate --overlaps` lists every pair).",
+                overlap_extra[folder], count=more))
 
     for change in report.changes:
         if change.change != "removed" and change.after_status == "proposed":
@@ -1621,7 +1667,8 @@ def to_markdown(report: ReviewReport, *, fail_on: str = "conflicts", max_files: 
         lines += [f"- {_cell(finding.message)}" for finding in unchecked]
         lines += ["", "</details>", ""]
 
-    overlaps = [finding for finding in report.findings if finding.code == "accepted_scope_overlap"]
+    overlaps = [finding for finding in report.findings
+                if finding.code == "accepted_scope_overlap" and len(finding.decision_ids) >= 2]
     if overlaps:
         lines += ["### Accepted decisions that cover the same code", "", "| Changed here | Already covering it |", "|---|---|"]
         for finding in overlaps if show_all else overlaps[:MAX_OVERLAP_ROWS]:

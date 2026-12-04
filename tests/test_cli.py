@@ -86,7 +86,7 @@ def test_list_search_filters_and_links(cli):
     assert "Unlinked." in cli("unlink", api, "depends_on", pg)
     assert "does not exist" in cli("show", "dec_ffffffff", expect=1)
     assert cli.json("show", "dec_ffffffff", expect=1) == {"error": "Decision 'dec_ffffffff' does not exist", "type": "NotFound"}
-    assert "invalid choice" in cli_usage_error(cli, "link", api, "supersedes", pg)
+    assert "invalid choice" in cli_usage_error(cli, "unlink", api, "supersedes", pg)
 
 
 def cli_usage_error(cli, *args):
