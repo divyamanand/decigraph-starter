@@ -10,7 +10,7 @@ from datetime import date, datetime
 from pathlib import Path
 from typing import Any, Callable
 
-from decigraph import __version__, export, gitio, review as review_module, serialize, trace
+from decigraph import __version__, export, gitio, overlap, review as review_module, serialize, trace
 from decigraph.identity import current_actor
 from decigraph.repositories.errors import RepositoryError
 from decigraph.schema import Alternative, Decision, DecisionQuery, Scope
@@ -89,10 +89,12 @@ def decision_row(item: dict) -> str:
     return f"{item['short_id']}  {item['status']:<10}  {item['title']}{flag}"
 
 
-def report_result(args: argparse.Namespace, result, done: str) -> None:
-    data = serialize.result(result)
+def report_result(args: argparse.Namespace, result, done: str, *, extra: dict | None = None,
+                  extra_lines: list[str] | None = None) -> None:
+    data = {**serialize.result(result), **(extra or {})}
     lines = [done if result.event is not None else "Nothing to change."]
     lines += [f"  {decision_row(item)}" for item in data["decisions"]]
+    lines += extra_lines or []
     lines += [f"  warning: {warning['message']}" for warning in data["warnings"]]
     emit(args, data, "\n".join(lines))
 
@@ -166,7 +168,9 @@ def cmd_propose(args: argparse.Namespace) -> None:
     service = open_service(args)
     actor = current_actor(service.repository_root, agent_id=args.as_agent)
     result = service.propose(decision_from_args(args), actor=actor)
-    report_result(args, result, "Proposed.")
+    # Information, not a block: the exit code stays 0 whatever is found.
+    found = service.overlaps_for(result.decisions[0])
+    report_result(args, result, "Proposed.", extra=overlap.to_json(found), extra_lines=overlap.to_lines(found))
 
 
 def cmd_list(args: argparse.Namespace) -> None:
@@ -276,16 +280,25 @@ def cmd_amend(args: argparse.Namespace) -> None:
         fields["alternatives"] = [option.model_dump() for option in parse_alternatives(args.alternative)]
     if args.consequence is not None:
         fields["consequences"] = args.consequence
-    if args.path is not None or args.component is not None or args.tag is not None:
+    extra: dict[str, Any] = {}
+    extra_lines: list[str] = []
+    if args.path is not None or args.add_path or args.component is not None or args.tag is not None:
         current = service.get(args.id).scope
-        fields["scope"] = Scope(paths=current.paths if args.path is None else args.path,
-                                components=current.components if args.component is None else args.component,
+        # --path replaces the whole list; --add-path appends to it (or to what --path gave).
+        base = current.paths if args.path is None else args.path
+        paths = list(dict.fromkeys([*base, *(args.add_path or [])]))
+        fields["scope"] = Scope(paths=paths, components=current.components if args.component is None else args.component,
                                 tags=current.tags if args.tag is None else args.tag)
+        if paths != current.paths:
+            extra["scope_change"] = {"old": current.paths, "new": paths}
+            extra_lines.append(f"  scope paths: {', '.join(current.paths) or '(none)'} -> {', '.join(paths) or '(none)'}"
+                               + ("" if args.add_path else "  (--path replaces the scope; --add-path appends)"))
     if args.review_by is not None:
         fields["review_by"] = date.fromisoformat(args.review_by) if args.review_by else None
     if not fields:
         raise CliError("Nothing to amend: pass at least one field to change")
-    report_result(args, service.amend(args.id, actor=actor, note=args.note or "", **fields), "Amended.")
+    report_result(args, service.amend(args.id, actor=actor, note=args.note or "", **fields), "Amended.",
+                  extra=extra, extra_lines=extra_lines)
 
 
 def cmd_log(args: argparse.Namespace) -> None:
@@ -468,7 +481,8 @@ def cmd_mcp(args: argparse.Namespace) -> None:
         raise CliError(f'The MCP server needs an extra package ({error.name}). Install with: pip install "decigraph-core[mcp]"') from None
     if args.root:
         os.environ["DECIGRAPH_ROOT"] = args.root
-    mcp_server.main()
+    agent = getattr(args, "agent_id", None) or args.as_agent
+    mcp_server.main(["--agent-id", agent] if agent else [])
 
 
 # ------------------------------------------------------------------- parser
@@ -551,6 +565,8 @@ def build_parser() -> argparse.ArgumentParser:
     sub = add("amend", cmd_amend, "Edit a proposal (or the scope and review date of an accepted decision)")
     sub.add_argument("id")
     content_flags(sub, optional_lists=True)
+    sub.add_argument("--add-path", action="append", metavar="PATH",
+                     help="add to the scope paths instead of replacing them (--path replaces)")
     sub.add_argument("--note", "-m")
 
     sub = add("comment", cmd_comment, "Add a remark to a decision's history")
@@ -612,7 +628,8 @@ def build_parser() -> argparse.ArgumentParser:
     sub = add("hook", cmd_hook, "Called by coding-agent hooks; not for direct use")
     sub.add_argument("event", choices=("session-start", "pre-edit"))
 
-    add("mcp", cmd_mcp, "Run the MCP server for coding agents (stdio)")
+    add("mcp", cmd_mcp, "Run the MCP server for coding agents (stdio)").add_argument(
+        "--agent-id", metavar="ID", help="record this agent id on every action (same as --as-agent)")
     return parser
 
 

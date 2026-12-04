@@ -6,6 +6,7 @@ always acts as an agent: it cannot approve, reject, deprecate or confirm.
 """
 from __future__ import annotations
 
+import argparse
 import os
 import re
 from datetime import date
@@ -16,7 +17,7 @@ from fastmcp import Context, FastMCP
 from fastmcp.exceptions import ToolError
 from pydantic import Field, ValidationError
 
-from decigraph import __version__, gitio, review as review_module, serialize, trace
+from decigraph import __version__, gitio, overlap, review as review_module, serialize, trace
 from decigraph.graph.merge import MergeAnalyzer
 from decigraph.identity import git_identity
 from decigraph.repositories.errors import RepositoryError
@@ -64,10 +65,25 @@ def _service() -> DecisionService:
     return DecisionService(root)
 
 
+# Set by --agent-id; wins over the environment and over the name the MCP client announces.
+_AGENT_ID_OPTION: str | None = None
+
+
+def parse_agent_id(argv: list[str] | None = None) -> str | None:
+    """Read --agent-id (alias --as-agent) from the command line and remember it for this server."""
+    global _AGENT_ID_OPTION
+    parser = argparse.ArgumentParser(prog="decigraph-mcp", description="DeciGraph MCP server (stdio)")
+    parser.add_argument("--agent-id", "--as-agent", dest="agent_id", metavar="ID",
+                        help="record this agent id on every action (default: $DECIGRAPH_AGENT_ID, then the client's name)")
+    _AGENT_ID_OPTION = (parser.parse_args(argv).agent_id or "").strip() or None
+    return _AGENT_ID_OPTION
+
+
 def _agent_id(ctx: Context | None) -> str:
-    explicit = os.environ.get("DECIGRAPH_AGENT", "").strip()
-    if explicit:
-        return explicit
+    # Order: --agent-id, DECIGRAPH_AGENT_ID, DECIGRAPH_AGENT (older name), the client's name, "agent".
+    for explicit in (_AGENT_ID_OPTION, os.environ.get("DECIGRAPH_AGENT_ID"), os.environ.get("DECIGRAPH_AGENT")):
+        if explicit and explicit.strip():
+            return explicit.strip()
     name = None
     try:
         params = ctx.session.client_params
@@ -240,10 +256,10 @@ def propose_decision(
                     linked.append({"relation": relation, "target": target})
                 except (ServiceError, RepositoryError) as error:
                     link_errors.append({"relation": relation, "target": target, "error": str(error)})
-        overlapping = [serialize.brief(item.decision)
-                       for path in saved.scope.paths[:5] for item in service.applicable(path)][:5]
+        found = service.overlaps_for(saved)
+        governing = [serialize.brief(item.decision) for item in found.overlaps if item.decision.status == "accepted"][:5]
         return {**serialize.result(result), "linked": linked, "link_errors": link_errors,
-                "accepted_decisions_covering_the_same_paths": overlapping,
+                "accepted_decisions_covering_the_same_paths": governing, **overlap.to_json(found),
                 "next": "A person must accept this with 'decigraph accept " + saved.short_id
                         + "' unless the project lets agents accept."}
     return _guard(run)
@@ -388,7 +404,8 @@ def comment_on_decision(ctx: Context, id: str, text: str) -> dict[str, Any]:
     return _guard(run)
 
 
-def main() -> None:
+def main(argv: list[str] | None = None) -> None:
+    parse_agent_id(argv)
     mcp.run(show_banner=False)
 
 

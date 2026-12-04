@@ -9,7 +9,7 @@ from typing import Any, Callable, Iterable
 
 from pydantic import ValidationError
 
-from decigraph import paths as scope_paths
+from decigraph import overlap, paths as scope_paths
 from decigraph.graph.builder import GraphBuilder
 from decigraph.graph.models import Edge
 from decigraph.graph.relationships import RelationType, relationship_spec
@@ -220,8 +220,17 @@ class DecisionService:
 
         with self._lock:
             before = self._begin("amend", actor)
-            had_approvals = len(self._require(before[0], decision_id).approvals)
+            existing = self._require(before[0], decision_id)
+            had_approvals, before_scope = len(existing.approvals), existing.scope
             result = self._change_decision("amend", decision_id, actor, expected_revision, changes, note)
+            if "scope" in fields and result.event is not None:
+                lost = overlap.lost_paths(before_scope.paths, result.decisions[0].scope.paths)
+                if lost:
+                    result.warnings.append(ValidationIssue(
+                        "scope_narrowed", "warning",
+                        "The new scope no longer covers: " + ", ".join(lost)
+                        + ". Use --add-path to keep the old paths",
+                        (result.decisions[0].id,)))
             if had_approvals and not result.decisions[0].approvals:
                 result.warnings.append(ValidationIssue(
                     "approvals_reset", "warning",
@@ -433,6 +442,12 @@ class DecisionService:
         """The full ID for a full ID or a unique prefix of one (with or without dec_)."""
         return self.get(reference).id
 
+    def overlaps_for(self, decision: Decision) -> overlap.OverlapReport:
+        """Other accepted/proposed decisions sharing this decision's scope, and likely duplicates of its title."""
+        decisions, _ = self._load()
+        return overlap.find_overlaps(decisions, decision.scope.paths, decision.title,
+                                     components=decision.scope.components, exclude_id=decision.id)
+
     def policy(self) -> DecisionPolicy:
         return DecisionPolicy.load(self.base_dir)
 
@@ -444,6 +459,12 @@ class DecisionService:
         """
         decisions, edges = self._load()
         report = self._validator.validate(decisions, edges)
+        for duplicate, twin in overlap.duplicate_pairs(decisions):
+            report.issues.append(ValidationIssue(
+                "duplicate_decision", "warning",
+                f"Decision '{duplicate.title}' ({duplicate.short_id}) has the same title as accepted decision "
+                f"{twin.short_id} and an overlapping scope; consider supersede or comment",
+                (duplicate.id, twin.id)))
         if check_files:
             report.issues.extend(self._freshness_issues(decisions, self._clock().date()))
             report.issues.sort(key=lambda item: (item.severity, item.code, item.edge_id or "", item.decision_ids))
