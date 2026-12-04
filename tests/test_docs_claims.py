@@ -278,6 +278,27 @@ def squash_trick(repo):
     return observe(repo)
 
 
+def coauthor_trailer(repo):
+    """Asha commits an event written for Cara and names Cara in a Co-authored-by trailer (free text)."""
+    service, _, proposed = start(repo, config="identities:\n  asha@example.com: asha-r\n  cara@example.com: cara-c\n")
+    service.comment(proposed.id, actor=CARA, text="forged for cara")
+    commit(repo, "pair work\n\nCo-authored-by: Cara Diaz <cara@example.com>")
+    return observe(repo)
+
+
+def signer_mismatch(repo, monkeypatch):
+    """Ben's key signs a commit authored by Asha; the base maps each key to its owner."""
+    from decigraph import authorship
+    config = ("require_signed_commits: true\nsigning_keys:\n  asha@example.com: [AAAA1111AAAA1111]\n"
+              "  ben@example.com: [BBBB2222BBBB2222]\n")
+    service, _, proposed = start(repo, config=config)
+    service.comment(proposed.id, actor=ASHA, text="mine")
+    commit(repo, "signed with ben's key")
+    monkeypatch.setattr(authorship, "_signature_status", lambda root, sha: "G")
+    monkeypatch.setattr(authorship, "_signature_identity", lambda root, sha: {"bbbb2222bbbb2222"})
+    return observe(repo)
+
+
 def second_agent_id(repo):
     """Agent `a` proposes, agent `b` (same Git user) accepts; allow_self_approval is false on the base."""
     config = "allow_self_approval: false\nallow_agent_accept: true\n"
@@ -344,6 +365,8 @@ SCENARIOS = {
     "conflict-link-removal": conflict_link_removal,
     "schema-10-injection": schema_10_injection,
     "squash-trick": squash_trick,
+    "coauthor-trailer": coauthor_trailer,
+    "signer-mismatch": signer_mismatch,
     "second-agent-id": second_agent_id,
     "base-config-invalid": base_config_invalid,
     "workflow-edit": workflow_edit,

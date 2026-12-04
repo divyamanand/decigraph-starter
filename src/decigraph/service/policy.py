@@ -126,6 +126,30 @@ class DecisionPolicy(StrictModel):
     author_aliases: dict[StrictStr, StrictStr] = Field(default_factory=dict)
     trusted_committers: list[StrictStr] = Field(default_factory=list)
     require_signed_commits: StrictBool = False
+    # signing_keys: person e-mail -> the key fingerprints / key ids / signer e-mails whose good signature speaks for
+    # that person. With require_signed_commits the signer of a commit must be one of its author's keys
+    # (signer_mismatch); a good signature by a person's key also vouches for that person's events in anyone's commit.
+    signing_keys: dict[StrictStr, list[StrictStr]] = Field(default_factory=dict)
+
+    @field_validator("signing_keys", mode="before")
+    @classmethod
+    def _normalise_signing_keys(cls, value):
+        if not isinstance(value, dict):
+            raise ValueError("signing_keys must map person e-mail addresses to lists of key fingerprints or signer e-mails")
+        result: dict[str, list[str]] = {}
+        for email, keys in value.items():
+            if isinstance(keys, str):
+                keys = [keys]
+            if not isinstance(email, str) or not isinstance(keys, list) or not all(isinstance(k, str) for k in keys):
+                raise ValueError("signing_keys must map person e-mail addresses to lists of key fingerprints or signer e-mails")
+            person = email.strip().lower()
+            if not _EMAIL.match(person):
+                raise ValueError(f"signing_keys: {email!r} must be an e-mail address")
+            cleaned = [k.strip().lower().replace(" ", "") for k in keys if k.strip()]
+            if not cleaned:
+                raise ValueError(f"signing_keys: {email!r} lists no keys")
+            result[person] = list(dict.fromkeys(cleaned))
+        return result
 
     @field_validator("author_aliases", mode="before")
     @classmethod
@@ -172,6 +196,15 @@ class DecisionPolicy(StrictModel):
         person = person.strip().lower()
         return (person in self.identities or person in self.author_aliases
                 or person in self.author_aliases.values())
+
+    def is_alias_mapped(self, person: str) -> bool:
+        """Does author_aliases name this person (as an author address or as the person it maps to)?"""
+        person = person.strip().lower()
+        return person in self.author_aliases or person in self.author_aliases.values()
+
+    def keys_for(self, persons) -> set[str]:
+        """Every signing key listed for any of these person e-mails."""
+        return {key for person in persons for key in self.signing_keys.get(person, ())}
 
     def is_trusted_committer(self, email: str | None) -> bool:
         return (email or "").strip().lower() in self.trusted_committers
@@ -276,6 +309,12 @@ class DecisionPolicy(StrictModel):
                 found.append((False, f"component_paths entry for {key} removed"))
             elif new_map[key] != places:
                 found.append((False, f"component_paths for {key} changed"))
+        for person, keys in self.signing_keys.items():
+            kept = new.signing_keys.get(person)
+            if kept is None:
+                found.append((False, f"signing_keys for {person} removed"))
+            elif set(keys) - set(kept):
+                found.append((False, f"signing_keys for {person} lost " + ", ".join(sorted(set(keys) - set(kept)))))
         if self.lead_approvers:
             if not new.lead_approvers:
                 found.append((False, "lead_approvers emptied"))
@@ -310,6 +349,10 @@ class DecisionPolicy(StrictModel):
             added = sorted(key for key, value in new_map.items() if old_map.get(key) != value)
             if added:
                 found.append(f"{attribute} added or changed for " + ", ".join(added))
+        for person, keys in new.signing_keys.items():
+            added_keys = sorted(set(keys) - set(self.signing_keys.get(person, ())))
+            if added_keys:
+                found.append(f"signing_keys for {person} widened by " + ", ".join(added_keys))
         added_trusted = sorted(set(new.trusted_committers) - set(self.trusted_committers))
         if added_trusted:
             found.append("trusted_committers widened by " + ", ".join(added_trusted))

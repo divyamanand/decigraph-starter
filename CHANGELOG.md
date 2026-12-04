@@ -9,6 +9,12 @@ change is defined in [docs/semver-policy.md](docs/semver-policy.md).
 ## [Unreleased]
 
 ### Added
+- Authorship (breaking for squash/pair workflows): `review` judges every new journal event on its own. An event by a
+  person other than the commit author is an `actor_commit_mismatch` error, even when all people are mapped, unless the
+  commit is by a `trusted_committers` entry, `verify_approvals` confirmed that person's GitHub approval, or the commit is
+  signed by that person's key. New `signing_keys` policy setting and `signer_mismatch` error; `Co-authored-by:` trailers
+  vouch only for people named in `author_aliases`; a new schema-1.0 event that is the newest of its decision is an error;
+  `review --base X` without `--head` also attributes the commits base..HEAD; info `actor_unchecked` is shown in the PR comment.
 - `decigraph migrate` appends a journaled `migrate` event per rewritten file; `review` reports a pure schema migration
   as info (`schema_migrated`) and a migrate event over changed content as `migrate_not_pure`. MCP `search_decisions`
   returns `total` and `truncated` and accepts `limit` up to 1000.

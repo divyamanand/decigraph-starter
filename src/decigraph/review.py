@@ -892,7 +892,7 @@ def review(root: str | Path, base: str, head: str | None = None, *, directory: s
             "or token, so approvals were not checked against GitHub. Run it on a pull_request event (the Action "
             "does) or pass --github-repo, --pr and GITHUB_TOKEN. Approvals are not trusted until they are verified."))
     report.findings.extend(authorship.findings_for(
-        root, base_commit, head, directory, policy, before.hashed_events(), new_hashed))
+        root, base_commit, head, directory, policy, before.hashed_events(), new_hashed, platform=platform))
     if policy.verify_approvals and platform is not None:
         from decigraph import approvals_check
         report.findings.extend(approvals_check.verify_change(
@@ -1072,6 +1072,13 @@ def to_markdown(report: ReviewReport, *, fail_on: str = "conflicts", max_files: 
                   "(already on the base branch, not caused by this change)</summary>", ""]
         lines += [f"- {finding.level}: {_cell(finding.message if finding.level != 'conflict' else _conflict_text(report, finding))}"
                   for finding in existing]
+        lines += ["", "</details>", ""]
+
+    unchecked = [finding for finding in report.findings if finding.code == "actor_unchecked" and finding.level == "info"]
+    if unchecked:
+        lines += [f"<details><summary>{len(unchecked)} actor check{'s' * (len(unchecked) != 1)} "
+                  "could not be completed (informational)</summary>", ""]
+        lines += [f"- {_cell(finding.message)}" for finding in unchecked]
         lines += ["", "</details>", ""]
 
     overlaps = [finding for finding in report.findings if finding.code == "accepted_scope_overlap"]

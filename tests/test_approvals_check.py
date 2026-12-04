@@ -22,9 +22,14 @@ def config(quorum=1, self_approval="true", identities=IDENTITIES, verify="true")
             f"verify_approvals: {verify}\n{identities}")
 
 
-def commit(repo, message="change"):
+def commit(repo, message="change", actor=None):
+    """Commit as the person behind ``actor`` (every person's events go in their own commit)."""
     git(repo, "add", "-A")
-    git(repo, "commit", "-q", "--allow-empty", "-m", message)
+    who = None
+    if actor is not None:
+        email = actor.id if actor.kind == "human" else actor.on_behalf_of
+        who = (email.split("@")[0], email)
+    git(repo, "commit", "-q", "--allow-empty", "-m", message, author=who)
 
 
 def write_config(repo, text):
@@ -66,10 +71,11 @@ def check(repo, stub, reviews=None, **kwargs):
 
 def accepted_by(repo, *actors, proposer=CARA):
     d = propose(repo, proposer)
+    commit(repo, "propose", proposer)
     service = DecisionService(repo)
     for actor in actors:
         service.approve(d.id, actor=actor)
-    commit(repo)
+        commit(repo, "approve", actor)
     return d
 
 

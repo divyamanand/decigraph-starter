@@ -14,9 +14,9 @@ CARA = Actor.human("cara@example.com", name="Cara Diaz")
 BOT = Actor.agent("bot", on_behalf_of="ben@example.com")
 
 
-def commit(repo, message="change"):
+def commit(repo, message="change", who=None):
     git(repo, "add", "-A")
-    git(repo, "commit", "-q", "--allow-empty", "-m", message)
+    git(repo, "commit", "-q", "--allow-empty", "-m", message, author=(who.split("@")[0], who) if who else None)
 
 
 def found(report, code):
@@ -177,9 +177,11 @@ def test_text_change_after_approval_invalidates_it_in_review_and_verify(git_repo
 def test_real_amend_drops_approvals_so_there_is_nothing_to_invalidate(git_repo):
     service, d = two_approval_project(git_repo)
     service.amend(d.id, actor=ASHA, title="Adopt gRPC")
+    commit(git_repo, "amend", "asha@example.com")
     service.approve(d.id, actor=BEN)
+    commit(git_repo, "ben", "ben@example.com")
     service.approve(d.id, actor=CARA)
-    commit(git_repo)
+    commit(git_repo, "cara", "cara@example.com")
     report = review.review(git_repo, "main", "HEAD")
     assert not found(report, "approval_content_changed") and not [f for f in report.findings if f.level == "error"]
     assert review.verify_worktree(git_repo).ok

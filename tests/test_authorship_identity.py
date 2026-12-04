@@ -77,8 +77,8 @@ def test_mailmap_is_respected(git_repo):
     assert found(review.review(git_repo, "main", "HEAD"), *AUTH) == []
 
 
-def test_co_authored_by_trailer_vouches_for_that_person(git_repo):
-    service, pg = make_project(git_repo)
+def test_co_authored_by_trailer_vouches_for_an_aliased_person(git_repo):
+    service, pg = make_project(git_repo, "author_aliases:\n  12+ben@users.noreply.github.com: ben@example.com\n")
     service.comment(pg.id, actor=BEN, text="pair work")
     commit(git_repo, "pair\n\nCo-authored-by: Ben Okoro <ben@example.com>", author=MALLORY)
     assert found(review.review(git_repo, "main", "HEAD"), *AUTH) == []
@@ -103,16 +103,16 @@ def test_squash_with_many_events_is_one_finding_not_a_flood(git_repo):
     for i in range(6):
         service.comment(pg.id, actor=ASHA if i % 2 else BEN, text=f"n{i}")
     commit(git_repo, "squash", author=("Sam", "sam@example.com"))
-    assert found(review.review(git_repo, "main", "HEAD"), *AUTH) == [("actor_unchecked", "warning")]
+    assert found(review.review(git_repo, "main", "HEAD"), *AUTH) == [("actor_commit_mismatch", "error")]
 
 
-def test_squash_is_info_when_every_person_is_mapped(git_repo):
+def test_squash_is_still_an_error_when_every_person_is_mapped(git_repo):
     service, pg = make_project(
         git_repo, "identities:\n  asha@example.com: asha-r\n  ben@example.com: ben-o\n")
     for i in range(4):
         service.comment(pg.id, actor=ASHA if i % 2 else BEN, text=f"n{i}")
     commit(git_repo, "squash", author=("Sam", "sam@example.com"))
-    assert found(review.review(git_repo, "main", "HEAD"), *AUTH) == [("actor_unchecked", "info")]
+    assert found(review.review(git_repo, "main", "HEAD"), *AUTH) == [("actor_commit_mismatch", "error")]
 
 
 def test_require_signed_commits_rejects_unsigned_commits(git_repo):
