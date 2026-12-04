@@ -10,7 +10,10 @@ from datetime import date, datetime
 from pathlib import Path
 from typing import Any, Callable
 
+from pydantic import ValidationError
+
 from decigraph import __version__, export, gitio, overlap, review as review_module, serialize, trace
+from decigraph.diagnose import describe_validation_error
 from decigraph.identity import current_actor
 from decigraph.repositories.errors import RepositoryError
 from decigraph.schema import Alternative, Decision, DecisionQuery, Scope
@@ -89,6 +92,14 @@ def emit(args: argparse.Namespace, data: Any, text: str) -> None:
         print(json.dumps(data, ensure_ascii=False, indent=2))
     elif text:
         print(text)
+
+
+def same_author(proposed_by: str | None, wanted: str) -> bool:
+    """Match "agent:bot1" exactly, or just "bot1" / an e-mail address without the kind prefix."""
+    if not proposed_by:
+        return False
+    have, want = proposed_by.lower(), wanted.strip().lower()
+    return have == want or have.split(":", 1)[-1] == want
 
 
 def decision_row(item: dict) -> str:
@@ -182,9 +193,14 @@ def cmd_propose(args: argparse.Namespace) -> None:
 
 def cmd_list(args: argparse.Namespace) -> None:
     service = open_service(args)
+    by = getattr(args, "by", None)
+    # Filtering by author happens after the search, so the limit must not cut the candidates first.
     query = DecisionQuery(statuses=set(args.status) if args.status else None, tags=args.tag or [],
-                          component=args.component, path=args.path, limit=args.limit)
-    found = [serialize.brief(decision) for decision in service.search(getattr(args, "text", None), query)]
+                          component=args.component, path=args.path, limit=1_000 if by else args.limit)
+    matches = service.search(getattr(args, "text", None), query)
+    if by:
+        matches = [decision for decision in matches if same_author(decision.proposed_by, by)][:args.limit]
+    found = [serialize.brief(decision) for decision in matches]
     emit(args, {"decisions": found}, "\n".join(decision_row(item) for item in found) or "No decisions match.")
 
 
@@ -371,12 +387,28 @@ def cmd_validate(args: argparse.Namespace) -> None:
     conflicts = [item for item in findings if item.code == "accepted_decisions_conflict"]
     overlaps = [item for item in findings if item.code == "accepted_scope_overlap"]
     shown = [*report.issues, *conflicts, *(overlaps if args.overlaps else [])]
-    data = {"valid": report.is_valid, "issues": [serialize.issue(item) for item in shown]}
+    tally = {level: sum(1 for item in shown if item.severity == level) for level in ("error", "warning", "info")}
+    counts = {"errors": tally["error"], "warnings": tally["warning"], "notes": tally["info"]}
+    data = {"valid": report.is_valid, "issues": [serialize.issue(item) for item in shown], "counts": counts}
     lines = [f"{item.severity:<8} {item.code}: {item.message}" for item in shown]
     lines.append("The decision graph is valid." if report.is_valid else "The decision graph has errors.")
+    lines.append(f"{counts['errors']} error{'s' * (counts['errors'] != 1)}, "
+                 f"{counts['warnings']} warning{'s' * (counts['warnings'] != 1)}, "
+                 f"{counts['notes']} note{'s' * (counts['notes'] != 1)}")
     emit(args, data, "\n".join(lines))
-    if not report.is_valid or (args.strict and shown):
+    if not report.is_valid or (args.strict and any(item.severity != "info" for item in shown)):
         raise SystemExit(1)
+
+
+GROUP_CAP = 10
+
+
+def group_by_author(decisions: list[Decision]) -> dict[str, list[Decision]]:
+    """Humans first, then each agent, each group in the order given."""
+    groups: dict[str, list[Decision]] = {}
+    for decision in decisions:
+        groups.setdefault(decision.proposed_by or "unknown", []).append(decision)
+    return dict(sorted(groups.items(), key=lambda item: (item[0].startswith("agent:"), item[0])))
 
 
 def cmd_status(args: argparse.Namespace) -> None:
@@ -399,12 +431,14 @@ def cmd_status(args: argparse.Namespace) -> None:
     conflicts = [item for item in MergeAnalyzer().analyze(decisions, edges).findings
                  if item.code == "accepted_decisions_conflict"]
     problems = [*[item for item in report.issues if item.code != "unconfirmed_agent_decision"], *conflicts]
+    groups = group_by_author(proposed)
     data = {
         "you": me.label() if me else None,
         "counts": counts,
         "required_approvals": policy.required_approvals,
         "awaiting_your_approval": [serialize.brief(decision) for decision in waiting_for_me],
         "proposed": [serialize.brief(decision) for decision in proposed],
+        "proposed_by_author": {author: len(group) for author, group in groups.items()},
         "awaiting_human_confirmation": [serialize.brief(decision) for decision in unconfirmed],
         "problems": [serialize.issue(item) for item in problems],
     }
@@ -413,11 +447,21 @@ def cmd_status(args: argparse.Namespace) -> None:
     def proposal_row(decision: Decision) -> str:
         return f"  {decision_row(serialize.brief(decision))}  ({len(decision.approvals)} of {policy.required_approvals} approvals)"
 
+    def grouped(heading: str, items: list[Decision]) -> list[str]:
+        out = ["", heading]
+        for author, group in group_by_author(items).items():
+            out.append(f" {author} ({len(group)})")
+            out += [proposal_row(d) for d in group[:GROUP_CAP]]
+            if len(group) > GROUP_CAP:
+                out.append(f"  ... and {len(group) - GROUP_CAP} more "
+                           f"(use `decigraph list --status proposed --by {author}`)")
+        return out
+
     if waiting_for_me:
-        lines += ["", "Waiting for your approval:"] + [proposal_row(d) for d in waiting_for_me]
+        lines += grouped("Waiting for your approval:", waiting_for_me)
     others = [decision for decision in proposed if decision not in waiting_for_me]
     if others:
-        lines += ["", "Waiting for other people:"] + [proposal_row(d) for d in others]
+        lines += grouped("Waiting for other people:", others)
     if unconfirmed:
         lines += ["", "Accepted by an agent, not confirmed by a person:"]
         lines += [f"  {decision_row(serialize.brief(d))}" for d in unconfirmed]
@@ -558,6 +602,7 @@ def build_parser() -> argparse.ArgumentParser:
         sub.add_argument("--path")
         sub.add_argument("--component")
         sub.add_argument("--tag", action="append")
+        sub.add_argument("--by", metavar="ACTOR", help="only decisions proposed by this actor (agent:bot1, bot1 or an e-mail)")
         sub.add_argument("--limit", type=int, default=100)
 
     add("show", cmd_show, "Show one decision with its people, links and history").add_argument("id")
@@ -672,7 +717,8 @@ def main(argv: list[str] | None = None) -> int:
     except SystemExit as stop:
         return int(stop.code or 0)
     except (CliError, ServiceError, RepositoryError, gitio.GitError, ValueError) as error:
-        message = str(error).strip() or error.__class__.__name__
+        message = (describe_validation_error(error) if isinstance(error, ValidationError)
+                   else str(error).strip() or error.__class__.__name__)
         if getattr(args, "json", False):
             print(json.dumps({"error": message, "type": error.__class__.__name__}))
         else:

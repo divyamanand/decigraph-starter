@@ -45,6 +45,8 @@ class IdentityError(ServiceError):
 class RepositoryUnreadable(ServiceError):
     """One or more record files cannot be parsed; they must be fixed first."""
 
-    def __init__(self, paths: list[Path]) -> None:
+    def __init__(self, paths: list[Path], reasons: dict[Path, str] | None = None) -> None:
         self.paths = list(paths)
-        super().__init__("Cannot read: " + ", ".join(str(path) for path in self.paths))
+        self.reasons = dict(reasons or {})
+        super().__init__("Cannot read: " + ", ".join(
+            f"{path} ({self.reasons[path]})" if path in self.reasons else str(path) for path in self.paths))
