@@ -10,7 +10,7 @@ import json
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from decigraph import authorship, candidates, correction, gitio, index_cache, layout, verify
+from decigraph import authorship, candidates, correction, gitio, index_cache, journal_witness, layout, meta_files, verify
 from decigraph.integrity import content_hash
 from decigraph.diagnose import unreadable_reason
 from decigraph import paths as scope_paths
@@ -190,10 +190,12 @@ def verify_worktree(root: str | Path, directory: str = ".decisions") -> verify.V
     titles = {identifier: decision.title for identifier, decision in state.decisions.items()}
     from decigraph import quorum
     from decigraph.service.policy import DecisionPolicy
+    config_problem = None
     try:
         policy = DecisionPolicy.load(Path(root) / directory)
-    except Exception:
+    except Exception as error:
         policy = DecisionPolicy()
+        config_problem = f"{directory}/{CONFIG_FILENAME} cannot be used: {error}"
     result = verify.verify_history(state.hashed_events(), state.decision_hashes, titles, state.unreadable,
                                    sorted(state.stray), policy.clock_skew)
     result.issues.extend(verify.approval_issues(state.decisions))
@@ -201,6 +203,18 @@ def verify_worktree(root: str | Path, directory: str = ".decisions") -> verify.V
     result.issues.extend(quorum.check_accepted(
         state.decisions, state.events, policy, required_at=quorum.required_history(root, directory)).issues)
     result.issues.extend(verify.edge_issues(state.edges, state.edge_hashes, state.hashed_events(), titles))
+    if config_problem:
+        result.issues.append(verify.Issue("policy_invalid", "error", config_problem, path=f"{directory}/{CONFIG_FILENAME}"))
+    hidden = meta_files.hidden_record_kinds(root, directory)
+    if hidden:
+        result.issues.append(verify.Issue("decision_meta_file_changed", "error", meta_files.hidden_message(hidden, directory),
+                                          path=f"{directory}/.gitignore"))
+    for name in journal_witness.edited(root, Path(root) / directory / "journal"):
+        result.issues.append(verify.Issue(
+            "journal_event_edited", "error",
+            f"Journal event {name} was edited after this clone wrote it (its content hash differs from the one "
+            "recorded when it was written). Journal events are append-only; restore the file from Git.",
+            path=f"{directory}/journal/{name}"))
     return result
 
 
@@ -509,11 +523,26 @@ def _quorum_findings(root: Path, base_commit: str, directory: str, policy: Decis
     return [Finding(issue.code, issue.level, issue.message, issue.decision_ids) for issue in result.issues]
 
 
+def _amend_kind(event: JournalEvent, decision_id: str) -> str | None:
+    """'proposal' for an amend of a proposed decision (it drops approvals), 'accepted' for a rescope, else None."""
+    if event.action != "amend":
+        return None
+    change = next((c for c in event.changes if c.kind == "decision" and c.record_id == decision_id), None)
+    if change is None:
+        return None
+    return {"proposed": "proposal", "accepted": "accepted"}.get(change.before_status or "")
+
+
 def _path_violations(policy: DecisionPolicy, events: list[JournalEvent], after: State, before: State) -> list[Finding]:
     """Replay every deciding event of this change against the BASE path_approvers (and component mapping).
 
     A decision is judged by the union of its scope on the base and at the head, so moving it out of a governed
     path does not hide it. Re-scoping an accepted decision (amend) is a deciding action too.
+
+    An approval is judged by the scope in force when it was given (H46): widening the scope later does not turn an
+    earlier valid approval into a violation (the widening is itself judged as a rescope against the wider scope,
+    so whoever widens must be listed for the new paths), and an approval that a later amend of the proposal
+    dropped no longer counts, so it is not replayed at all.
     """
     if not policy.path_approvers:
         return []
@@ -528,7 +557,22 @@ def _path_violations(policy: DecisionPolicy, events: list[JournalEvent], after: 
             merged = union_scope(merged, other)
         return merged
 
-    for event in events:
+    def scope_at(position: int, event: JournalEvent, decision_id: str):
+        """The scope to judge a deciding event by; None means the approval no longer stands (skip it)."""
+        later = [_amend_kind(item, decision_id) for item in events[position + 1:] if decision_id in item.decision_ids]
+        earlier = [item for item in events[:position] if decision_id in item.decision_ids and item.action == "amend"]
+        decision = after.decisions.get(decision_id)
+        if "proposal" in later and decision is not None and event.action in ("approve", "accept"):
+            standing = any(signoff.by.lower() == event.actor.label().lower() and signoff.at == event.timestamp
+                           for signoff in decision.approvals)
+            if not standing:
+                return None
+        base = before.decisions.get(decision_id)
+        if "accepted" in later and base is not None and not earlier:
+            return base.scope                      # given before the scope was widened: judged by the scope it saw
+        return scope_of(decision_id)
+
+    for position, event in enumerate(events):
         action = event.action
         for decision_id in event.decision_ids:
             scope = scope_of(decision_id)
@@ -537,12 +581,16 @@ def _path_violations(policy: DecisionPolicy, events: list[JournalEvent], after: 
             if action == "amend":
                 previous = before.decisions.get(decision_id)
                 current = after.decisions.get(decision_id)
-                if previous is None or previous.status != "accepted" or current is None \
-                        or previous.scope == current.scope:
+                if _amend_kind(event, decision_id) != "accepted" or current is None:
+                    continue                       # amending a proposal is open to everyone
+                if previous is not None and previous.status == "accepted" and previous.scope == current.scope:
                     continue
                 action_name = "rescope"
             elif action in _CHECKED_ACTIONS:
                 action_name = action
+                scope = scope_at(position, event, decision_id)
+                if scope is None:
+                    continue
             else:
                 continue
             try:
@@ -556,6 +604,36 @@ def _path_violations(policy: DecisionPolicy, events: list[JournalEvent], after: 
                     "policy_violation", "error",
                     f"'{title}': {reason} (rules from the base branch's {CONFIG_FILENAME})", (decision_id,)))
     return list(found.values())
+
+
+def _meta_text(root: Path, ref: str | None, directory: str, name: str) -> str | None:
+    directory = directory.strip("/")
+    try:
+        if ref is None:
+            return (Path(root) / directory / name).read_text(encoding="utf-8")
+        top = gitio.run(root, "rev-parse", "--show-prefix").strip() + directory + "/"
+        return gitio.run(root, "show", f"{ref}:{top}{name}")
+    except (OSError, UnicodeDecodeError, gitio.GitError):
+        return None
+
+
+def _meta_file_findings(root: Path, base_commit: str, head: str | None, directory: str) -> list[Finding]:
+    """H44: .decisions/.gitignore and .gitattributes decide what Git stores and merges; they must stay as init writes them."""
+    findings = []
+    for name in (".gitignore", ".gitattributes"):
+        before, after = _meta_text(root, base_commit, directory, name), _meta_text(root, head, directory, name)
+        if before == after or meta_files.is_canonical(name, after):
+            continue
+        what = "was deleted" if after is None else "no longer holds the rules `decigraph init` writes"
+        effect = ("an ignore rule can hide journal, decision or edge files so new records never reach the pull request"
+                  if name == ".gitignore" else
+                  "it controls line endings and the DeciGraph merge driver for decision and edge files")
+        findings.append(Finding(
+            "decision_meta_file_changed", "error",
+            f"{directory}/{name} {what}: {effect}. Restore it (run `decigraph doctor --fix`, or copy what `decigraph "
+            "init` writes) in this change, or have a CODEOWNER of .decisions/ review the change and land it on its own.",
+            path=f"{directory}/{name}"))
+    return findings
 
 
 def _journal_findings(root: Path, base_commit: str, head: str | None, directory: str) -> list[Finding]:
@@ -1129,6 +1207,7 @@ def review(root: str | Path, base: str, head: str | None = None, *, directory: s
     policy, policy_findings = _policy_findings(root, base_commit, head, directory, platform)
     report.findings.extend(policy_findings)
     report.findings.extend(_journal_findings(root, base_commit, head, directory))
+    report.findings.extend(_meta_file_findings(root, base_commit, head, directory))
     report.findings.extend(_quorum_reach_findings(root, base_commit, head, directory, policy, after))
     for issue in verify.check_chain(before.hashed_events(), new_hashed, policy.clock_skew):
         title = report.titles.get(issue.decision_ids[0], issue.decision_ids[0])
@@ -1323,6 +1402,9 @@ def to_markdown(report: ReviewReport, *, fail_on: str = "conflicts", max_files: 
     if report.shallow:
         lines += ["History here is shallow, so the comparison is against the tip of the base branch. "
                   "Fetch full history (fetch-depth: 0) for exact results.", ""]
+    if any(finding.code == "verification_skipped_local" for finding in report.findings):
+        lines += ["**Not checked here:** approvals against GitHub reviews (`verify_approvals` is on, and a local run has "
+                  "no pull request or token). CI checks them and fails the pull request when they are missing.", ""]
     body_start = len(lines)
 
     existing = [finding for finding in report.findings

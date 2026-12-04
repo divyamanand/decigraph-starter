@@ -450,6 +450,15 @@ def correct_wording_only(repo):
     return observe(repo)
 
 
+def meta_file_edit(repo):
+    """The pull request adds an ignore rule that hides every new journal event from Git."""
+    start(repo)
+    ignore = repo / ".decisions" / ".gitignore"
+    ignore.write_text(ignore.read_text(encoding="utf-8") + "journal/*.json\n", encoding="utf-8")
+    commit(repo)
+    return observe(repo)
+
+
 def triage_bulk_waiver(repo):
     """Asha proposes and accepts two conflicting decisions; Cara waives both pairs in one bulk waiver."""
     service, accepted, _ = start(repo, config="required_triage: true\n")
@@ -459,6 +468,38 @@ def triage_bulk_waiver(repo):
         service.accept(other.id, actor=ASHA)
         ids.append(other.id)
     service.waive_candidate_pairs(ids, actor=CARA, note="independent: legacy import")
+    commit(repo)
+    return observe(repo)
+
+
+def config_duplicate_key(repo):
+    """The pull request writes required_approvals twice (YAML would let the last one win silently)."""
+    start(repo, config="required_approvals: 2\n")
+    (repo / ".decisions" / "config.yaml").write_text("required_approvals: 2\nrequired_approvals: 1\n", encoding="utf-8")
+    commit(repo)
+    return observe(repo)
+
+
+def journal_newest_edit(repo):
+    """The newest event of a decision is edited in place on the clone that wrote it (nothing later points at it)."""
+    start(repo)
+    victim = journal_files(repo)[-1]
+    data = json.loads(victim.read_text(encoding="utf-8"))
+    data["note"] = "edited afterwards"
+    victim.write_text(json.dumps(data, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    commit(repo)
+    return observe(repo)
+
+
+def path_case_escape(repo):
+    """Asha accepts a decision scoped Services/Billing while the rule is written services/billing."""
+    rules = "path_approvers:\n  - path: services/billing/**\n    approvers: [cara@example.com]\n"
+    service, _, proposed = start(repo, config=rules)
+    config = repo / ".decisions" / "config.yaml"
+    config.write_text("", encoding="utf-8")                     # forged locally, restored before the commit
+    service.amend(proposed.id, actor=ASHA, scope=Scope(paths=["Services/Billing/**"]))
+    service.accept(proposed.id, actor=ASHA)
+    config.write_text(rules, encoding="utf-8")
     commit(repo)
     return observe(repo)
 
@@ -497,6 +538,10 @@ SCENARIOS = {
     "correct-one-approver": correct_one_approver,
     "edge-hand-added": edge_hand_added,
     "triage-self-waiver": triage_self_waiver,
+    "meta-file-edit": meta_file_edit,
+    "config-duplicate-key": config_duplicate_key,
+    "journal-newest-edit": journal_newest_edit,
+    "path-case-escape": path_case_escape,
 }
 
 

@@ -102,3 +102,7 @@ class UnitOfWork:
             _remove_quietly(backup)
         if self._bulk and hasattr(os, "sync"):
             os.sync()
+        events = [target for target in self._writes if target.parent.name == "journal" and target.suffix == ".json"]
+        if events:
+            from decigraph import journal_witness
+            journal_witness.record(events[0].parent.parent.parent, events)

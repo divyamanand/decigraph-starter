@@ -88,6 +88,8 @@ def test_legacy_events_are_unverified_not_failures(repo, capsys):
         for change in data["changes"]:
             change.pop("after_hash", None)
         path.write_text(json.dumps(data, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    from decigraph import journal_witness
+    journal_witness.forget(repo)       # the rewrite above stands in for a migration; the old witness no longer applies
     code, data = verify_json(capsys)
     assert code == 0 and data["ok"]
     assert data["events_unverified"] == data["events"] > 0 and data["records_verified"] == 0

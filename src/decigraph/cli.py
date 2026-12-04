@@ -12,7 +12,7 @@ from typing import Any, Callable
 
 from pydantic import ValidationError
 
-from decigraph import (__version__, doctor as doctor_module, merge_driver, export, gitio, overlap, quorum as quorum_module,
+from decigraph import (__version__, doctor as doctor_module, merge_driver, meta_files, export, gitio, overlap, quorum as quorum_module,
                        review as review_module, serialize, trace)
 from decigraph import importer
 from decigraph import verify as verify_module
@@ -68,9 +68,9 @@ required_triage: true
 #   billing: [services/billing]
 # lead_approvers: [lead@example.com]   # for scopes that cannot be placed under a path
 """
-_IGNORE = "graph/index/\n.lock\n*.tmp\n"
+_IGNORE = meta_files.IGNORE_TEXT
 # Records are compared byte for byte across machines; keep Git from rewriting their line endings.
-_ATTRIBUTES = "* text eol=lf\n"
+_ATTRIBUTES = meta_files.ATTRIBUTES_BASE
 
 
 class CliError(Exception):

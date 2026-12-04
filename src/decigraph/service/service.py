@@ -9,7 +9,7 @@ from typing import Any, Callable, Iterable
 
 from pydantic import ValidationError
 
-from decigraph import index_cache, meta_index, overlap, path_index, paths as scope_paths
+from decigraph import gitio, index_cache, meta_index, overlap, path_index, paths as scope_paths
 from decigraph.diagnose import describe_validation_error, unreadable_reason
 from decigraph.integrity import content_hash
 from decigraph.graph.builder import GraphBuilder
@@ -83,10 +83,43 @@ class DecisionService:
 
     # ------------------------------------------------------------------ lifecycle
 
+    def _check_scope_case(self, scopes: Iterable[Scope]) -> None:
+        """Refuse a scope path that differs only in letter case from a tracked path (H45).
+
+        On a case-insensitive checkout ``Services/Billing`` and ``services/billing`` are one folder, but the
+        decision's patterns and the path_approvers rules compare text; a case variant would escape both.
+        """
+        wanted = [scope_paths.normalize(path) for scope in scopes for path in scope.paths]
+        wanted = [path for path in wanted if path and not scope_paths.is_glob(path) and path != "."]
+        if not wanted:
+            return
+        try:
+            listing = gitio.run(self.repository_root, "ls-files", "-z")
+        except gitio.GitError:
+            return
+        known: dict[str, set[str]] = {}
+        for tracked in filter(None, listing.split("\0")):
+            parts = tracked.split("/")
+            for end in range(1, len(parts) + 1):
+                prefix = "/".join(parts[:end])
+                known.setdefault(prefix.lower(), set()).add(prefix)
+        for path in wanted:
+            parts = path.split("/")
+            for end in range(1, len(parts) + 1):
+                prefix = "/".join(parts[:end])
+                spellings = known.get(prefix.lower())
+                if spellings and prefix not in spellings:
+                    exact = sorted(spellings)[0]
+                    raise InvalidAction(
+                        f"Scope path {path!r} differs only in letter case from the tracked path {exact!r}. On a "
+                        "case-insensitive checkout they are the same folder, but DeciGraph compares paths as "
+                        f"written, so the decision and its path_approvers rules would not agree. Use {exact!r}")
+
     def propose(self, decision: Decision, *, actor: Actor) -> ActionResult:
         """Save a new decision as proposed, whatever status the input carries."""
         with self._lock:
             before = self._begin("propose", actor)
+            self._check_scope_case([decision.scope])
             if before.exists(decision.id):
                 raise DecisionAlreadyExists(f"Decision {decision.id} already exists")
             now = self._clock()
@@ -109,6 +142,7 @@ class DecisionService:
         """
         with self._lock:
             before = self._begin("propose", actor)
+            self._check_scope_case(decision.scope for decision in decisions)
             now = self._clock()
             seen: set[str] = set()
             fresh: list[Decision] = []
@@ -311,6 +345,8 @@ class DecisionService:
 
         with self._lock:
             before = self._begin("amend", actor)
+            if isinstance(fields.get("scope"), Scope):
+                self._check_scope_case([fields["scope"]])
             existing = before.get(decision_id)
             had_approvals, before_scope = len(existing.approvals), existing.scope
             result = self._change_decision("amend", decision_id, actor, expected_revision, changes, note)
@@ -1074,7 +1110,8 @@ class DecisionService:
             proposer_principal = proposer[len("human:"):]          # records written before proposed_for existed
         if proposer == actor.label() or (proposer_principal and proposer_principal == actor.principal()):
             raise PolicyViolation(
-                "This project does not let anyone approve their own proposals (allow_self_approval is false)")
+                "This project does not let anyone approve their own proposals (allow_self_approval is false). "
+                "Fix: ask another person listed under approvers to run the same command")
 
     def _change_decision(self, action: str, decision_id: str, actor: Actor, expected_revision: int | None,
                          changes: Callable[[Decision, datetime], dict], note: str) -> ActionResult:
@@ -1112,9 +1149,14 @@ class DecisionService:
     @staticmethod
     def _require_status(action: str, decision: Decision, allowed: set[str]) -> None:
         if decision.status not in allowed:
+            fix = ""
+            if action == "correct":
+                fix = (" Fix: change a proposal with `decigraph amend`; an accepted decision is the only one `correct` "
+                       "can fix; a rejected, deprecated or superseded one is history, so record a new decision "
+                       "(`decigraph propose`) instead")
             raise InvalidAction(
                 f"Cannot {action} decision {decision.id}: it is {decision.status} "
-                f"(allowed from: {', '.join(sorted(allowed))})")
+                f"(allowed from: {', '.join(sorted(allowed))}).{fix}")
 
     @staticmethod
     def _linkable_relation(relation: RelationType | str) -> RelationType:
@@ -1141,7 +1183,8 @@ class DecisionService:
     @staticmethod
     def _require_reason(action: str, reason: str) -> None:
         if not isinstance(reason, str) or not reason.strip():
-            raise InvalidAction(f"A reason is required to {action} a decision")
+            raise InvalidAction(f"A reason is required to {action} a decision. Fix: pass --reason \"why\" "
+                                f"(decigraph {action} ... --reason \"typo\")")
 
     def _apply(self, action: str, actor: Actor, now: datetime, *, before: LazyGraph,
                put_decisions: Iterable[Decision] = (), put_edges: Iterable[Edge] = (),

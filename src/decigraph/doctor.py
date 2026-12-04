@@ -146,6 +146,10 @@ def inspect(root: Path, verify_approvals: bool, policy=None, decisions=None) -> 
     except gitio.GitError:
         shallow = None
     warnings = _workflow_warnings(Path(root), owners)
+    from decigraph import meta_files
+    hidden = meta_files.hidden_record_kinds(root)
+    if hidden:
+        warnings.append(meta_files.hidden_message(hidden))
     signing: dict = {}
     if policy is not None:
         signing, signing_warnings = _signing(Path(root), policy)
