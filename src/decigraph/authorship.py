@@ -14,6 +14,7 @@ event file to the commit that added it:
   with no person behind it.
 * ``event_out_of_order`` (error): an event is dated before the event it follows in its decision's chain.
 * ``event_in_future`` (warning): an event is dated more than a day ahead.
+* ``legacy_event_added`` (warning): a new event uses schema 1.0, which has no hashes; only old tools write it.
 
 Events only in the working tree (no commit yet) are not attributed.
 """
@@ -132,7 +133,7 @@ def check_authorship(root: str | Path, base_commit: str, head: str | None, direc
 
 
 def check_timestamps(base_events: list, new_events: list, *, now: datetime | None = None):
-    """event_out_of_order / event_in_future for the new events (HashedEvent lists)."""
+    """event_out_of_order / event_in_future / legacy_event_added for the new events (HashedEvent lists)."""
     from decigraph.review import Finding
     now = now or datetime.now(timezone.utc)
     findings: list[Finding] = []
@@ -144,6 +145,11 @@ def check_timestamps(base_events: list, new_events: list, *, now: datetime | Non
     for item in new_events:
         event = item.event
         ids = tuple(event.decision_ids[:1])
+        if item.legacy:
+            findings.append(Finding(
+                "legacy_event_added", "warning",
+                f"Journal event {event.event_id} ({event.action}) uses the legacy schema 1.0, which has no "
+                "hashes. Only old tools write it; a current decigraph writes schema 1.1.", ids))
         if event.timestamp - now > FUTURE_TOLERANCE:
             findings.append(Finding(
                 "event_in_future", "warning",

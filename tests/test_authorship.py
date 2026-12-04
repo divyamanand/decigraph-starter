@@ -151,3 +151,10 @@ def test_uncommitted_events_are_not_attributed(project):
     repo, service, pg = project
     write_event(repo, pg.id, after_hash=current_hash(repo, pg), actor=CEO, action="comment")
     assert codes(review.review(repo, "main"), "actor_commit_mismatch", "actor_unchecked") == []
+
+
+def test_new_legacy_event_is_a_warning(project):
+    repo, service, pg = project
+    write_event(repo, pg.id, after_hash=None, actor=ASHA, action="comment", schema="1.0", chain=False)
+    commit(repo, "legacy")
+    assert ("legacy_event_added", "warning") in codes(review.review(repo, "main", "HEAD"))
