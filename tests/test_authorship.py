@@ -76,7 +76,8 @@ def test_matching_is_case_insensitive_and_the_committer_may_match(project):
     env = {**os.environ, "GIT_AUTHOR_NAME": MALLORY[0], "GIT_AUTHOR_EMAIL": MALLORY[1],
            "GIT_COMMITTER_NAME": "Ben", "GIT_COMMITTER_EMAIL": "BEN@example.com"}
     subprocess.run(["git", "-C", str(repo), "commit", "-q", "-m", "x"], check=True, env=env, capture_output=True)
-    assert codes(review.review(repo, "main", "HEAD")) == []
+    # X2: the committer e-mail is untrusted, so a matching committer no longer vouches for the event.
+    assert codes(review.review(repo, "main", "HEAD")) == [("actor_commit_mismatch", "error")]
 
 
 def test_multi_author_branch_has_no_findings(project):
@@ -100,7 +101,7 @@ def test_squash_of_events_by_several_people_is_a_warning(project):
     service.comment(pg.id, actor=ASHA, text="one")
     service.comment(pg.id, actor=BEN, text="two")
     commit(repo, "squash", author=SQUASHER)
-    assert codes(review.review(repo, "main", "HEAD")) == [("actor_unchecked", "warning")] * 2
+    assert codes(review.review(repo, "main", "HEAD")) == [("actor_unchecked", "warning")]      # one per commit, not per event
 
 
 def test_commit_by_a_known_bot_is_skipped_with_a_warning(git_repo):
