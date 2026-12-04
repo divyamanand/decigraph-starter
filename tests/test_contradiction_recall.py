@@ -23,8 +23,12 @@ CORPUS = json.loads((Path(__file__).parent / "fixtures" / "contradiction_corpus.
 T0 = datetime(2026, 1, 1, tzinfo=timezone.utc)
 
 # Pairs a word-level detector cannot see; they stay in the corpus so the recall number is not flattering.
-EXPECTED_MISSES = {"docstrings", "pii-logging", "eu-residency", "session-15m-8h", "api-version-path-header",
-                   "approvals-2-1", "flags-always-never"}
+EXPECTED_MISSES = {"docstrings", "pii-logging"}
+# H40: pairs of the h40-* batches that are still missed (they need meaning: "only", "instead", unlisted tools, qualifiers).
+H40_EXPECTED_MISSES = {"t-code-owner", "t-oncall", "t-pii", "t-sentry", "u-ab-test", "u-dep-vendor", "u-deploy-friday",
+                       "u-log-sample", "u-model-registry", "u-pg-pool", "u-queue-order", "u-release", "u-sql-views",
+                       "u-storage-encrypt", "v-api-auth-hdr", "v-cache-write", "v-ci-cache", "v-db-txn", "v-doc-adr", "v-icons",
+                       "v-lock-wait", "v-ml-eval", "v-queue-dlq", "v-secrets-scan", "v-test-flaky"}
 
 
 def make(item, accepted=False, alternatives=()):
@@ -63,7 +67,7 @@ def false_positives(kinds=None):
 def test_corpus_has_the_promised_size():
     held = [row for row in CORPUS["contradicting"] if row["split"] == "held"]
     dev = [row for row in CORPUS["contradicting"] if row["split"] == "dev"]
-    assert len(CORPUS["contradicting"]) >= 60 and len(CORPUS["consistent"]) >= 200
+    assert len(CORPUS["contradicting"]) >= 280 and len(CORPUS["consistent"]) >= 400
     assert len(held) >= 30 and len(dev) >= 30
     assert len({row["id"] for row in CORPUS["contradicting"]}) == len(CORPUS["contradicting"])
 
@@ -80,12 +84,12 @@ def test_recall_on_the_dev_half_is_at_least_85_percent():
 
 def test_only_the_documented_pairs_are_missed():
     missed = {row["id"] for row in CORPUS["contradicting"] if not caught(row)}
-    assert missed <= EXPECTED_MISSES, sorted(missed - EXPECTED_MISSES)
+    assert missed <= EXPECTED_MISSES | H40_EXPECTED_MISSES, sorted(missed - EXPECTED_MISSES - H40_EXPECTED_MISSES)
 
 
 def test_false_positives_on_consistent_pairs_are_at_most_one_percent():
     flagged, total = false_positives()
-    assert total >= 200
+    assert total >= 400
     assert len(flagged) / total <= 0.01, (len(flagged), total, flagged)
 
 

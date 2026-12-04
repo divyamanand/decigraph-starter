@@ -1,5 +1,5 @@
 {
- "about": "Hand-written labelled corpus for contradiction/candidate recall and false positives (H29). contradicting: an accepted decision and a new proposal that disagrees (checked in the real direction, new vs accepted). consistent: pairs of decisions that may sit side by side, checked at the SAME path (worst case) in both directions. split=held items were written together with the dev items but were not used to tune the detector.",
+ "about": "Hand-written labelled corpus for contradiction/candidate recall and false positives (H29). contradicting: an accepted decision and a new proposal that disagrees (checked in the real direction, new vs accepted). consistent: pairs of decisions that may sit side by side, checked at the SAME path (worst case) in both directions. split=held items were written together with the dev items but were not used to tune the detector. H40 additions: contradicting rows with a 'batch' field (h40-reviewer: the round-5 reviewers' own wordings; h40-sealed1..4: written before the detector was changed for them; 'caught_before_h40' records whether the pre-H40 detector caught the pair). sealed1-3 were then used for tuning (split dev); h40-sealed4 never was (split held). consistent rows 'h40:n' are the round-5 false-positive repros plus hard negatives for the new vocabulary. H40 additions: contradicting rows with a 'batch' field (h40-reviewer: the round-5 reviewers' own wordings; h40-sealed1..4: written before the detector was changed for them; 'caught_before_h40' records whether the pre-H40 detector caught the pair). sealed1-3 were then used for tuning (split dev); h40-sealed4 never was (split held). consistent rows 'h40:n' are the round-5 false-positive repros plus hard negatives for the new vocabulary.",
  "contradicting": [
   {
    "id": "retry-immediate",
@@ -1451,6 +1451,4521 @@
    "new": {
     "title": "Run the pipelines from cron",
     "summary": "Crontab entries start the scripts.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "r-retry-never",
+   "split": "dev",
+   "batch": "h40-reviewer",
+   "caught_before_h40": true,
+   "accepted": {
+    "title": "Retry failed jobs with exponential backoff",
+    "summary": "The job runner retries failed jobs with growing delays between attempts.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Failed jobs are never retried",
+    "summary": "A job that fails stays failed.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "r-retry-remove",
+   "split": "dev",
+   "batch": "h40-reviewer",
+   "caught_before_h40": false,
+   "accepted": {
+    "title": "Retry failed jobs with exponential backoff",
+    "summary": "The job runner retries failed jobs with growing delays between attempts.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Remove retries from the job runner",
+    "summary": "The runner no longer retries anything.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "r-retry-constant",
+   "split": "dev",
+   "batch": "h40-reviewer",
+   "caught_before_h40": false,
+   "accepted": {
+    "title": "Retry failed jobs with exponential backoff",
+    "summary": "The job runner retries failed jobs with growing delays between attempts.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Retry with constant delay of 10 seconds",
+    "summary": "Failed jobs are retried every 10 seconds.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "r-tls",
+   "split": "dev",
+   "batch": "h40-reviewer",
+   "caught_before_h40": false,
+   "accepted": {
+    "title": "Use native-tls (OpenSSL) for HTTPS clients",
+    "summary": "The HTTP client links the system OpenSSL.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Use rustls for TLS",
+    "summary": "HTTPS clients use rustls, no OpenSSL.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "r-libc",
+   "split": "dev",
+   "batch": "h40-reviewer",
+   "caught_before_h40": false,
+   "accepted": {
+    "title": "Build release binaries against glibc",
+    "summary": "Release images are Debian with glibc.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Build static binaries against musl",
+    "summary": "Release binaries are statically linked with musl.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "r-argparse",
+   "split": "dev",
+   "batch": "h40-reviewer",
+   "caught_before_h40": false,
+   "accepted": {
+    "title": "Parse command-line arguments manually",
+    "summary": "main reads std::env::args by hand.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Use clap for argument parsing",
+    "summary": "The CLI is defined with clap derive.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "r-async-std",
+   "split": "dev",
+   "batch": "h40-reviewer",
+   "caught_before_h40": true,
+   "accepted": {
+    "title": "Use async-std as the async runtime",
+    "summary": "Services run on async-std.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Use tokio as the async runtime",
+    "summary": "Services run on tokio.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "r-disk",
+   "split": "dev",
+   "batch": "h40-reviewer",
+   "caught_before_h40": false,
+   "accepted": {
+    "title": "The service never writes to disk",
+    "summary": "All state lives in memory and the database; the container filesystem is read-only.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Add an on-disk cache for downloaded files",
+    "summary": "Downloaded artifacts are cached on local disk between runs.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "r-tune-optuna",
+   "split": "dev",
+   "batch": "h40-reviewer",
+   "caught_before_h40": false,
+   "accepted": {
+    "title": "Tune hyperparameters with Ray Tune",
+    "summary": "Sweeps run through Ray Tune.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Use Optuna for hyperparameter search",
+    "summary": "Hyperparameter studies are Optuna.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "r-dask-spark",
+   "split": "dev",
+   "batch": "h40-reviewer",
+   "caught_before_h40": false,
+   "accepted": {
+    "title": "Use Dask for distributed dataframes",
+    "summary": "Large joins run on a Dask cluster.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Use Spark for distributed processing",
+    "summary": "Large joins run on a Spark cluster.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "r-kfold-temporal",
+   "split": "dev",
+   "batch": "h40-reviewer",
+   "caught_before_h40": false,
+   "accepted": {
+    "title": "Validate models with random k-fold cross-validation",
+    "summary": "Evaluate with shuffled 5-fold splits.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Validate with a temporal split",
+    "summary": "Train on the past and test on the most recent weeks.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "r-6h-daily",
+   "split": "dev",
+   "batch": "h40-reviewer",
+   "caught_before_h40": true,
+   "accepted": {
+    "title": "Refresh features every 6 hours",
+    "summary": "The feature job runs every six hours.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Refresh features daily",
+    "summary": "The feature job runs once a day.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "r-snapshot",
+   "split": "dev",
+   "batch": "h40-reviewer",
+   "caught_before_h40": false,
+   "accepted": {
+    "title": "Training reads the latest snapshot of each table",
+    "summary": "Features come from the latest snapshot.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Training uses point-in-time correct feature joins",
+    "summary": "Features are joined as of each label's timestamp.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "r-promotion",
+   "split": "dev",
+   "batch": "h40-reviewer",
+   "caught_before_h40": true,
+   "accepted": {
+    "title": "Models are promoted by CI",
+    "summary": "The pipeline promotes a model automatically when metrics pass.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Promotion needs a manual gate",
+    "summary": "A human approves each model promotion.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "r-rst-md",
+   "split": "dev",
+   "batch": "h40-reviewer",
+   "caught_before_h40": false,
+   "accepted": {
+    "title": "Write documentation in reStructuredText",
+    "summary": "Docs are .rst files built with Sphinx.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Write documentation in Markdown",
+    "summary": "Docs are Markdown files.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "r-mkdocs",
+   "split": "dev",
+   "batch": "h40-reviewer",
+   "caught_before_h40": true,
+   "accepted": {
+    "title": "Build the docs site with MkDocs",
+    "summary": "The documentation site is generated by MkDocs.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Build the docs site with Docusaurus",
+    "summary": "Documentation is a Docusaurus site.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "r-ratelimit-store",
+   "split": "dev",
+   "batch": "h40-reviewer",
+   "caught_before_h40": false,
+   "accepted": {
+    "title": "Rate limit counters are kept in memory",
+    "summary": "Each instance counts requests in process.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Rate limit counters live in Redis",
+    "summary": "Counters are stored in Redis so all instances share them.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "r-email",
+   "split": "dev",
+   "batch": "h40-reviewer",
+   "caught_before_h40": false,
+   "accepted": {
+    "title": "Send e-mail inline in the request handler",
+    "summary": "The handler sends the message before responding.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Send e-mail from a background worker",
+    "summary": "A worker sends queued e-mails.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "r-errors",
+   "split": "dev",
+   "batch": "h40-reviewer",
+   "caught_before_h40": false,
+   "accepted": {
+    "title": "Errors are plain-text messages",
+    "summary": "Failing endpoints return a plain-text body.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Errors follow RFC 7807 problem details",
+    "summary": "Failing endpoints return application/problem+json.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "r-health",
+   "split": "dev",
+   "batch": "h40-reviewer",
+   "caught_before_h40": true,
+   "accepted": {
+    "title": "Health probes require no authentication",
+    "summary": "The /healthz endpoint is open.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Health probes must present a bearer token",
+    "summary": "The /healthz endpoint requires a bearer token.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "r-handlers",
+   "split": "dev",
+   "batch": "h40-reviewer",
+   "caught_before_h40": true,
+   "accepted": {
+    "title": "Request handlers are blocking",
+    "summary": "Handlers are synchronous functions.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Request handlers are async",
+    "summary": "Handlers are async functions.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "r-reports",
+   "split": "dev",
+   "batch": "h40-reviewer",
+   "caught_before_h40": false,
+   "accepted": {
+    "title": "Reports refresh every 15 minutes",
+    "summary": "Report tables are rebuilt every 15 minutes.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Reports are built nightly",
+    "summary": "Report tables are rebuilt each night.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "r-3-10-retries",
+   "split": "dev",
+   "batch": "h40-reviewer",
+   "caught_before_h40": true,
+   "accepted": {
+    "title": "Retry failed calls up to 3 times",
+    "summary": "Provider calls are retried at most 3 times.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Retry failed calls up to 10 times",
+    "summary": "Provider calls are retried at most 10 times.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "r-live-nightly",
+   "split": "dev",
+   "batch": "h40-reviewer",
+   "caught_before_h40": true,
+   "accepted": {
+    "title": "Fetch exchange rates live",
+    "summary": "Rates are fetched live on each request.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Fetch exchange rates nightly",
+    "summary": "Rates are downloaded once a night and stored.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "r-paraphrase-pg",
+   "split": "dev",
+   "batch": "h40-reviewer",
+   "caught_before_h40": true,
+   "accepted": {
+    "title": "Store invoices in Postgres",
+    "summary": "Invoices are persisted in Postgres.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Invoices are stored in PostgreSQL",
+    "summary": "Invoice rows live in PostgreSQL.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "r-eu",
+   "split": "dev",
+   "batch": "h40-reviewer",
+   "caught_before_h40": false,
+   "accepted": {
+    "title": "Customer data stays inside the EU",
+    "summary": "All customer data is processed in EU regions.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Host the analytics warehouse in us-east-1",
+    "summary": "Events are shipped to Virginia for processing.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "r-session",
+   "split": "dev",
+   "batch": "h40-reviewer",
+   "caught_before_h40": true,
+   "accepted": {
+    "title": "Sessions last 8 hours",
+    "summary": "A login session expires after 8 hours.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Session lifetime is 15 minutes",
+    "summary": "Sessions expire after 15 minutes of use.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "s-log-json-text",
+   "split": "dev",
+   "batch": "h40-sealed1",
+   "caught_before_h40": true,
+   "accepted": {
+    "title": "Emit structured JSON logs",
+    "summary": "Every service writes one JSON object per log line.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Use human-readable text log lines",
+    "summary": "Services print formatted text lines to stdout so people can read them.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "s-migrations-auto-manual",
+   "split": "dev",
+   "batch": "h40-sealed1",
+   "caught_before_h40": true,
+   "accepted": {
+    "title": "Run database migrations automatically on deploy",
+    "summary": "The release pipeline applies pending migrations before the new version starts.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Migrations are applied by hand by the DBA",
+    "summary": "A DBA runs each schema migration manually after review.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "s-kafka-rabbit-events",
+   "split": "dev",
+   "batch": "h40-sealed1",
+   "caught_before_h40": true,
+   "accepted": {
+    "title": "Use Kafka for domain event streaming",
+    "summary": "Domain events are published to Kafka topics.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Publish domain events through RabbitMQ",
+    "summary": "Events travel over RabbitMQ exchanges.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "s-profile-ttl",
+   "split": "dev",
+   "batch": "h40-sealed1",
+   "caught_before_h40": true,
+   "accepted": {
+    "title": "Cache user profiles for 10 minutes",
+    "summary": "Profile reads are cached with a 10 minute TTL.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "User profile cache TTL is 1 hour",
+    "summary": "Profiles are cached for one hour.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "s-upload-limit",
+   "split": "dev",
+   "batch": "h40-sealed1",
+   "caught_before_h40": true,
+   "accepted": {
+    "title": "Uploads are limited to 10 MB",
+    "summary": "Reject request bodies larger than 10 MB on upload endpoints.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Allow uploads up to 500 MB",
+    "summary": "Upload endpoints accept bodies up to 500 MB.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "s-pagination-style",
+   "split": "dev",
+   "batch": "h40-sealed1",
+   "caught_before_h40": true,
+   "accepted": {
+    "title": "List endpoints are paginated with cursors",
+    "summary": "Clients pass an opaque cursor to fetch the next page.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "List endpoints use page numbers",
+    "summary": "Clients request page=2, page=3 and so on.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "s-bcrypt-argon",
+   "split": "dev",
+   "batch": "h40-sealed1",
+   "caught_before_h40": false,
+   "accepted": {
+    "title": "Hash passwords with bcrypt",
+    "summary": "Stored password hashes use bcrypt with cost 12.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Hash passwords with Argon2id",
+    "summary": "New password hashes use Argon2id.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "s-utc-local",
+   "split": "dev",
+   "batch": "h40-sealed1",
+   "caught_before_h40": true,
+   "accepted": {
+    "title": "Store all timestamps in UTC",
+    "summary": "Database columns hold UTC timestamps.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Store timestamps in each user's local time",
+    "summary": "Rows keep the wall-clock time of the user's time zone.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "s-celery-rq",
+   "split": "dev",
+   "batch": "h40-sealed1",
+   "caught_before_h40": true,
+   "accepted": {
+    "title": "Use Celery for background tasks",
+    "summary": "Long running work runs in Celery workers.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Run background work with RQ",
+    "summary": "Background jobs are enqueued with RQ on Redis.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "s-jenkins-actions",
+   "split": "dev",
+   "batch": "h40-sealed1",
+   "caught_before_h40": false,
+   "accepted": {
+    "title": "Use Jenkins for continuous integration",
+    "summary": "CI pipelines are Jenkinsfiles on our Jenkins controller.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Run CI in GitHub Actions",
+    "summary": "Pipelines move to GitHub Actions workflows.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "s-helm-kustomize",
+   "split": "dev",
+   "batch": "h40-sealed1",
+   "caught_before_h40": false,
+   "accepted": {
+    "title": "Deploy with Helm charts",
+    "summary": "Every service ships a Helm chart.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Deploy using Kustomize overlays",
+    "summary": "Manifests are kept as Kustomize bases with overlays per environment.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "s-prom-datadog",
+   "split": "dev",
+   "batch": "h40-sealed1",
+   "caught_before_h40": false,
+   "accepted": {
+    "title": "Use Prometheus for service metrics",
+    "summary": "Services expose a /metrics endpoint scraped by Prometheus.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Send metrics to Datadog",
+    "summary": "Services ship metrics through the Datadog agent.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "s-es-loki",
+   "split": "dev",
+   "batch": "h40-sealed1",
+   "caught_before_h40": false,
+   "accepted": {
+    "title": "Ship logs to Elasticsearch",
+    "summary": "Fluent Bit forwards logs into Elasticsearch.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Ship logs to Loki",
+    "summary": "Logs go to Loki and are queried with LogQL.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "s-oauth-apikeys",
+   "split": "dev",
+   "batch": "h40-sealed1",
+   "caught_before_h40": false,
+   "accepted": {
+    "title": "Authenticate API clients with OAuth 2 tokens",
+    "summary": "Clients obtain access tokens through the client credentials flow.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Authenticate API clients with static API keys",
+    "summary": "Each client gets a long-lived API key.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "s-nginx-envoy",
+   "split": "dev",
+   "batch": "h40-sealed1",
+   "caught_before_h40": true,
+   "accepted": {
+    "title": "Use Nginx as the edge proxy",
+    "summary": "Nginx terminates TLS and routes to services.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Use Envoy as the edge proxy",
+    "summary": "Envoy terminates TLS and routes to services.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "s-backup-s3-local",
+   "split": "dev",
+   "batch": "h40-sealed1",
+   "caught_before_h40": true,
+   "accepted": {
+    "title": "Backups are stored in S3",
+    "summary": "Nightly database dumps are uploaded to an S3 bucket.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Keep backups on local disk",
+    "summary": "Dumps stay on the database host's local disk.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "s-backup-nightly-hourly",
+   "split": "dev",
+   "batch": "h40-sealed1",
+   "caught_before_h40": true,
+   "accepted": {
+    "title": "Take backups nightly",
+    "summary": "A backup job runs every night.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Take database backups every hour",
+    "summary": "Backups run hourly.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "s-audit-retention",
+   "split": "dev",
+   "batch": "h40-sealed1",
+   "caught_before_h40": false,
+   "accepted": {
+    "title": "Retain audit logs for 7 years",
+    "summary": "Audit records are kept seven years for compliance.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Delete audit logs after 90 days",
+    "summary": "Audit records older than 90 days are purged.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "s-ratelimit",
+   "split": "dev",
+   "batch": "h40-sealed1",
+   "caught_before_h40": true,
+   "accepted": {
+    "title": "Rate limit clients to 100 requests per minute",
+    "summary": "Each API key may send 100 requests per minute.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Rate limit clients to 1000 requests per minute",
+    "summary": "Allow each API key 1000 requests per minute.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "s-timeout",
+   "split": "dev",
+   "batch": "h40-sealed1",
+   "caught_before_h40": false,
+   "accepted": {
+    "title": "Request timeout is 30 seconds",
+    "summary": "Gateway requests time out after 30 seconds.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Requests time out after 5 seconds",
+    "summary": "The gateway cuts off requests at five seconds.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "s-merge-squash",
+   "split": "dev",
+   "batch": "h40-sealed1",
+   "caught_before_h40": false,
+   "accepted": {
+    "title": "Use squash merges",
+    "summary": "Pull requests are squash merged to keep history linear.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Use merge commits for pull requests",
+    "summary": "Preserve the branch history with merge commits.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "s-reviewers",
+   "split": "dev",
+   "batch": "h40-sealed1",
+   "caught_before_h40": false,
+   "accepted": {
+    "title": "Require two reviewers on every pull request",
+    "summary": "Two approvals are needed before merge.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "A single approval is enough to merge",
+    "summary": "One reviewer approval suffices.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "s-pool-size",
+   "split": "dev",
+   "batch": "h40-sealed1",
+   "caught_before_h40": false,
+   "accepted": {
+    "title": "Database connection pool is capped at 20 connections",
+    "summary": "Each service holds at most 20 connections.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Allow up to 200 database connections per service",
+    "summary": "The pool maximum is 200 connections.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "s-case-snake-camel",
+   "split": "dev",
+   "batch": "h40-sealed1",
+   "caught_before_h40": true,
+   "accepted": {
+    "title": "JSON API fields use snake_case",
+    "summary": "Response keys are snake_case.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "JSON API fields use camelCase",
+    "summary": "Response keys are camelCase.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "s-ts-format",
+   "split": "dev",
+   "batch": "h40-sealed1",
+   "caught_before_h40": false,
+   "accepted": {
+    "title": "Dates in APIs are ISO 8601 strings",
+    "summary": "Timestamps are serialized as ISO 8601 text.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Dates in APIs are epoch milliseconds",
+    "summary": "Timestamps are serialized as integer epoch milliseconds.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "s-sse-ws",
+   "split": "dev",
+   "batch": "h40-sealed1",
+   "caught_before_h40": false,
+   "accepted": {
+    "title": "Push live updates with server-sent events",
+    "summary": "Browsers subscribe to an SSE stream.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Push live updates over WebSockets",
+    "summary": "Clients keep a WebSocket open for updates.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "s-root",
+   "split": "dev",
+   "batch": "h40-sealed1",
+   "caught_before_h40": true,
+   "accepted": {
+    "title": "Containers run as a non-root user",
+    "summary": "Images set USER to an unprivileged account.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Containers run as root",
+    "summary": "Processes in containers run as the root user.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "s-vault-env",
+   "split": "dev",
+   "batch": "h40-sealed1",
+   "caught_before_h40": false,
+   "accepted": {
+    "title": "Secrets are read from Vault",
+    "summary": "Services fetch secrets from HashiCorp Vault at start.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Secrets are stored in environment files in the repo",
+    "summary": "Each service has a .env file with its secrets checked in.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "s-py-version",
+   "split": "dev",
+   "batch": "h40-sealed1",
+   "caught_before_h40": false,
+   "accepted": {
+    "title": "Target Python 3.11",
+    "summary": "Services run on Python 3.11.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Target Python 3.9",
+    "summary": "Services stay on Python 3.9.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "s-ie11",
+   "split": "dev",
+   "batch": "h40-sealed1",
+   "caught_before_h40": true,
+   "accepted": {
+    "title": "Support Internet Explorer 11",
+    "summary": "The storefront must work in IE11.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Drop support for Internet Explorer 11",
+    "summary": "We no longer test or support IE11.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "s-tenancy",
+   "split": "dev",
+   "batch": "h40-sealed1",
+   "caught_before_h40": false,
+   "accepted": {
+    "title": "Each customer gets a separate database",
+    "summary": "Tenants are isolated with one database per customer.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Tenants share one schema",
+    "summary": "All customers share a single schema with a tenant_id column.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "s-money-float",
+   "split": "dev",
+   "batch": "h40-sealed1",
+   "caught_before_h40": true,
+   "accepted": {
+    "title": "Store money as integer cents",
+    "summary": "All amounts are integer cents.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Store money as floating point numbers",
+    "summary": "Amounts are floats in the invoices table.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "s-proto-json",
+   "split": "dev",
+   "batch": "h40-sealed1",
+   "caught_before_h40": true,
+   "accepted": {
+    "title": "Services exchange Protobuf messages",
+    "summary": "Internal RPC payloads are Protobuf.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Services exchange JSON payloads",
+    "summary": "Internal calls send JSON bodies.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "s-cdn",
+   "split": "dev",
+   "batch": "h40-sealed1",
+   "caught_before_h40": false,
+   "accepted": {
+    "title": "Serve images through a CDN",
+    "summary": "Images are cached at CDN edge locations.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Serve images directly from the origin servers",
+    "summary": "No CDN; the origin serves every image.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "s-ses-sendgrid",
+   "split": "dev",
+   "batch": "h40-sealed1",
+   "caught_before_h40": false,
+   "accepted": {
+    "title": "Send e-mail through Amazon SES",
+    "summary": "Transactional e-mail goes out via SES.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Send e-mail through SendGrid",
+    "summary": "Transactional e-mail uses SendGrid.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "s-feature-main",
+   "split": "dev",
+   "batch": "h40-sealed1",
+   "caught_before_h40": false,
+   "accepted": {
+    "title": "Work happens on short-lived feature branches",
+    "summary": "Every change is a branch reviewed through a pull request.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Commit directly to main",
+    "summary": "Engineers push straight to main without branches.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "s-debug-prod",
+   "split": "dev",
+   "batch": "h40-sealed1",
+   "caught_before_h40": true,
+   "accepted": {
+    "title": "Disable debug mode in production",
+    "summary": "DEBUG is False in production settings.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Enable debug logging in production",
+    "summary": "Production runs with debug logging switched on.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "s-card-numbers",
+   "split": "dev",
+   "batch": "h40-sealed1",
+   "caught_before_h40": true,
+   "accepted": {
+    "title": "Never store card numbers",
+    "summary": "Only payment tokens are persisted.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Store full card numbers encrypted in our database",
+    "summary": "We keep complete card numbers, encrypted at rest.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "s-log-retention",
+   "split": "dev",
+   "batch": "h40-sealed1",
+   "caught_before_h40": true,
+   "accepted": {
+    "title": "Keep application logs for 30 days",
+    "summary": "Application logs expire after 30 days.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Keep application logs for one year",
+    "summary": "Application logs are retained for a year.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "s-reads-replicas",
+   "split": "dev",
+   "batch": "h40-sealed1",
+   "caught_before_h40": false,
+   "accepted": {
+    "title": "Reads go to replicas",
+    "summary": "Read queries are routed to read replicas.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "All reads hit the primary",
+    "summary": "Every read goes to the primary database.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "s-locking",
+   "split": "dev",
+   "batch": "h40-sealed1",
+   "caught_before_h40": true,
+   "accepted": {
+    "title": "Use optimistic locking for updates",
+    "summary": "A version column rejects stale writes.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Use pessimistic row locks for updates",
+    "summary": "Updates take SELECT FOR UPDATE locks.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "s-regions",
+   "split": "dev",
+   "batch": "h40-sealed1",
+   "caught_before_h40": false,
+   "accepted": {
+    "title": "Run in a single region",
+    "summary": "Production is deployed only to eu-west-1.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Deploy active-active in multiple regions",
+    "summary": "Production runs in several regions at once.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "s-deploy-prod",
+   "split": "dev",
+   "batch": "h40-sealed1",
+   "caught_before_h40": true,
+   "accepted": {
+    "title": "Production deploys need a manual approval",
+    "summary": "A person approves each production release.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Production deploys are automatic on merge",
+    "summary": "Every merge to main ships to production without approval.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "s-strict",
+   "split": "dev",
+   "batch": "h40-sealed1",
+   "caught_before_h40": true,
+   "accepted": {
+    "title": "Enable TypeScript strict mode",
+    "summary": "tsconfig sets strict to true.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Disable strict mode in tsconfig",
+    "summary": "tsconfig keeps strict false for now.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "s-orm-sql",
+   "split": "dev",
+   "batch": "h40-sealed1",
+   "caught_before_h40": true,
+   "accepted": {
+    "title": "Use SQLAlchemy for database access",
+    "summary": "Queries are written with the SQLAlchemy ORM.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Write raw SQL for all queries",
+    "summary": "No ORM; queries are hand-written SQL.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "s-gzip",
+   "split": "dev",
+   "batch": "h40-sealed1",
+   "caught_before_h40": true,
+   "accepted": {
+    "title": "Compress API responses with gzip",
+    "summary": "The gateway gzips responses above 1 KB.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Responses are not compressed",
+    "summary": "Do not compress API responses.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "s-tls-internal",
+   "split": "dev",
+   "batch": "h40-sealed1",
+   "caught_before_h40": false,
+   "accepted": {
+    "title": "Require HTTPS for all internal traffic",
+    "summary": "Services talk to each other over TLS only.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Allow plain HTTP between internal services",
+    "summary": "Internal calls use unencrypted HTTP inside the cluster.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "s-cache-invalidation",
+   "split": "dev",
+   "batch": "h40-sealed1",
+   "caught_before_h40": false,
+   "accepted": {
+    "title": "Cache entries expire by TTL",
+    "summary": "Cached catalog entries expire after a fixed time.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Invalidate cache entries on write events",
+    "summary": "A write event purges the matching cache entries.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "s-payments-sync-async",
+   "split": "dev",
+   "batch": "h40-sealed1",
+   "caught_before_h40": false,
+   "accepted": {
+    "title": "Process payments synchronously",
+    "summary": "The checkout request waits for the payment result.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Process payments asynchronously through a queue",
+    "summary": "Checkout enqueues the payment and returns immediately.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "s-notify-digest",
+   "split": "dev",
+   "batch": "h40-sealed1",
+   "caught_before_h40": false,
+   "accepted": {
+    "title": "Send notifications immediately",
+    "summary": "Users get each notification as soon as it happens.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Batch notifications into a daily digest",
+    "summary": "Users receive one digest e-mail per day.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "s-mobile",
+   "split": "dev",
+   "batch": "h40-sealed1",
+   "caught_before_h40": true,
+   "accepted": {
+    "title": "Build the mobile app natively",
+    "summary": "iOS and Android apps are written in Swift and Kotlin.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Build the mobile app with React Native",
+    "summary": "One React Native codebase serves both platforms.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "s-warehouse",
+   "split": "dev",
+   "batch": "h40-sealed1",
+   "caught_before_h40": false,
+   "accepted": {
+    "title": "The data warehouse is Snowflake",
+    "summary": "Analytics tables live in Snowflake.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Use BigQuery for the data warehouse",
+    "summary": "Analytics tables move to BigQuery.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "s-dbt-spark",
+   "split": "dev",
+   "batch": "h40-sealed1",
+   "caught_before_h40": false,
+   "accepted": {
+    "title": "Transformations are dbt models",
+    "summary": "SQL transformations are built with dbt.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Transformations run as Spark jobs",
+    "summary": "Use PySpark jobs to transform data.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "s-pandas-polars",
+   "split": "dev",
+   "batch": "h40-sealed1",
+   "caught_before_h40": true,
+   "accepted": {
+    "title": "Use pandas for data wrangling",
+    "summary": "Notebooks and jobs use pandas dataframes.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Use Polars for data wrangling",
+    "summary": "Dataframes are Polars.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "s-embeddings",
+   "split": "dev",
+   "batch": "h40-sealed1",
+   "caught_before_h40": false,
+   "accepted": {
+    "title": "Embeddings come from OpenAI",
+    "summary": "Documents are embedded with a hosted OpenAI model.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Embeddings are computed locally with sentence-transformers",
+    "summary": "A local sentence-transformers model produces embeddings.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "s-shutdown",
+   "split": "dev",
+   "batch": "h40-sealed1",
+   "caught_before_h40": false,
+   "accepted": {
+    "title": "Workers finish in-flight jobs before shutdown",
+    "summary": "On SIGTERM workers drain their current job.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Workers stop immediately on SIGTERM",
+    "summary": "Workers exit at once and in-flight jobs are abandoned.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "s-idempotency",
+   "split": "dev",
+   "batch": "h40-sealed1",
+   "caught_before_h40": true,
+   "accepted": {
+    "title": "All POST endpoints accept an idempotency key",
+    "summary": "Repeated requests with the same key are deduplicated.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "POST endpoints are not idempotent",
+    "summary": "Do not deduplicate repeated POST requests.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "s-cors",
+   "split": "dev",
+   "batch": "h40-sealed1",
+   "caught_before_h40": false,
+   "accepted": {
+    "title": "Allow cross-origin requests from any origin",
+    "summary": "CORS responses use a wildcard origin.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Restrict CORS to our own domains",
+    "summary": "Only the allow-listed origins may call the API.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "s-lang",
+   "split": "dev",
+   "batch": "h40-sealed1",
+   "caught_before_h40": true,
+   "accepted": {
+    "title": "New services are written in Python",
+    "summary": "Python is the default language for services.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "New services are written in Go",
+    "summary": "Use Go for new services.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "t-queue-sqs-kafka",
+   "split": "dev",
+   "batch": "h40-sealed2",
+   "caught_before_h40": true,
+   "accepted": {
+    "title": "Use SQS for the work queue",
+    "summary": "Tasks are put on an SQS queue.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Use Kafka for the work queue",
+    "summary": "Tasks are published to a Kafka topic.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "t-tests-parallel",
+   "split": "dev",
+   "batch": "h40-sealed2",
+   "caught_before_h40": false,
+   "accepted": {
+    "title": "Run the test suite in parallel",
+    "summary": "pytest-xdist runs tests across all cores.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Run tests serially",
+    "summary": "Tests execute one after another to avoid shared state.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "t-feature-flags",
+   "split": "dev",
+   "batch": "h40-sealed2",
+   "caught_before_h40": true,
+   "accepted": {
+    "title": "Gate new features behind feature flags",
+    "summary": "Every new feature ships dark behind a flag.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Do not use feature flags; ship features directly",
+    "summary": "Features are released straight to everyone, no flags.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "t-auth-session-jwt",
+   "split": "dev",
+   "batch": "h40-sealed2",
+   "caught_before_h40": true,
+   "accepted": {
+    "title": "Authenticate browsers with server-side sessions",
+    "summary": "The session id is a cookie that maps to a row in the session store.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Authenticate browsers with stateless JWTs",
+    "summary": "The SPA sends a signed JWT on each request.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "t-orders-mysql",
+   "split": "dev",
+   "batch": "h40-sealed2",
+   "caught_before_h40": true,
+   "accepted": {
+    "title": "Orders are stored in MySQL",
+    "summary": "The orders service uses MySQL.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Orders are stored in DynamoDB",
+    "summary": "The orders service uses DynamoDB tables.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "t-image-format",
+   "split": "dev",
+   "batch": "h40-sealed2",
+   "caught_before_h40": true,
+   "accepted": {
+    "title": "Serve product images as JPEG",
+    "summary": "Product photos are encoded as JPEG.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Serve product images as WebP",
+    "summary": "Product photos are encoded as WebP.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "t-lint-strict",
+   "split": "dev",
+   "batch": "h40-sealed2",
+   "caught_before_h40": true,
+   "accepted": {
+    "title": "Linting warnings fail the build",
+    "summary": "CI fails when the linter reports any warning.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Linting warnings do not fail the build",
+    "summary": "Warnings are reported but never block a merge.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "t-http-version",
+   "split": "dev",
+   "batch": "h40-sealed2",
+   "caught_before_h40": true,
+   "accepted": {
+    "title": "Use HTTP/2 between services",
+    "summary": "gRPC and REST calls travel over HTTP/2.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Use HTTP/1.1 between services",
+    "summary": "Internal calls use HTTP/1.1 with keep-alive.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "t-ids-public",
+   "split": "dev",
+   "batch": "h40-sealed2",
+   "caught_before_h40": true,
+   "accepted": {
+    "title": "Expose database ids in URLs",
+    "summary": "Resource URLs contain the numeric primary key.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Never expose database ids in URLs",
+    "summary": "URLs use opaque public slugs instead of primary keys.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "t-cron-k8s",
+   "split": "dev",
+   "batch": "h40-sealed2",
+   "caught_before_h40": false,
+   "accepted": {
+    "title": "Scheduled jobs run as Kubernetes CronJobs",
+    "summary": "Every scheduled task is a CronJob.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Scheduled jobs run in Airflow",
+    "summary": "Every scheduled task is an Airflow DAG.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "t-js-ts",
+   "split": "dev",
+   "batch": "h40-sealed2",
+   "caught_before_h40": true,
+   "accepted": {
+    "title": "Frontend code is written in TypeScript",
+    "summary": "All React components are .tsx.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Frontend code is written in plain JavaScript",
+    "summary": "Components are .jsx files without types.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "t-vue-react",
+   "split": "dev",
+   "batch": "h40-sealed2",
+   "caught_before_h40": true,
+   "accepted": {
+    "title": "Build the admin UI with React",
+    "summary": "The admin console is a React app.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Build the admin UI with Vue",
+    "summary": "The admin console is a Vue app.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "t-snake-pascal",
+   "split": "dev",
+   "batch": "h40-sealed2",
+   "caught_before_h40": false,
+   "accepted": {
+    "title": "Table names are plural snake_case",
+    "summary": "Tables are named like order_items.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Table names are singular PascalCase",
+    "summary": "Tables are named like OrderItem.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "t-ci-time",
+   "split": "dev",
+   "batch": "h40-sealed2",
+   "caught_before_h40": true,
+   "accepted": {
+    "title": "CI must finish within 10 minutes",
+    "summary": "Pipelines have a 10 minute budget.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "CI may take up to 45 minutes",
+    "summary": "Pipelines have a 45 minute budget.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "t-docker-base",
+   "split": "dev",
+   "batch": "h40-sealed2",
+   "caught_before_h40": true,
+   "accepted": {
+    "title": "Use Alpine as the container base image",
+    "summary": "Images start from alpine.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Use Debian slim as the container base image",
+    "summary": "Images start from debian slim.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "t-sentry",
+   "split": "dev",
+   "batch": "h40-sealed2",
+   "caught_before_h40": false,
+   "accepted": {
+    "title": "Errors are reported to Sentry",
+    "summary": "Unhandled exceptions are sent to Sentry.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Errors are written to application logs only",
+    "summary": "No external error tracker; exceptions are only logged.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "t-pii",
+   "split": "dev",
+   "batch": "h40-sealed2",
+   "caught_before_h40": false,
+   "accepted": {
+    "title": "Do not log personal data",
+    "summary": "Logs must not contain e-mail addresses or names.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Log the full request body including the user's e-mail",
+    "summary": "Debugging needs complete request bodies in the logs.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "t-api-ver",
+   "split": "dev",
+   "batch": "h40-sealed2",
+   "caught_before_h40": false,
+   "accepted": {
+    "title": "Version the API in the URL path",
+    "summary": "Endpoints live under /v1 and /v2.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Version the API with a request header",
+    "summary": "Clients send an API-Version header.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "t-pr-size",
+   "split": "dev",
+   "batch": "h40-sealed2",
+   "caught_before_h40": true,
+   "accepted": {
+    "title": "Pull requests are limited to 400 lines",
+    "summary": "Reviewers reject changes over 400 lines.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Pull requests may be any size",
+    "summary": "There is no limit on pull request size.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "t-oncall",
+   "split": "dev",
+   "batch": "h40-sealed2",
+   "caught_before_h40": false,
+   "accepted": {
+    "title": "Engineers carry the pager for their own services",
+    "summary": "Teams are on call for what they build.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "A dedicated operations team carries the pager",
+    "summary": "Ops handles all pages; engineers are not on call.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "t-secrets-rotation",
+   "split": "dev",
+   "batch": "h40-sealed2",
+   "caught_before_h40": true,
+   "accepted": {
+    "title": "Rotate database credentials every 30 days",
+    "summary": "Credentials rotate monthly.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Database credentials never expire",
+    "summary": "Credentials are static and are not rotated.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "t-eventual",
+   "split": "dev",
+   "batch": "h40-sealed2",
+   "caught_before_h40": true,
+   "accepted": {
+    "title": "Reads are strongly consistent",
+    "summary": "Every read sees the latest write.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Reads may be eventually consistent",
+    "summary": "Replicas can serve stale data.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "t-search",
+   "split": "dev",
+   "batch": "h40-sealed2",
+   "caught_before_h40": false,
+   "accepted": {
+    "title": "Search runs on Elasticsearch",
+    "summary": "Products are indexed in Elasticsearch.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Search runs on Postgres full-text search",
+    "summary": "Use tsvector columns for search.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "t-etl-elt",
+   "split": "dev",
+   "batch": "h40-sealed2",
+   "caught_before_h40": false,
+   "accepted": {
+    "title": "Load raw data first, then transform in the warehouse",
+    "summary": "Pipelines are ELT.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Transform data before loading it into the warehouse",
+    "summary": "Pipelines are ETL with transformation in the job.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "t-train-freq",
+   "split": "dev",
+   "batch": "h40-sealed2",
+   "caught_before_h40": true,
+   "accepted": {
+    "title": "Retrain the ranking model every week",
+    "summary": "Ranking retrains weekly.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Retrain the ranking model every hour",
+    "summary": "Ranking retrains hourly.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "t-model-serving",
+   "split": "dev",
+   "batch": "h40-sealed2",
+   "caught_before_h40": false,
+   "accepted": {
+    "title": "Serve models in batch",
+    "summary": "Predictions are computed nightly and stored.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Serve models online per request",
+    "summary": "Predictions are computed in real time on each request.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "t-lock",
+   "split": "dev",
+   "batch": "h40-sealed2",
+   "caught_before_h40": true,
+   "accepted": {
+    "title": "Use a distributed lock for scheduled jobs",
+    "summary": "A Redis lock ensures one job instance.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Scheduled jobs run on every instance without locking",
+    "summary": "Each instance runs the job; no locks.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "t-shard",
+   "split": "dev",
+   "batch": "h40-sealed2",
+   "caught_before_h40": true,
+   "accepted": {
+    "title": "Shard the users table by tenant",
+    "summary": "Tenants map to shards.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Keep the users table in a single unsharded database",
+    "summary": "No sharding for users.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "t-websocket",
+   "split": "dev",
+   "batch": "h40-sealed2",
+   "caught_before_h40": true,
+   "accepted": {
+    "title": "Use WebSockets for chat",
+    "summary": "Chat messages travel over WebSockets.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Use long polling for chat",
+    "summary": "Clients poll for new chat messages.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "t-cdn-cache",
+   "split": "dev",
+   "batch": "h40-sealed2",
+   "caught_before_h40": true,
+   "accepted": {
+    "title": "Cache static assets for one year",
+    "summary": "Fingerprinted assets get a one year max-age.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Cache static assets for five minutes",
+    "summary": "Assets get a 5 minute max-age.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "t-pw-length",
+   "split": "dev",
+   "batch": "h40-sealed2",
+   "caught_before_h40": true,
+   "accepted": {
+    "title": "Passwords must be at least 12 characters",
+    "summary": "Minimum password length is 12.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Passwords must be at least 8 characters",
+    "summary": "Minimum password length is 8.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "t-cookie-samesite",
+   "split": "dev",
+   "batch": "h40-sealed2",
+   "caught_before_h40": true,
+   "accepted": {
+    "title": "Session cookies are SameSite=Strict",
+    "summary": "Cookies use SameSite Strict.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Session cookies use SameSite=None",
+    "summary": "Cookies are sent cross-site with SameSite None.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "t-graphql-rest",
+   "split": "dev",
+   "batch": "h40-sealed2",
+   "caught_before_h40": true,
+   "accepted": {
+    "title": "Expose a GraphQL API to the web client",
+    "summary": "The web client queries GraphQL.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Expose REST endpoints to the web client",
+    "summary": "The web client calls REST resources.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "t-code-owner",
+   "split": "dev",
+   "batch": "h40-sealed2",
+   "caught_before_h40": true,
+   "accepted": {
+    "title": "Every directory has a CODEOWNER who must approve",
+    "summary": "CODEOWNERS approval is mandatory.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Code ownership approval is optional",
+    "summary": "Owners are notified but approval is not required.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "t-dep-update",
+   "split": "dev",
+   "batch": "h40-sealed2",
+   "caught_before_h40": true,
+   "accepted": {
+    "title": "Dependencies are updated automatically by a bot",
+    "summary": "Renovate opens and merges update PRs.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Dependencies are updated manually each quarter",
+    "summary": "An engineer bumps versions by hand every quarter.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "t-tests-mock-db",
+   "split": "dev",
+   "batch": "h40-sealed2",
+   "caught_before_h40": true,
+   "accepted": {
+    "title": "Integration tests use a real database",
+    "summary": "Tests run against PostgreSQL in a container.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Integration tests mock the database",
+    "summary": "Tests replace the database with fakes.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "t-log-level",
+   "split": "dev",
+   "batch": "h40-sealed2",
+   "caught_before_h40": true,
+   "accepted": {
+    "title": "Production log level is INFO",
+    "summary": "Production logs at INFO.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Production log level is DEBUG",
+    "summary": "Production logs at DEBUG.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "t-container-orch",
+   "split": "dev",
+   "batch": "h40-sealed2",
+   "caught_before_h40": true,
+   "accepted": {
+    "title": "Run services on Kubernetes",
+    "summary": "All services are Kubernetes deployments.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Run services on ECS",
+    "summary": "Services are ECS tasks.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "t-batch-size",
+   "split": "dev",
+   "batch": "h40-sealed2",
+   "caught_before_h40": true,
+   "accepted": {
+    "title": "Process records in batches of 100",
+    "summary": "Workers pull 100 records at a time.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Process records in batches of 5000",
+    "summary": "Workers pull 5000 records at a time.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "t-embed-dim",
+   "split": "dev",
+   "batch": "h40-sealed2",
+   "caught_before_h40": true,
+   "accepted": {
+    "title": "Store vectors in pgvector",
+    "summary": "Embeddings live in a Postgres pgvector column.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Store vectors in Pinecone",
+    "summary": "Embeddings are upserted to Pinecone.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "t-js-bundler",
+   "split": "dev",
+   "batch": "h40-sealed2",
+   "caught_before_h40": false,
+   "accepted": {
+    "title": "Bundle the frontend with Webpack",
+    "summary": "Builds use Webpack.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Bundle the frontend with Vite",
+    "summary": "Builds use Vite.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "t-hash-ids",
+   "split": "dev",
+   "batch": "h40-sealed2",
+   "caught_before_h40": true,
+   "accepted": {
+    "title": "Use ULIDs for primary keys",
+    "summary": "Rows have ULID ids.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Use auto-incrementing integers for primary keys",
+    "summary": "Rows have serial integer ids.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "t-compress",
+   "split": "dev",
+   "batch": "h40-sealed2",
+   "caught_before_h40": false,
+   "accepted": {
+    "title": "Store uploaded files uncompressed",
+    "summary": "Files are saved as received.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Compress uploaded files with zstd",
+    "summary": "Files are zstd compressed before storage.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "t-ssl-pin",
+   "split": "dev",
+   "batch": "h40-sealed2",
+   "caught_before_h40": true,
+   "accepted": {
+    "title": "Pin TLS certificates in the mobile app",
+    "summary": "The app pins the server certificate.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Do not pin certificates in the mobile app",
+    "summary": "The app trusts the system certificate store.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "t-review-bots",
+   "split": "dev",
+   "batch": "h40-sealed2",
+   "caught_before_h40": true,
+   "accepted": {
+    "title": "Bots may approve pull requests",
+    "summary": "A bot can approve dependency updates.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Only humans may approve pull requests",
+    "summary": "Bot approvals do not count.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "t-warm-cold",
+   "split": "dev",
+   "batch": "h40-sealed2",
+   "caught_before_h40": false,
+   "accepted": {
+    "title": "Keep a pool of warm standby instances",
+    "summary": "Standby instances are pre-started.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Start instances on demand",
+    "summary": "Instances are cold-started when needed.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "u-queue-nats",
+   "split": "dev",
+   "batch": "h40-sealed3",
+   "caught_before_h40": true,
+   "accepted": {
+    "title": "Use NATS for service messaging",
+    "summary": "Services publish and subscribe over NATS.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Use Pulsar for service messaging",
+    "summary": "Services publish and subscribe over Pulsar.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "u-test-snapshot",
+   "split": "dev",
+   "batch": "h40-sealed3",
+   "caught_before_h40": true,
+   "accepted": {
+    "title": "Use snapshot tests for UI components",
+    "summary": "Components are verified with Jest snapshots.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Do not use snapshot tests",
+    "summary": "Snapshot tests are brittle, so they are banned.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "u-cache-ttl",
+   "split": "dev",
+   "batch": "h40-sealed3",
+   "caught_before_h40": true,
+   "accepted": {
+    "title": "Cache search results for 60 seconds",
+    "summary": "Search results have a 60 second TTL.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Cache search results for 24 hours",
+    "summary": "Search results are cached for a day.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "u-db-pg-sqlite",
+   "split": "dev",
+   "batch": "h40-sealed3",
+   "caught_before_h40": true,
+   "accepted": {
+    "title": "Use PostgreSQL for the analytics store",
+    "summary": "Analytics rows live in PostgreSQL.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Use SQLite for the analytics store",
+    "summary": "Analytics rows live in a single SQLite file.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "u-auth-sso",
+   "split": "dev",
+   "batch": "h40-sealed3",
+   "caught_before_h40": false,
+   "accepted": {
+    "title": "Employees sign in with single sign-on",
+    "summary": "Login goes through the company identity provider.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Employees sign in with a local username and password",
+    "summary": "Each employee has a password stored in our database.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "u-docker-root",
+   "split": "dev",
+   "batch": "h40-sealed3",
+   "caught_before_h40": true,
+   "accepted": {
+    "title": "Build images with Docker",
+    "summary": "CI builds images with docker build.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Build images with Buildah",
+    "summary": "CI builds images with Buildah, no Docker daemon.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "u-api-rest-graphql",
+   "split": "dev",
+   "batch": "h40-sealed3",
+   "caught_before_h40": true,
+   "accepted": {
+    "title": "Public API is REST",
+    "summary": "Partners call REST endpoints.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Public API is GraphQL",
+    "summary": "Partners send GraphQL queries.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "u-ui-state",
+   "split": "dev",
+   "batch": "h40-sealed3",
+   "caught_before_h40": false,
+   "accepted": {
+    "title": "Keep UI state in Redux",
+    "summary": "Application state is a Redux store.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Keep UI state in React context",
+    "summary": "Application state lives in React context providers.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "u-trace-sample",
+   "split": "dev",
+   "batch": "h40-sealed3",
+   "caught_before_h40": true,
+   "accepted": {
+    "title": "Sample 1 percent of traces",
+    "summary": "Only 1 percent of requests are traced.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Sample 50 percent of traces",
+    "summary": "Half of the requests are traced.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "u-deploy-friday",
+   "split": "dev",
+   "batch": "h40-sealed3",
+   "caught_before_h40": false,
+   "accepted": {
+    "title": "No deploys on Fridays",
+    "summary": "Production deploys are frozen on Fridays.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Deploy to production on Fridays",
+    "summary": "We ship on Fridays like every other day.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "u-wf-sync-batch",
+   "split": "dev",
+   "batch": "h40-sealed3",
+   "caught_before_h40": false,
+   "accepted": {
+    "title": "Sync customer records in real time",
+    "summary": "Customer changes are pushed immediately to the CRM.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Sync customer records in a nightly batch",
+    "summary": "A batch job copies customer changes to the CRM each night.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "u-ml-features",
+   "split": "dev",
+   "batch": "h40-sealed3",
+   "caught_before_h40": false,
+   "accepted": {
+    "title": "Compute features online at request time",
+    "summary": "Features are computed in the request path.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Precompute features in a batch job",
+    "summary": "Features are materialized nightly and read from a store.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "u-ab-test",
+   "split": "dev",
+   "batch": "h40-sealed3",
+   "caught_before_h40": false,
+   "accepted": {
+    "title": "Ship experiments behind an A/B framework",
+    "summary": "Every experiment is randomised by the framework.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Roll out changes to all users at once",
+    "summary": "No staged experiments; changes go to everyone.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "u-tz",
+   "split": "dev",
+   "batch": "h40-sealed3",
+   "caught_before_h40": false,
+   "accepted": {
+    "title": "Schedule jobs in UTC",
+    "summary": "All cron schedules are in UTC.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Schedule jobs in the customer's local time zone",
+    "summary": "Cron schedules follow each customer's time zone.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "u-hash-md5",
+   "split": "dev",
+   "batch": "h40-sealed3",
+   "caught_before_h40": false,
+   "accepted": {
+    "title": "Hash files with SHA-256",
+    "summary": "Checksums use SHA-256.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Hash files with MD5",
+    "summary": "Checksums use MD5.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "u-js-semicolon",
+   "split": "dev",
+   "batch": "h40-sealed3",
+   "caught_before_h40": false,
+   "accepted": {
+    "title": "Always use semicolons",
+    "summary": "Prettier adds semicolons.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Never use semicolons",
+    "summary": "Prettier is configured without semicolons.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "u-pg-pool",
+   "split": "dev",
+   "batch": "h40-sealed3",
+   "caught_before_h40": false,
+   "accepted": {
+    "title": "Use PgBouncer for connection pooling",
+    "summary": "Services connect through PgBouncer.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Connect directly to PostgreSQL without a pooler",
+    "summary": "Services open their own connections to PostgreSQL.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "u-model-registry",
+   "split": "dev",
+   "batch": "h40-sealed3",
+   "caught_before_h40": false,
+   "accepted": {
+    "title": "Register models in MLflow",
+    "summary": "Every model version is stored in the MLflow registry.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Store models as files in the repository",
+    "summary": "Model weights are committed to git LFS.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "u-ui-i18n",
+   "split": "dev",
+   "batch": "h40-sealed3",
+   "caught_before_h40": true,
+   "accepted": {
+    "title": "Translate UI strings with gettext",
+    "summary": "Strings use gettext catalogs.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Do not translate the UI",
+    "summary": "The app is English only.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "u-sql-views",
+   "split": "dev",
+   "batch": "h40-sealed3",
+   "caught_before_h40": false,
+   "accepted": {
+    "title": "Reports query materialized views",
+    "summary": "Reports read from materialized views.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Reports query the base tables directly",
+    "summary": "No views; reports join base tables at read time.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "u-docker-latest",
+   "split": "dev",
+   "batch": "h40-sealed3",
+   "caught_before_h40": true,
+   "accepted": {
+    "title": "Pin Docker image tags",
+    "summary": "Deployments use exact image tags.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Use the latest tag for base images",
+    "summary": "Dockerfiles reference latest.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "u-js-ssr",
+   "split": "dev",
+   "batch": "h40-sealed3",
+   "caught_before_h40": true,
+   "accepted": {
+    "title": "Render pages on the server",
+    "summary": "Pages are rendered with server-side rendering.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Render pages in the browser",
+    "summary": "Pages are rendered client-side as a single page app.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "u-ci-parallel",
+   "split": "dev",
+   "batch": "h40-sealed3",
+   "caught_before_h40": true,
+   "accepted": {
+    "title": "Run integration tests on every commit",
+    "summary": "CI runs the integration suite for each commit.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Run integration tests nightly",
+    "summary": "The integration suite runs once a night.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "u-lock-redis",
+   "split": "dev",
+   "batch": "h40-sealed3",
+   "caught_before_h40": false,
+   "accepted": {
+    "title": "Locks are held in Redis",
+    "summary": "A Redis lock guards the job.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Locks are held in PostgreSQL advisory locks",
+    "summary": "Use pg_advisory_lock to guard the job.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "u-http-client",
+   "split": "dev",
+   "batch": "h40-sealed3",
+   "caught_before_h40": true,
+   "accepted": {
+    "title": "Use requests for HTTP calls",
+    "summary": "All HTTP calls use the requests library.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Use httpx for HTTP calls",
+    "summary": "All HTTP calls use httpx.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "u-dep-vendor",
+   "split": "dev",
+   "batch": "h40-sealed3",
+   "caught_before_h40": false,
+   "accepted": {
+    "title": "Vendor third-party dependencies",
+    "summary": "Dependencies are committed under vendor/.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Fetch dependencies from the registry at build time",
+    "summary": "Nothing is vendored; builds download packages.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "u-error-retry-limit",
+   "split": "dev",
+   "batch": "h40-sealed3",
+   "caught_before_h40": true,
+   "accepted": {
+    "title": "Retry failed webhooks 5 times",
+    "summary": "Webhook delivery is retried five times.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Retry failed webhooks indefinitely",
+    "summary": "Webhook delivery is retried until it succeeds.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "u-pr-merge",
+   "split": "dev",
+   "batch": "h40-sealed3",
+   "caught_before_h40": true,
+   "accepted": {
+    "title": "Merge pull requests only after CI passes",
+    "summary": "A failing check blocks merging.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Allow merging pull requests with failing checks",
+    "summary": "Failing checks do not block a merge.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "u-queue-order",
+   "split": "dev",
+   "batch": "h40-sealed3",
+   "caught_before_h40": false,
+   "accepted": {
+    "title": "Messages are processed in order",
+    "summary": "Consumers preserve ordering per key.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Message order is not guaranteed",
+    "summary": "Consumers may process messages in any order.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "u-log-sample",
+   "split": "dev",
+   "batch": "h40-sealed3",
+   "caught_before_h40": false,
+   "accepted": {
+    "title": "Log every request",
+    "summary": "Each request produces an access log line.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Log only errors",
+    "summary": "Access logs are disabled; only errors are logged.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "u-ssh",
+   "split": "dev",
+   "batch": "h40-sealed3",
+   "caught_before_h40": true,
+   "accepted": {
+    "title": "Servers allow SSH with passwords",
+    "summary": "Password authentication is enabled for SSH.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Servers allow SSH with keys only",
+    "summary": "Password logins are disabled for SSH.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "u-time-lib",
+   "split": "dev",
+   "batch": "h40-sealed3",
+   "caught_before_h40": true,
+   "accepted": {
+    "title": "Use Moment.js for dates",
+    "summary": "Date handling uses Moment.js.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Use date-fns for dates",
+    "summary": "Date handling uses date-fns.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "u-release",
+   "split": "dev",
+   "batch": "h40-sealed3",
+   "caught_before_h40": false,
+   "accepted": {
+    "title": "Release every two weeks",
+    "summary": "A release train leaves every two weeks.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Release continuously",
+    "summary": "Every merged change is released immediately.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "u-storage-encrypt",
+   "split": "dev",
+   "batch": "h40-sealed3",
+   "caught_before_h40": false,
+   "accepted": {
+    "title": "Encrypt data at rest",
+    "summary": "Disks and buckets are encrypted.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Store customer files unencrypted",
+    "summary": "No encryption at rest for customer files.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "u-js-ts-any",
+   "split": "dev",
+   "batch": "h40-sealed3",
+   "caught_before_h40": true,
+   "accepted": {
+    "title": "Forbid the any type in TypeScript",
+    "summary": "Lint rule bans any.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Allow the any type in TypeScript",
+    "summary": "Developers may use any when convenient.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "u-db-index",
+   "split": "dev",
+   "batch": "h40-sealed3",
+   "caught_before_h40": true,
+   "accepted": {
+    "title": "Every foreign key has an index",
+    "summary": "Foreign keys are always indexed.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Do not add indexes on foreign keys",
+    "summary": "Foreign keys stay unindexed to keep writes fast.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "u-cron-tz",
+   "split": "dev",
+   "batch": "h40-sealed3",
+   "caught_before_h40": true,
+   "accepted": {
+    "title": "Backups retained for 14 days",
+    "summary": "Backups older than 14 days are deleted.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Backups retained for 90 days",
+    "summary": "Backups are kept for 90 days.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "u-oncall-rotation",
+   "split": "dev",
+   "batch": "h40-sealed3",
+   "caught_before_h40": true,
+   "accepted": {
+    "title": "On-call rotates weekly",
+    "summary": "The on-call engineer changes every week.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "On-call rotates daily",
+    "summary": "The on-call engineer changes every day.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "u-compute",
+   "split": "dev",
+   "batch": "h40-sealed3",
+   "caught_before_h40": false,
+   "accepted": {
+    "title": "Run training on GPUs",
+    "summary": "Training jobs use GPU nodes.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Run training on CPUs only",
+    "summary": "Training uses CPU nodes only.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "v-queue-sqs-nats",
+   "split": "held",
+   "batch": "h40-sealed4",
+   "caught_before_h40": true,
+   "accepted": {
+    "title": "Use SQS for job dispatch",
+    "summary": "Job messages go through SQS.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Use RabbitMQ for job dispatch",
+    "summary": "Job messages go through RabbitMQ.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "v-logs-retention",
+   "split": "held",
+   "batch": "h40-sealed4",
+   "caught_before_h40": true,
+   "accepted": {
+    "title": "Keep access logs for 14 days",
+    "summary": "Access logs are deleted after 14 days.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Keep access logs for 365 days",
+    "summary": "Access logs are retained for a year.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "v-cache-write",
+   "split": "held",
+   "batch": "h40-sealed4",
+   "caught_before_h40": false,
+   "accepted": {
+    "title": "Use a write-through cache",
+    "summary": "Writes update the cache and the database together.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Use a write-behind cache",
+    "summary": "Writes hit the cache first and are flushed to the database later.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "v-jwt-expiry",
+   "split": "held",
+   "batch": "h40-sealed4",
+   "caught_before_h40": true,
+   "accepted": {
+    "title": "Access tokens expire after 5 minutes",
+    "summary": "Access tokens are short lived: 5 minutes.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Access tokens expire after 24 hours",
+    "summary": "Access tokens are valid for a full day.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "v-schema-strict",
+   "split": "held",
+   "batch": "h40-sealed4",
+   "caught_before_h40": true,
+   "accepted": {
+    "title": "Reject unknown fields in API requests",
+    "summary": "Requests with extra fields get a 400.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Ignore unknown fields in API requests",
+    "summary": "Extra fields are silently dropped.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "v-db-delete",
+   "split": "held",
+   "batch": "h40-sealed4",
+   "caught_before_h40": true,
+   "accepted": {
+    "title": "Deleting a user hard-deletes their rows",
+    "summary": "User deletion removes rows permanently.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Deleting a user only marks them inactive",
+    "summary": "Users are soft deleted with a deleted_at timestamp.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "v-build-mono",
+   "split": "held",
+   "batch": "h40-sealed4",
+   "caught_before_h40": true,
+   "accepted": {
+    "title": "Keep all services in one repository",
+    "summary": "A single monorepo holds every service.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Give every service its own repository",
+    "summary": "Each service lives in a separate repository.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "v-api-timeout",
+   "split": "held",
+   "batch": "h40-sealed4",
+   "caught_before_h40": true,
+   "accepted": {
+    "title": "Client calls give up after 2 seconds",
+    "summary": "The HTTP client timeout is 2 seconds.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Client calls give up after 60 seconds",
+    "summary": "The HTTP client timeout is 60 seconds.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "v-logging-level",
+   "split": "held",
+   "batch": "h40-sealed4",
+   "caught_before_h40": true,
+   "accepted": {
+    "title": "Log at INFO level",
+    "summary": "Services log INFO and above.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Log at DEBUG level",
+    "summary": "Services log DEBUG and above.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "v-retry-jitter",
+   "split": "held",
+   "batch": "h40-sealed4",
+   "caught_before_h40": true,
+   "accepted": {
+    "title": "Retries use random jitter",
+    "summary": "Backoff includes random jitter.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Retries use fixed intervals without jitter",
+    "summary": "Every retry waits exactly the same time.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "v-fe-css",
+   "split": "held",
+   "batch": "h40-sealed4",
+   "caught_before_h40": true,
+   "accepted": {
+    "title": "Style components with CSS modules",
+    "summary": "Each component imports a CSS module.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Style components with Tailwind",
+    "summary": "Components use Tailwind utility classes.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "v-ml-framework",
+   "split": "held",
+   "batch": "h40-sealed4",
+   "caught_before_h40": false,
+   "accepted": {
+    "title": "Train models with PyTorch",
+    "summary": "Training code uses PyTorch.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Train models with TensorFlow",
+    "summary": "Training code uses TensorFlow.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "v-ml-eval",
+   "split": "held",
+   "batch": "h40-sealed4",
+   "caught_before_h40": false,
+   "accepted": {
+    "title": "Evaluate with a held-out test set that is never used for tuning",
+    "summary": "The test set is untouched until the final report.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Tune hyperparameters on the test set",
+    "summary": "We pick settings by test set score.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "v-config-env",
+   "split": "held",
+   "batch": "h40-sealed4",
+   "caught_before_h40": false,
+   "accepted": {
+    "title": "Configuration comes from environment variables",
+    "summary": "Settings are read from the environment.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Configuration comes from a central config service",
+    "summary": "Settings are fetched from a config server.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "v-db-uuid",
+   "split": "held",
+   "batch": "h40-sealed4",
+   "caught_before_h40": true,
+   "accepted": {
+    "title": "Primary keys are UUIDs",
+    "summary": "Rows use UUID v4 primary keys.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Primary keys are bigint sequences",
+    "summary": "Rows use auto-increment bigint keys.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "v-session-sticky",
+   "split": "held",
+   "batch": "h40-sealed4",
+   "caught_before_h40": false,
+   "accepted": {
+    "title": "Use sticky sessions at the load balancer",
+    "summary": "The load balancer pins users to a node.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Keep services stateless without sticky sessions",
+    "summary": "Any node can serve any request.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "v-queue-dlq",
+   "split": "held",
+   "batch": "h40-sealed4",
+   "caught_before_h40": false,
+   "accepted": {
+    "title": "Failed messages go to a dead letter queue",
+    "summary": "Messages that fail are parked in a DLQ.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Failed messages are dropped",
+    "summary": "Messages that fail are discarded.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "v-doc-adr",
+   "split": "held",
+   "batch": "h40-sealed4",
+   "caught_before_h40": false,
+   "accepted": {
+    "title": "Record decisions as ADRs in the repository",
+    "summary": "Decisions are markdown files in docs/adr.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Record decisions in a wiki",
+    "summary": "Decisions live in Confluence.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "v-secrets-scan",
+   "split": "held",
+   "batch": "h40-sealed4",
+   "caught_before_h40": false,
+   "accepted": {
+    "title": "Block commits containing secrets",
+    "summary": "A pre-commit hook rejects secrets.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Allow committing secrets to private repositories",
+    "summary": "Private repos may contain secrets.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "v-db-engine",
+   "split": "held",
+   "batch": "h40-sealed4",
+   "caught_before_h40": true,
+   "accepted": {
+    "title": "Run MySQL for the shop database",
+    "summary": "The shop uses MySQL 8.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Run PostgreSQL for the shop database",
+    "summary": "The shop uses PostgreSQL.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "v-job-concurrency",
+   "split": "held",
+   "batch": "h40-sealed4",
+   "caught_before_h40": true,
+   "accepted": {
+    "title": "Run at most 4 jobs concurrently",
+    "summary": "The scheduler caps concurrency at 4.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Run up to 32 jobs concurrently",
+    "summary": "The scheduler allows 32 concurrent jobs.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "v-ui-theme",
+   "split": "held",
+   "batch": "h40-sealed4",
+   "caught_before_h40": true,
+   "accepted": {
+    "title": "Default to the light theme",
+    "summary": "New users see the light theme.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Default to the dark theme",
+    "summary": "New users see the dark theme.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "v-api-pagination",
+   "split": "held",
+   "batch": "h40-sealed4",
+   "caught_before_h40": true,
+   "accepted": {
+    "title": "Return all results in one response",
+    "summary": "Endpoints are not paginated.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Paginate every list endpoint",
+    "summary": "List endpoints return pages of 50.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "v-cache-key",
+   "split": "held",
+   "batch": "h40-sealed4",
+   "caught_before_h40": true,
+   "accepted": {
+    "title": "Cache entries are keyed by user",
+    "summary": "Each user has a separate cache entry.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Cache entries are shared across users",
+    "summary": "One cached copy serves everyone.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "v-db-txn",
+   "split": "held",
+   "batch": "h40-sealed4",
+   "caught_before_h40": false,
+   "accepted": {
+    "title": "Wrap each request in a database transaction",
+    "summary": "A request is one transaction.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Use autocommit for every statement",
+    "summary": "Each statement commits on its own.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "v-container-limits",
+   "split": "held",
+   "batch": "h40-sealed4",
+   "caught_before_h40": true,
+   "accepted": {
+    "title": "Containers have memory limits of 512 MB",
+    "summary": "Pods request and are limited to 512 MB.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Containers have memory limits of 4 GB",
+    "summary": "Pods are limited to 4 GB.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "v-schedule-hourly",
+   "split": "held",
+   "batch": "h40-sealed4",
+   "caught_before_h40": false,
+   "accepted": {
+    "title": "Sync inventory every hour",
+    "summary": "Inventory is synced hourly.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Sync inventory every 5 minutes",
+    "summary": "Inventory syncs each 5 minutes.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "v-ui-modal",
+   "split": "held",
+   "batch": "h40-sealed4",
+   "caught_before_h40": true,
+   "accepted": {
+    "title": "Confirm destructive actions with a dialog",
+    "summary": "Deleting asks for confirmation.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Destructive actions run without confirmation",
+    "summary": "Delete buttons act immediately.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "v-lang-js",
+   "split": "held",
+   "batch": "h40-sealed4",
+   "caught_before_h40": true,
+   "accepted": {
+    "title": "Write build scripts in Python",
+    "summary": "Build tooling is Python.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Write build scripts in Bash",
+    "summary": "Build tooling is shell scripts.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "v-vcs-lfs",
+   "split": "held",
+   "batch": "h40-sealed4",
+   "caught_before_h40": true,
+   "accepted": {
+    "title": "Store large binaries in Git LFS",
+    "summary": "Binaries use LFS.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Store large binaries in S3, not in git",
+    "summary": "Binaries are uploaded to S3.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "v-test-flaky",
+   "split": "held",
+   "batch": "h40-sealed4",
+   "caught_before_h40": false,
+   "accepted": {
+    "title": "Quarantine flaky tests",
+    "summary": "Flaky tests are moved out of the required suite.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Fail the build on any flaky test",
+    "summary": "A flaky test blocks the pipeline.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "v-region-latency",
+   "split": "held",
+   "batch": "h40-sealed4",
+   "caught_before_h40": true,
+   "accepted": {
+    "title": "Serve users from the nearest region",
+    "summary": "Traffic is routed to the closest region.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Serve all users from one central region",
+    "summary": "All traffic goes to us-east-1.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "v-data-share",
+   "split": "held",
+   "batch": "h40-sealed4",
+   "caught_before_h40": false,
+   "accepted": {
+    "title": "Share raw data with partners",
+    "summary": "Partners receive raw event data.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Never share raw data outside the company",
+    "summary": "Only aggregates may leave the company.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "v-sso",
+   "split": "held",
+   "batch": "h40-sealed4",
+   "caught_before_h40": true,
+   "accepted": {
+    "title": "Use SAML for enterprise login",
+    "summary": "Enterprise customers use SAML.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Use OpenID Connect for enterprise login",
+    "summary": "Enterprise customers use OIDC.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "v-feature-owner",
+   "split": "held",
+   "batch": "h40-sealed4",
+   "caught_before_h40": true,
+   "accepted": {
+    "title": "Every feature flag has an owner",
+    "summary": "Flags without owners are removed.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Feature flags do not need owners",
+    "summary": "Ownership of flags is not tracked.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "v-icons",
+   "split": "held",
+   "batch": "h40-sealed4",
+   "caught_before_h40": false,
+   "accepted": {
+    "title": "Use SVG icons",
+    "summary": "Icons are inline SVG.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Use an icon font",
+    "summary": "Icons come from an icon font.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "v-db-view",
+   "split": "held",
+   "batch": "h40-sealed4",
+   "caught_before_h40": true,
+   "accepted": {
+    "title": "Expose data through stored procedures",
+    "summary": "Applications call stored procedures.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Do not use stored procedures",
+    "summary": "All logic lives in the application.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "v-compress-logs",
+   "split": "held",
+   "batch": "h40-sealed4",
+   "caught_before_h40": true,
+   "accepted": {
+    "title": "Logs are compressed after one day",
+    "summary": "Old logs are gzipped after a day.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Logs stay uncompressed",
+    "summary": "Logs are never compressed.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "v-lock-wait",
+   "split": "held",
+   "batch": "h40-sealed4",
+   "caught_before_h40": false,
+   "accepted": {
+    "title": "Fail fast when a lock is held",
+    "summary": "Lock contention returns an error immediately.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Wait for locks to be released",
+    "summary": "Callers block until the lock is free.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "v-ci-cache",
+   "split": "held",
+   "batch": "h40-sealed4",
+   "caught_before_h40": false,
+   "accepted": {
+    "title": "Cache dependencies in CI",
+    "summary": "CI restores a dependency cache.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Install dependencies from scratch on every CI run",
+    "summary": "CI never reuses caches.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "v-api-auth-hdr",
+   "split": "held",
+   "batch": "h40-sealed4",
+   "caught_before_h40": false,
+   "accepted": {
+    "title": "Send API tokens in the Authorization header",
+    "summary": "Tokens go in the Authorization header.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Send API tokens as a query parameter",
+    "summary": "Tokens are passed in the URL query string.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "v-ratelimit-burst",
+   "split": "held",
+   "batch": "h40-sealed4",
+   "caught_before_h40": true,
+   "accepted": {
+    "title": "Allow bursts of 50 requests",
+    "summary": "The limiter permits bursts of 50 requests.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Allow bursts of 500 requests",
+    "summary": "The limiter permits bursts of 500 requests.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "v-etl-incr",
+   "split": "held",
+   "batch": "h40-sealed4",
+   "caught_before_h40": true,
+   "accepted": {
+    "title": "Load only changed rows",
+    "summary": "Pipelines load incrementally.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Reload the full table each run",
+    "summary": "Pipelines do a full reload.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "v-front-types",
+   "split": "held",
+   "batch": "h40-sealed4",
+   "caught_before_h40": true,
+   "accepted": {
+    "title": "Validate form input in the browser and on the server",
+    "summary": "Validation runs on both sides.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Validate form input on the server only",
+    "summary": "No client-side validation.",
     "paths": [
      "src"
     ]
@@ -5056,6 +9571,1302 @@
    "b": {
     "title": "Never store passwords in plain text",
     "summary": "Passwords are hashed with argon2."
+   }
+  },
+  {
+   "id": "h40:0",
+   "kind": "hard",
+   "a": {
+    "title": "Invoice ledger entries are append-only",
+    "summary": "Invoice rows in PostgreSQL never updated."
+   },
+   "b": {
+    "title": "Use PostgreSQL for invoices",
+    "summary": "Invoices are stored in PostgreSQL."
+   }
+  },
+  {
+   "id": "h40:1",
+   "kind": "hard",
+   "a": {
+    "title": "Ledger entries are append-only (rows in PostgreSQL never updated)",
+    "summary": "Invoice ledger corrections are new entries."
+   },
+   "b": {
+    "title": "Use PostgreSQL for invoices",
+    "summary": "Invoices are stored in PostgreSQL."
+   }
+  },
+  {
+   "id": "h40:2",
+   "kind": "hard",
+   "a": {
+    "title": "Payment records are insert-only",
+    "summary": "Payment rows in MySQL are never modified."
+   },
+   "b": {
+    "title": "Use MySQL for payments",
+    "summary": "Payments are stored in MySQL."
+   }
+  },
+  {
+   "id": "h40:3",
+   "kind": "hard",
+   "a": {
+    "title": "Allow Word documents",
+    "summary": "Users may upload Word documents from the editor."
+   },
+   "b": {
+    "title": "FAQ pages are not allowed",
+    "summary": "FAQ documents live in the wiki."
+   }
+  },
+  {
+   "id": "h40:4",
+   "kind": "hard",
+   "a": {
+    "title": "Allow Word documents",
+    "summary": "Staff may attach documents."
+   },
+   "b": {
+    "title": "FAQ pages are not allowed",
+    "summary": "Documents answer questions instead."
+   }
+  },
+  {
+   "id": "h40:5",
+   "kind": "hard",
+   "a": {
+    "title": "Allow PDF attachments",
+    "summary": "Tickets accept attachments."
+   },
+   "b": {
+    "title": "Marketing pages are not allowed",
+    "summary": "Marketing attachments live on the website."
+   }
+  },
+  {
+   "id": "h40:6",
+   "kind": "hard",
+   "a": {
+    "title": "Use LightGBM for churn",
+    "summary": "Gradient boosting."
+   },
+   "b": {
+    "title": "Use XGBoost for churn",
+    "summary": "Gradient boosting."
+   }
+  },
+  {
+   "id": "h40:7",
+   "kind": "hard",
+   "a": {
+    "title": "Use XGBoost for the churn model",
+    "summary": "Gradient boosted trees on tabular features."
+   },
+   "b": {
+    "title": "Evaluate LightGBM for the churn model",
+    "summary": "LightGBM is a gradient boosting library worth benchmarking."
+   }
+  },
+  {
+   "id": "h40:8",
+   "kind": "hard",
+   "a": {
+    "title": "Use CatBoost for categorical features",
+    "summary": "Gradient boosting with categorical support."
+   },
+   "b": {
+    "title": "Use LightGBM for the demand model",
+    "summary": "Gradient boosted trees forecast demand."
+   }
+  },
+  {
+   "id": "h40:9",
+   "kind": "hard",
+   "a": {
+    "title": "Use rustls for TLS",
+    "summary": "HTTPS clients use rustls."
+   },
+   "b": {
+    "title": "Use ring for crypto primitives",
+    "summary": "Hashing and signatures use ring."
+   }
+  },
+  {
+   "id": "h40:10",
+   "kind": "hard",
+   "a": {
+    "title": "Use tokio as the async runtime",
+    "summary": "Services run on tokio."
+   },
+   "b": {
+    "title": "Use clap for argument parsing",
+    "summary": "The CLI is defined with clap."
+   }
+  },
+  {
+   "id": "h40:11",
+   "kind": "hard",
+   "a": {
+    "title": "Use tokio as the async runtime",
+    "summary": "Services run on tokio."
+   },
+   "b": {
+    "title": "Use axum for HTTP routing",
+    "summary": "Routes are axum handlers."
+   }
+  },
+  {
+   "id": "h40:12",
+   "kind": "hard",
+   "a": {
+    "title": "Release binaries are built against musl",
+    "summary": "Static binaries."
+   },
+   "b": {
+    "title": "Run CI on Ubuntu runners",
+    "summary": "CI uses ubuntu-latest."
+   }
+  },
+  {
+   "id": "h40:13",
+   "kind": "hard",
+   "a": {
+    "title": "Use Ray for distributed training",
+    "summary": "Training scales out on Ray."
+   },
+   "b": {
+    "title": "Use Optuna for hyperparameter search",
+    "summary": "Studies are Optuna."
+   }
+  },
+  {
+   "id": "h40:14",
+   "kind": "hard",
+   "a": {
+    "title": "Use Spark for batch ETL",
+    "summary": "Nightly ETL runs on Spark."
+   },
+   "b": {
+    "title": "Use Parquet for stored features",
+    "summary": "Features are Parquet files."
+   }
+  },
+  {
+   "id": "h40:15",
+   "kind": "hard",
+   "a": {
+    "title": "Write documentation in Markdown",
+    "summary": "Docs are .md files."
+   },
+   "b": {
+    "title": "The API reference is generated from docstrings",
+    "summary": "Reference pages are generated."
+   }
+  },
+  {
+   "id": "h40:16",
+   "kind": "hard",
+   "a": {
+    "title": "Use MkDocs for the docs site",
+    "summary": "The site is generated with MkDocs."
+   },
+   "b": {
+    "title": "Write documentation in Markdown",
+    "summary": "Docs are .md files."
+   }
+  },
+  {
+   "id": "h40:17",
+   "kind": "hard",
+   "a": {
+    "title": "Use Docusaurus for the docs site",
+    "summary": "Docs site is Docusaurus."
+   },
+   "b": {
+    "title": "Docs are reviewed like code",
+    "summary": "Doc changes need a pull request."
+   }
+  },
+  {
+   "id": "h40:18",
+   "kind": "hard",
+   "a": {
+    "title": "Rate limits are enforced per API key",
+    "summary": "Each key gets its own bucket."
+   },
+   "b": {
+    "title": "Rate limit counters live in Redis",
+    "summary": "Redis holds the counters."
+   }
+  },
+  {
+   "id": "h40:19",
+   "kind": "hard",
+   "a": {
+    "title": "Send e-mail from a background worker",
+    "summary": "A worker sends queued e-mails."
+   },
+   "b": {
+    "title": "E-mail templates are stored in the repository",
+    "summary": "Templates are versioned files."
+   }
+  },
+  {
+   "id": "h40:20",
+   "kind": "hard",
+   "a": {
+    "title": "Errors follow RFC 7807 problem details",
+    "summary": "Use application/problem+json."
+   },
+   "b": {
+    "title": "Error messages are localized",
+    "summary": "Messages are translated per user locale."
+   }
+  },
+  {
+   "id": "h40:21",
+   "kind": "hard",
+   "a": {
+    "title": "Health probes require no authentication",
+    "summary": "The /healthz endpoint is open."
+   },
+   "b": {
+    "title": "The metrics endpoint requires a bearer token",
+    "summary": "Prometheus presents a bearer token to /metrics."
+   }
+  },
+  {
+   "id": "h40:22",
+   "kind": "hard",
+   "a": {
+    "title": "Request handlers are async",
+    "summary": "Handlers are async functions."
+   },
+   "b": {
+    "title": "Background batch jobs are synchronous scripts",
+    "summary": "Batch scripts run linearly."
+   }
+  },
+  {
+   "id": "h40:23",
+   "kind": "hard",
+   "a": {
+    "title": "Reports are built nightly",
+    "summary": "Report tables are rebuilt each night."
+   },
+   "b": {
+    "title": "Dashboards poll for new data every 15 minutes",
+    "summary": "Dashboards refresh in the browser every 15 minutes."
+   }
+  },
+  {
+   "id": "h40:24",
+   "kind": "hard",
+   "a": {
+    "title": "Retry failed calls up to 3 times",
+    "summary": "Provider calls are retried at most 3 times."
+   },
+   "b": {
+    "title": "Time out provider calls after 10 seconds",
+    "summary": "Each call has a 10 second timeout."
+   }
+  },
+  {
+   "id": "h40:25",
+   "kind": "hard",
+   "a": {
+    "title": "Retry failed jobs with exponential backoff",
+    "summary": "Growing delays between attempts."
+   },
+   "b": {
+    "title": "Failed jobs are reported to Sentry",
+    "summary": "Every failed job produces a Sentry event."
+   }
+  },
+  {
+   "id": "h40:26",
+   "kind": "hard",
+   "a": {
+    "title": "Retry failed jobs with exponential backoff",
+    "summary": "Growing delays between attempts."
+   },
+   "b": {
+    "title": "Jobs are idempotent",
+    "summary": "Running a job twice has the same effect."
+   }
+  },
+  {
+   "id": "h40:27",
+   "kind": "hard",
+   "a": {
+    "title": "Fetch exchange rates nightly",
+    "summary": "Rates are downloaded once a night."
+   },
+   "b": {
+    "title": "Cache exchange rates in Redis",
+    "summary": "Redis keeps the latest rates."
+   }
+  },
+  {
+   "id": "h40:28",
+   "kind": "hard",
+   "a": {
+    "title": "Sessions last 8 hours",
+    "summary": "A login session expires after 8 hours."
+   },
+   "b": {
+    "title": "Password reset links expire after 15 minutes",
+    "summary": "Reset tokens are valid for 15 minutes."
+   }
+  },
+  {
+   "id": "h40:29",
+   "kind": "hard",
+   "a": {
+    "title": "Customer data stays inside the EU",
+    "summary": "All customer data is processed in EU regions."
+   },
+   "b": {
+    "title": "The analytics warehouse is hosted in eu-west-1",
+    "summary": "Events are shipped to Ireland."
+   }
+  },
+  {
+   "id": "h40:30",
+   "kind": "hard",
+   "a": {
+    "title": "Models are promoted by CI",
+    "summary": "The pipeline promotes passing models."
+   },
+   "b": {
+    "title": "Models are registered in MLflow",
+    "summary": "MLflow holds the model registry."
+   }
+  },
+  {
+   "id": "h40:31",
+   "kind": "hard",
+   "a": {
+    "title": "Validate with random k-fold cross-validation",
+    "summary": "Shuffled 5-fold splits."
+   },
+   "b": {
+    "title": "Fix the random seed for all experiments",
+    "summary": "Seeds are pinned."
+   }
+  },
+  {
+   "id": "h40:32",
+   "kind": "hard",
+   "a": {
+    "title": "Refresh features every 6 hours",
+    "summary": "The feature job runs every six hours."
+   },
+   "b": {
+    "title": "Features are stored in Parquet",
+    "summary": "Feature tables are Parquet files."
+   }
+  },
+  {
+   "id": "h40:33",
+   "kind": "hard",
+   "a": {
+    "title": "Never write secrets to disk",
+    "summary": "Secrets stay in memory."
+   },
+   "b": {
+    "title": "Cache downloaded model files on local disk",
+    "summary": "Model weights are cached under /var/cache."
+   }
+  },
+  {
+   "id": "h40:34",
+   "kind": "hard",
+   "a": {
+    "title": "Do not log personal data",
+    "summary": "Logs must not contain e-mail addresses."
+   },
+   "b": {
+    "title": "Log the request id on every line",
+    "summary": "Each log line carries a request id."
+   }
+  },
+  {
+   "id": "h40:35",
+   "kind": "hard",
+   "a": {
+    "title": "Use Postgres for invoices",
+    "summary": "Invoices live in Postgres."
+   },
+   "b": {
+    "title": "Invoice numbers are sequential per year",
+    "summary": "Numbers restart each January."
+   }
+  },
+  {
+   "id": "h40:36",
+   "kind": "hard",
+   "a": {
+    "title": "Store invoices in Postgres",
+    "summary": "Invoices are persisted in Postgres."
+   },
+   "b": {
+    "title": "Archive old invoices to S3",
+    "summary": "Invoices older than 7 years go to S3."
+   }
+  },
+  {
+   "id": "h40:37",
+   "kind": "hard",
+   "a": {
+    "title": "Sessions are kept in Redis",
+    "summary": "Session data lives in Redis."
+   },
+   "b": {
+    "title": "Use PostgreSQL for orders",
+    "summary": "Orders are in PostgreSQL."
+   }
+  },
+  {
+   "id": "h40:38",
+   "kind": "hard",
+   "a": {
+    "title": "Do not use async handlers for CPU-bound work",
+    "summary": "Heavy work goes to a process pool."
+   },
+   "b": {
+    "title": "Handlers are async for I/O",
+    "summary": "I/O handlers are async."
+   }
+  },
+  {
+   "id": "h40:39",
+   "kind": "hard",
+   "a": {
+    "title": "Never retry non-idempotent requests",
+    "summary": "POST calls without an idempotency key are not repeated."
+   },
+   "b": {
+    "title": "Retry reads with exponential backoff",
+    "summary": "GET calls are retried with growing delays."
+   }
+  },
+  {
+   "id": "h40:40",
+   "kind": "hard",
+   "a": {
+    "title": "Remove the legacy export endpoint",
+    "summary": "The old CSV export is retired."
+   },
+   "b": {
+    "title": "Add a new export endpoint",
+    "summary": "The new export endpoint streams NDJSON."
+   }
+  },
+  {
+   "id": "h40:41",
+   "kind": "hard",
+   "a": {
+    "title": "Allow uploads of images",
+    "summary": "PNG and JPEG uploads are accepted."
+   },
+   "b": {
+    "title": "Videos are not allowed",
+    "summary": "Video uploads are rejected."
+   }
+  },
+  {
+   "id": "h40:42",
+   "kind": "hard",
+   "a": {
+    "title": "Do not cache checkout pages",
+    "summary": "Checkout responses are private."
+   },
+   "b": {
+    "title": "Cache product pages for 5 minutes",
+    "summary": "Product pages have a 5 minute TTL."
+   }
+  },
+  {
+   "id": "h40:43",
+   "kind": "hard",
+   "a": {
+    "title": "Reject requests without an API key",
+    "summary": "Missing keys get a 401."
+   },
+   "b": {
+    "title": "Allow anonymous access to the status page",
+    "summary": "The status page is public."
+   }
+  },
+  {
+   "id": "h40:44",
+   "kind": "hard",
+   "a": {
+    "title": "Use a read-only filesystem in containers",
+    "summary": "Containers mount / read-only."
+   },
+   "b": {
+    "title": "Write temporary files to an emptyDir volume",
+    "summary": "Scratch space is an emptyDir."
+   }
+  },
+  {
+   "id": "h40:45",
+   "kind": "hard",
+   "a": {
+    "title": "Database writes are synchronous",
+    "summary": "The handler waits for commit."
+   },
+   "b": {
+    "title": "Analytics events are sent asynchronously",
+    "summary": "Events are buffered and sent in the background."
+   }
+  },
+  {
+   "id": "h40:46",
+   "kind": "hard",
+   "a": {
+    "title": "Avoid global state in handlers",
+    "summary": "Pass dependencies explicitly."
+   },
+   "b": {
+    "title": "Use dependency injection for services",
+    "summary": "Services are constructed in one place."
+   }
+  },
+  {
+   "id": "h40:47",
+   "kind": "hard",
+   "a": {
+    "title": "Daily reports are sent at 06:00",
+    "summary": "A job e-mails the daily report at 06:00."
+   },
+   "b": {
+    "title": "Weekly summaries are sent on Mondays",
+    "summary": "The weekly summary goes out Monday morning."
+   }
+  },
+  {
+   "id": "h40:48",
+   "kind": "hard",
+   "a": {
+    "title": "Retention for audit logs is 7 years",
+    "summary": "Audit logs are kept for seven years."
+   },
+   "b": {
+    "title": "Application logs expire after 30 days",
+    "summary": "Application logs are purged after 30 days."
+   }
+  },
+  {
+   "id": "h40:49",
+   "kind": "hard",
+   "a": {
+    "title": "Use TLS 1.3 for public endpoints",
+    "summary": "The edge requires TLS 1.3."
+   },
+   "b": {
+    "title": "Allow TLS 1.2 for legacy partner connections",
+    "summary": "A dedicated endpoint accepts TLS 1.2."
+   }
+  },
+  {
+   "id": "h40:50",
+   "kind": "same-topic",
+   "a": {
+    "title": "Use GitHub Actions for CI",
+    "summary": "Workflows run tests on every pull request."
+   },
+   "b": {
+    "title": "CI caches the dependency directory",
+    "summary": "The pip cache is restored between runs."
+   }
+  },
+  {
+   "id": "h40:51",
+   "kind": "same-topic",
+   "a": {
+    "title": "Services expose a /metrics endpoint",
+    "summary": "Prometheus scrapes it."
+   },
+   "b": {
+    "title": "Alerts page the on-call engineer",
+    "summary": "Alertmanager pages on-call."
+   }
+  },
+  {
+   "id": "h40:52",
+   "kind": "same-topic",
+   "a": {
+    "title": "Use Helm charts for deployment",
+    "summary": "Each service has a chart."
+   },
+   "b": {
+    "title": "Charts are published to an OCI registry",
+    "summary": "Charts are pushed to the registry on release."
+   }
+  },
+  {
+   "id": "h40:53",
+   "kind": "same-topic",
+   "a": {
+    "title": "Store sessions in Redis",
+    "summary": "Sessions live in Redis with a TTL."
+   },
+   "b": {
+    "title": "Session cookies are httpOnly",
+    "summary": "Cookies cannot be read from JavaScript."
+   }
+  },
+  {
+   "id": "h40:54",
+   "kind": "same-topic",
+   "a": {
+    "title": "Passwords are hashed with Argon2id",
+    "summary": "Argon2id with a per-user salt."
+   },
+   "b": {
+    "title": "Passwords must be at least 12 characters",
+    "summary": "Minimum length 12."
+   }
+  },
+  {
+   "id": "h40:55",
+   "kind": "same-topic",
+   "a": {
+    "title": "Use pytest for unit tests",
+    "summary": "Tests are pytest functions."
+   },
+   "b": {
+    "title": "Tests must not touch the network",
+    "summary": "Network access is blocked in tests."
+   }
+  },
+  {
+   "id": "h40:56",
+   "kind": "same-topic",
+   "a": {
+    "title": "Logs are JSON",
+    "summary": "One JSON object per line."
+   },
+   "b": {
+    "title": "Logs are shipped to Loki",
+    "summary": "Promtail ships logs."
+   }
+  },
+  {
+   "id": "h40:57",
+   "kind": "same-topic",
+   "a": {
+    "title": "Use Kafka for events",
+    "summary": "Domain events go to Kafka."
+   },
+   "b": {
+    "title": "Events are serialized as Avro",
+    "summary": "Avro schemas live in a registry."
+   }
+  },
+  {
+   "id": "h40:58",
+   "kind": "same-topic",
+   "a": {
+    "title": "Use PostgreSQL for orders",
+    "summary": "Orders are in PostgreSQL."
+   },
+   "b": {
+    "title": "Back up PostgreSQL nightly",
+    "summary": "pg_dump runs each night."
+   }
+  },
+  {
+   "id": "h40:59",
+   "kind": "same-topic",
+   "a": {
+    "title": "Build the UI with React",
+    "summary": "Components are React."
+   },
+   "b": {
+    "title": "Use Tailwind for styling",
+    "summary": "Utility classes style components."
+   }
+  },
+  {
+   "id": "h40:60",
+   "kind": "same-topic",
+   "a": {
+    "title": "Deploy to Kubernetes",
+    "summary": "Services run on Kubernetes."
+   },
+   "b": {
+    "title": "Use blue-green releases",
+    "summary": "Releases switch traffic between two stacks."
+   }
+  },
+  {
+   "id": "h40:61",
+   "kind": "same-topic",
+   "a": {
+    "title": "API errors use RFC 7807",
+    "summary": "Problem details responses."
+   },
+   "b": {
+    "title": "API responses are gzip compressed",
+    "summary": "The gateway gzips responses."
+   }
+  },
+  {
+   "id": "h40:62",
+   "kind": "same-topic",
+   "a": {
+    "title": "Use OAuth 2 for API clients",
+    "summary": "Access tokens via client credentials."
+   },
+   "b": {
+    "title": "Tokens expire after 1 hour",
+    "summary": "Access tokens live for one hour."
+   }
+  },
+  {
+   "id": "h40:63",
+   "kind": "same-topic",
+   "a": {
+    "title": "Use dbt for transformations",
+    "summary": "SQL models built with dbt."
+   },
+   "b": {
+    "title": "Warehouse is Snowflake",
+    "summary": "Models run in Snowflake."
+   }
+  },
+  {
+   "id": "h40:64",
+   "kind": "same-topic",
+   "a": {
+    "title": "Training data is versioned",
+    "summary": "Datasets are tracked with DVC."
+   },
+   "b": {
+    "title": "Experiments are tracked in MLflow",
+    "summary": "Runs log to MLflow."
+   }
+  },
+  {
+   "id": "h40:65",
+   "kind": "same-topic",
+   "a": {
+    "title": "Run Optuna studies for tuning",
+    "summary": "Tuning uses Optuna."
+   },
+   "b": {
+    "title": "Tuning budgets are capped at 50 trials",
+    "summary": "A study stops after 50 trials."
+   }
+  },
+  {
+   "id": "h40:66",
+   "kind": "same-topic",
+   "a": {
+    "title": "Use Dask for notebooks",
+    "summary": "Exploratory analysis uses Dask."
+   },
+   "b": {
+    "title": "Notebooks are reviewed before merge",
+    "summary": "Notebook changes need review."
+   }
+  },
+  {
+   "id": "h40:67",
+   "kind": "same-topic",
+   "a": {
+    "title": "Use tokio for the async runtime",
+    "summary": "tokio multi-threaded runtime."
+   },
+   "b": {
+    "title": "Spawn blocking work on a dedicated pool",
+    "summary": "CPU work uses spawn_blocking."
+   }
+  },
+  {
+   "id": "h40:68",
+   "kind": "same-topic",
+   "a": {
+    "title": "Docs are Markdown",
+    "summary": "Markdown files in docs/."
+   },
+   "b": {
+    "title": "Docs are published on every merge",
+    "summary": "A workflow publishes docs."
+   }
+  },
+  {
+   "id": "h40:69",
+   "kind": "same-topic",
+   "a": {
+    "title": "Hash passwords with bcrypt",
+    "summary": "Cost factor 12."
+   },
+   "b": {
+    "title": "Lock accounts after 5 failed logins",
+    "summary": "Five failures lock the account."
+   }
+  },
+  {
+   "id": "h40:70",
+   "kind": "same-topic",
+   "a": {
+    "title": "Use feature flags for risky changes",
+    "summary": "Flags guard risky changes."
+   },
+   "b": {
+    "title": "Flags are removed within 30 days of full rollout",
+    "summary": "Stale flags are deleted."
+   }
+  },
+  {
+   "id": "h40:71",
+   "kind": "same-topic",
+   "a": {
+    "title": "Use CODEOWNERS",
+    "summary": "Owners approve changes in their directories."
+   },
+   "b": {
+    "title": "Pull requests need two approvals",
+    "summary": "Two approvals before merge."
+   }
+  },
+  {
+   "id": "h40:72",
+   "kind": "same-topic",
+   "a": {
+    "title": "Store money as integer cents",
+    "summary": "Amounts are integer cents."
+   },
+   "b": {
+    "title": "Display money with two decimals",
+    "summary": "UI shows two decimal places."
+   }
+  },
+  {
+   "id": "h40:73",
+   "kind": "same-topic",
+   "a": {
+    "title": "Timestamps are stored in UTC",
+    "summary": "UTC in the database."
+   },
+   "b": {
+    "title": "Show times in the user's time zone",
+    "summary": "The UI converts to local time."
+   }
+  },
+  {
+   "id": "h40:74",
+   "kind": "same-topic",
+   "a": {
+    "title": "Use S3 for uploads",
+    "summary": "Files are in S3."
+   },
+   "b": {
+    "title": "Uploads are limited to 10 MB",
+    "summary": "Max upload is 10 MB."
+   }
+  },
+  {
+   "id": "h40:75",
+   "kind": "same-topic",
+   "a": {
+    "title": "Use Vault for secrets",
+    "summary": "Services read secrets from Vault."
+   },
+   "b": {
+    "title": "Rotate secrets every 90 days",
+    "summary": "Rotation is quarterly."
+   }
+  },
+  {
+   "id": "h40:76",
+   "kind": "same-topic",
+   "a": {
+    "title": "Use Prometheus for metrics",
+    "summary": "Prometheus scrapes services."
+   },
+   "b": {
+    "title": "Dashboards are Grafana",
+    "summary": "Grafana shows service dashboards."
+   }
+  },
+  {
+   "id": "h40:77",
+   "kind": "same-topic",
+   "a": {
+    "title": "Cache with Redis",
+    "summary": "Hot reads are cached in Redis."
+   },
+   "b": {
+    "title": "Cache keys are namespaced by tenant",
+    "summary": "Keys carry a tenant prefix."
+   }
+  },
+  {
+   "id": "h40:78",
+   "kind": "same-topic",
+   "a": {
+    "title": "Use Terraform for infrastructure",
+    "summary": "Terraform modules."
+   },
+   "b": {
+    "title": "State is stored in S3 with locking",
+    "summary": "Remote state in S3 and DynamoDB locking."
+   }
+  },
+  {
+   "id": "h40:79",
+   "kind": "same-topic",
+   "a": {
+    "title": "Use canary releases",
+    "summary": "A canary gets 5 percent of traffic."
+   },
+   "b": {
+    "title": "Rollbacks are automatic on error spikes",
+    "summary": "Errors above 2 percent roll back."
+   }
+  },
+  {
+   "id": "h40:80",
+   "kind": "same-topic",
+   "a": {
+    "title": "Pin dependencies",
+    "summary": "Exact versions in lock files."
+   },
+   "b": {
+    "title": "Dependency updates arrive through Renovate PRs",
+    "summary": "Renovate opens PRs."
+   }
+  },
+  {
+   "id": "h40:81",
+   "kind": "same-topic",
+   "a": {
+    "title": "Use SES for e-mail",
+    "summary": "SES sends mail."
+   },
+   "b": {
+    "title": "Bounces are processed by a webhook",
+    "summary": "SNS delivers bounces."
+   }
+  },
+  {
+   "id": "h40:82",
+   "kind": "same-topic",
+   "a": {
+    "title": "Services are written in Go",
+    "summary": "Go services."
+   },
+   "b": {
+    "title": "Use structured logging",
+    "summary": "Logs are key-value pairs."
+   }
+  },
+  {
+   "id": "h40:83",
+   "kind": "unrelated",
+   "a": {
+    "title": "Use CSS grid for page layout",
+    "summary": "Layouts use grid."
+   },
+   "b": {
+    "title": "Rotate TLS certificates automatically",
+    "summary": "cert-manager renews certificates."
+   }
+  },
+  {
+   "id": "h40:84",
+   "kind": "unrelated",
+   "a": {
+    "title": "Name branches after tickets",
+    "summary": "feature/ABC-123."
+   },
+   "b": {
+    "title": "Backups are encrypted",
+    "summary": "Backups use KMS keys."
+   }
+  },
+  {
+   "id": "h40:85",
+   "kind": "unrelated",
+   "a": {
+    "title": "Use Sentry for errors",
+    "summary": "Exceptions go to Sentry."
+   },
+   "b": {
+    "title": "Use UTC for cron schedules",
+    "summary": "Crons run in UTC."
+   }
+  },
+  {
+   "id": "h40:86",
+   "kind": "unrelated",
+   "a": {
+    "title": "Mobile builds run on Mac runners",
+    "summary": "Xcode builds use Mac runners."
+   },
+   "b": {
+    "title": "Use PostgreSQL for orders",
+    "summary": "Orders are in PostgreSQL."
+   }
+  },
+  {
+   "id": "h40:87",
+   "kind": "unrelated",
+   "a": {
+    "title": "Interns need a mentor",
+    "summary": "Each intern has a mentor."
+   },
+   "b": {
+    "title": "Use TLS 1.3",
+    "summary": "TLS 1.3 only."
+   }
+  },
+  {
+   "id": "h40:88",
+   "kind": "unrelated",
+   "a": {
+    "title": "Weekly demo on Fridays",
+    "summary": "Teams demo every Friday."
+   },
+   "b": {
+    "title": "Cache API responses for 60 seconds",
+    "summary": "Short TTL."
+   }
+  },
+  {
+   "id": "h40:89",
+   "kind": "unrelated",
+   "a": {
+    "title": "Keep functions under 50 lines",
+    "summary": "Long functions are split."
+   },
+   "b": {
+    "title": "Use S3 for backups",
+    "summary": "Dumps go to S3."
+   }
+  },
+  {
+   "id": "h40:90",
+   "kind": "unrelated",
+   "a": {
+    "title": "Use semantic versioning",
+    "summary": "Releases follow semver."
+   },
+   "b": {
+    "title": "Show a loading skeleton while fetching",
+    "summary": "UI shows skeletons."
+   }
+  },
+  {
+   "id": "h40:91",
+   "kind": "unrelated",
+   "a": {
+    "title": "Use Helm for deployment",
+    "summary": "Helm charts."
+   },
+   "b": {
+    "title": "Alerts go to the on-call channel",
+    "summary": "Pager duty channel."
+   }
+  },
+  {
+   "id": "h40:92",
+   "kind": "unrelated",
+   "a": {
+    "title": "Use ESLint with the recommended config",
+    "summary": "ESLint runs in CI."
+   },
+   "b": {
+    "title": "Train models on GPUs",
+    "summary": "GPU nodes train models."
+   }
+  },
+  {
+   "id": "h40:93",
+   "kind": "unrelated",
+   "a": {
+    "title": "Embeddings are stored in pgvector",
+    "summary": "pgvector column."
+   },
+   "b": {
+    "title": "Use conventional commits",
+    "summary": "Commits follow the convention."
+   }
+  },
+  {
+   "id": "h40:94",
+   "kind": "unrelated",
+   "a": {
+    "title": "All endpoints are paginated",
+    "summary": "Cursor pagination."
+   },
+   "b": {
+    "title": "Docs are published on merge",
+    "summary": "Docs workflow."
+   }
+  },
+  {
+   "id": "h40:95",
+   "kind": "unrelated",
+   "a": {
+    "title": "Use Celery for background jobs",
+    "summary": "Celery workers."
+   },
+   "b": {
+    "title": "Images are served through a CDN",
+    "summary": "CDN caches images."
+   }
+  },
+  {
+   "id": "h40:96",
+   "kind": "unrelated",
+   "a": {
+    "title": "Use Spark for ETL",
+    "summary": "Spark jobs."
+   },
+   "b": {
+    "title": "Dark mode follows the OS setting",
+    "summary": "prefers-color-scheme."
+   }
+  },
+  {
+   "id": "h40:97",
+   "kind": "unrelated",
+   "a": {
+    "title": "Use musl for static binaries",
+    "summary": "Static builds."
+   },
+   "b": {
+    "title": "Use Webpack for bundling",
+    "summary": "Webpack bundles the frontend."
+   }
+  },
+  {
+   "id": "h40:98",
+   "kind": "unrelated",
+   "a": {
+    "title": "Session lifetime is 8 hours",
+    "summary": "Sessions expire after 8 hours."
+   },
+   "b": {
+    "title": "Use Markdown for documentation",
+    "summary": "Docs are Markdown."
+   }
+  },
+  {
+   "id": "h40:99",
+   "kind": "unrelated",
+   "a": {
+    "title": "Use clap for argument parsing",
+    "summary": "CLI uses clap."
+   },
+   "b": {
+    "title": "Backups run nightly",
+    "summary": "Nightly backups."
+   }
+  },
+  {
+   "id": "h40:100",
+   "kind": "unrelated",
+   "a": {
+    "title": "Reports run nightly",
+    "summary": "Nightly report job."
+   },
+   "b": {
+    "title": "Use a monorepo",
+    "summary": "One repository."
+   }
+  },
+  {
+   "id": "h40:101",
+   "kind": "unrelated",
+   "a": {
+    "title": "Use Redis for rate limits",
+    "summary": "Counters in Redis."
+   },
+   "b": {
+    "title": "Use Argon2 for password hashing",
+    "summary": "Argon2id."
+   }
+  },
+  {
+   "id": "h40:102",
+   "kind": "unrelated",
+   "a": {
+    "title": "Use rustls",
+    "summary": "TLS via rustls."
+   },
+   "b": {
+    "title": "Releases are tagged by the release manager",
+    "summary": "Tags are signed."
+   }
+  },
+  {
+   "id": "h40:103",
+   "kind": "unrelated",
+   "a": {
+    "title": "Plain-text e-mail fallback is required",
+    "summary": "Every e-mail has a text part."
+   },
+   "b": {
+    "title": "Use PostgreSQL for orders",
+    "summary": "Orders in PostgreSQL."
+   }
+  },
+  {
+   "id": "h40:104",
+   "kind": "unrelated",
+   "a": {
+    "title": "Pin container base images by digest",
+    "summary": "Digests."
+   },
+   "b": {
+    "title": "Retry failed jobs with exponential backoff",
+    "summary": "Growing delays."
+   }
+  },
+  {
+   "id": "h40:105",
+   "kind": "unrelated",
+   "a": {
+    "title": "Use async handlers",
+    "summary": "Async everywhere."
+   },
+   "b": {
+    "title": "Store timestamps in UTC",
+    "summary": "UTC."
+   }
+  },
+  {
+   "id": "h40:106",
+   "kind": "unrelated",
+   "a": {
+    "title": "Use LightGBM for ranking",
+    "summary": "Gradient boosting."
+   },
+   "b": {
+    "title": "Documentation lives in Markdown",
+    "summary": "Markdown."
+   }
+  },
+  {
+   "id": "h40:107",
+   "kind": "unrelated",
+   "a": {
+    "title": "Never commit secrets",
+    "summary": "Secret scanning."
+   },
+   "b": {
+    "title": "Models are promoted by CI",
+    "summary": "Automatic promotion."
    }
   }
  ]
