@@ -82,7 +82,9 @@ def open_service(args: argparse.Namespace) -> DecisionService:
     root = find_root(args.root)
     if not (root / DIRECTORY).is_dir():
         raise CliError(f"No decisions in {root} yet. Run: decigraph init")
-    return DecisionService(root)
+    service = DecisionService(root)
+    args._service = service
+    return service
 
 
 def when(value: str | datetime | None) -> str:
@@ -99,7 +101,17 @@ def person(label: str | None) -> str:
     return f"{identifier} (agent)" if kind == "agent" else identifier or label
 
 
+_LOCAL_READS = frozenset({"cmd_show", "cmd_why", "cmd_status", "cmd_list", "cmd_search"})
+
+
 def emit(args: argparse.Namespace, data: Any, text: str) -> None:
+    service = getattr(args, "_service", None)
+    if service is not None and getattr(getattr(args, "handler", None), "__name__", "") in _LOCAL_READS:
+        notes = service.tamper_warnings(getattr(args, "_warn_ids", None))
+        for note in notes:
+            print(f"warning: {note}", file=sys.stderr)
+        if notes and args.json and isinstance(data, dict):
+            data = {**data, "warnings": notes}
     if args.json:
         print(json.dumps(data, ensure_ascii=False, indent=2))
     elif text:
@@ -237,6 +249,7 @@ def cmd_show(args: argparse.Namespace) -> None:
     related = [serialize.related(item) for item in service.related(decision.id)]
     history = [serialize.event(item) for item in service.history(decision.id)]
     people = [serialize.participant(item) for item in service.participants(decision.id)]
+    args._warn_ids = {decision.id, *(item["decision"]["id"] for item in related)}
     data = {"decision": serialize.full(decision), "related": related, "history": history, "people": people}
     needed = service.policy().required_approvals
     lines = [f"{decision.title}", f"{decision.id}  {decision.status}  revision {decision.revision}", "",
@@ -471,7 +484,7 @@ def cmd_repair(args: argparse.Namespace) -> None:
     root = find_root(args.root)
     if not (root / DIRECTORY).is_dir():
         raise CliError(f"No decisions in {root} yet. Run: decigraph init")
-    items = repair_module.plan(root, DIRECTORY)
+    items = repair_module.plan(root, DIRECTORY, acknowledge=bool(getattr(args, "acknowledge", False)))
     data: dict[str, Any] = {"items": [{"decision_id": i.decision_id, "title": i.title, "action": i.action,
                                        "reason": i.reason, "kept_status": i.kept_status} for i in items],
                             "dry_run": bool(args.dry_run)}
@@ -579,7 +592,8 @@ def cmd_review(args: argparse.Namespace) -> None:
     if not gitio.is_repository(root):
         raise CliError(f"{root} is not a Git repository")
     report = review_module.review(root, args.base, args.head, platform=_platform_info(args, root))
-    markdown = review_module.to_markdown(report, fail_on=args.fail_on, show_existing=args.show_existing)
+    markdown = review_module.to_markdown(report, fail_on=args.fail_on, show_existing=args.show_existing,
+                                         show_all=bool(getattr(args, "show_all", False)))
     if args.markdown_out:
         Path(args.markdown_out).write_text(markdown, encoding="utf-8", newline="\n")
     if args.json or args.format == "json":
@@ -816,6 +830,8 @@ def build_parser() -> argparse.ArgumentParser:
 
     sub = add("repair", cmd_repair, "Re-link decisions whose journal chain forked after a merge (records a journaled relink)")
     sub.add_argument("--dry-run", action="store_true", help="show what would be re-linked; write nothing")
+    sub.add_argument("--acknowledge", action="store_true",
+                     help="also record that a merged fork whose file already matches is settled (stops chain_forked notes)")
 
     add("doctor", cmd_doctor, "Show which protections are on (informational; always exits 0)")
 
@@ -832,6 +848,8 @@ def build_parser() -> argparse.ArgumentParser:
             sub.add_argument("--markdown-out", metavar="FILE", help="also write the Markdown report here")
             sub.add_argument("--show-existing", action="store_true",
                              help="list problems that were already on the base in full (default: folded away)")
+            sub.add_argument("--show-all", action="store_true",
+                             help="list every row in the Markdown report (default: at most 50 per table, then a count)")
             sub.add_argument("--github-repo", metavar="OWNER/NAME",
                              help="verify approvals against this GitHub repository (token from $GITHUB_TOKEN)")
             sub.add_argument("--pr", type=int, metavar="N", help="pull request number for --github-repo")

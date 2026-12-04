@@ -9,6 +9,15 @@ change is defined in [docs/semver-policy.md](docs/semver-policy.md).
 ## [Unreleased]
 
 ### Added
+- Write path at scale: propose/accept/amend/comment/link read only the decisions they touch (journal head index and
+  decision metadata index beside the parse cache, each verified against the files before use; the parse cache is
+  saved incrementally). 5,000 decisions: a write takes about 0.5s instead of 1.3-2s (CLI, warm indexes).
+- Review comment is capped (50 rows per table, a count per code, `--show-all` for everything; `--json` is complete);
+  "same code" pairs collapse to a count. A merge fork joined by a `relink` is no longer reported as `chain_forked`;
+  `decigraph repair --acknowledge` settles a fork that needed no repair.
+- `show`, `why`, `status`, `list`, `search`, the hook and the MCP read tools warn (stderr line, `warnings` field,
+  hook note) when a decision file does not match its newest journal event. `review`/`verify` no longer use the
+  parse cache at all, so a poisoned cache cannot hide a hand edit.
 - `decigraph migrate` appends a journaled `migrate` event per rewritten file; `review` reports a pure schema migration
   as info (`schema_migrated`) and a migrate event over changed content as `migrate_not_pure`. MCP `search_decisions`
   returns `total` and `truncated` and accepts `limit` up to 1000.

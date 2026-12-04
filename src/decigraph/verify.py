@@ -108,6 +108,8 @@ def check_chain(base_events: list[HashedEvent], new_events: list[HashedEvent]) -
         if item.primary:
             new_by_primary.setdefault(item.primary, []).append(item)
     for primary, group in new_by_primary.items():
+        # A fork that a later ``relink`` event joined (decigraph repair) is settled: it is not reported again.
+        relinked_at = max((item.event.timestamp for item in group if item.event.action == RELINK), default=None)
         base = base_by_primary.get(primary, [])
         expected = base[-1].file_hash if base else None
         known = {item.file_hash for item in base}
@@ -117,12 +119,14 @@ def check_chain(base_events: list[HashedEvent], new_events: list[HashedEvent]) -
             if item.legacy or prev == expected:
                 pass
             elif prev is not None and prev in prevs and prev in known:
-                issues.append(Issue(
-                    "chain_forked", "info",
-                    f"Journal event {name} ({item.event.action}) branches off the same earlier event as another "
-                    "event of this decision. That is normal after merging two branches that both changed it; "
-                    "`decigraph repair` re-links it if the merged file no longer matches the newest event.",
-                    (primary,)))
+                if relinked_at is None or relinked_at <= item.event.timestamp:
+                    issues.append(Issue(
+                        "chain_forked", "info",
+                        f"Journal event {name} ({item.event.action}) branches off the same earlier event as another "
+                        "event of this decision. That is normal after merging two branches that both changed it; "
+                        "`decigraph repair` re-links it if the merged file no longer matches the newest event, "
+                        "and `decigraph repair --acknowledge` records that the merge is settled.",
+                        (primary,)))
             else:
                 detail = ("its prev_hash does not match the previous event of this decision" if prev
                           else "it claims to be the first event of this decision, but earlier events exist" if expected

@@ -19,20 +19,23 @@ class GraphBuilder:
     def load_source_records(self):
         return self.decision_repository.list_all(), self.edge_repository.list_all()
 
-    def build(self, *, write: bool = True) -> GraphIndex:
+    def build(self, *, write: bool = True, rows: dict[str, dict] | None = None,
+              edges: list[Edge] | None = None) -> GraphIndex:
+        """Regenerate the index. ``rows`` (title, status, revision by decision id) and ``edges``, when given, are
+        used instead of reading every record."""
+        if rows is not None and edges is not None:
+            return self._assemble(rows, edges, write)
         decisions, edges = self.load_source_records()
-        node_map = {
-            d.id: {
-                "path": f".decisions/decisions/{d.id}.md",
-                "title": d.title,
-                "status": d.status.value if hasattr(d.status, "value") else str(d.status),
-                "revision": d.revision,
-            }
-            for d in decisions
-        }
+        return self._assemble({
+            d.id: {"title": d.title, "status": d.status.value if hasattr(d.status, "value") else str(d.status),
+                   "revision": d.revision} for d in decisions}, edges, write)
+
+    def _assemble(self, rows: dict[str, dict], edges: list[Edge], write: bool) -> GraphIndex:
+        node_map = {identifier: {"path": f".decisions/decisions/{identifier}.md", **facts}
+                    for identifier, facts in sorted(rows.items())}
         edge_map = {e.edge_id: e.model_dump(mode="json") | {"directionality": e.directionality, "reverse_query": e.reverse_query} for e in edges}
-        outgoing: dict[str, list[str]] = {d.id: [] for d in decisions}
-        incoming: dict[str, list[str]] = {d.id: [] for d in decisions}
+        outgoing: dict[str, list[str]] = {identifier: [] for identifier in node_map}
+        incoming: dict[str, list[str]] = {identifier: [] for identifier in node_map}
         by_relation: dict[str, list[str]] = {}
         for edge in edges:
             spec = relationship_spec(edge.relation)

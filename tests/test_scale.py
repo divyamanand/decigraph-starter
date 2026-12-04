@@ -319,3 +319,44 @@ def test_five_thousand_decisions_meet_the_budgets(big_repo):
     root = big_repo(5000)
     measure(root, {"validate": 15, "verify": 15, "review": 15, "status": 2, "list": 2, "search": 2, "why": 1, "hook": 1},
             cold_budget=15)
+
+
+# ------------------------------------------------------------------ write path (H15)
+
+def timed_write(root: Path, command: list[str], who: str) -> tuple[float, str]:
+    env = {**os.environ, "PYTHONPATH": SRC, "DECIGRAPH_ACTOR": f"human:{who}"}
+    start = time.perf_counter()
+    done = subprocess.run([sys.executable, "-m", "decigraph", *command], cwd=root, env=env, capture_output=True, text=True)
+    elapsed = time.perf_counter() - start
+    assert done.returncode == 0, done.stderr + done.stdout
+    return elapsed, done.stdout
+
+
+def write_timings(root: Path) -> dict[str, float]:
+    """propose / comment / accept as separate CLI processes, after one warm-up write that builds the indexes."""
+    results = {}
+    results["first (cold indexes)"], _ = timed_write(
+        root, ["propose", "--title", "Warm the write indexes", "--summary", "s", "--path", "src/warm/"], "a@example.com")
+    results["propose"], out = timed_write(
+        root, ["propose", "--title", "Timed write one", "--summary", "s", "--path", "src/billing/mod4/", "--json"],
+        "a@example.com")
+    decision_id = json.loads(out)["decisions"][0]["id"]
+    results["comment"], _ = timed_write(root, ["comment", decision_id, "--message", "timed comment"], "b@example.com")
+    results["accept"], _ = timed_write(root, ["accept", decision_id], "b@example.com")
+    return results
+
+
+def test_one_thousand_decisions_writes_stay_fast(big_repo):
+    """Regression guard with a generous bound (before the write-path index a write read all 1,000 decisions every time)."""
+    root = big_repo(1000)
+    results = write_timings(root)
+    assert all(value < 5 for value in results.values()), results
+
+
+@pytest.mark.scale
+def test_five_thousand_decisions_a_single_write_takes_at_most_one_and_a_half_seconds(big_repo):
+    """G5 write budget (H15): one propose / comment / accept <= 1.5s at 5,000 decisions (run with: pytest -m scale)."""
+    root = big_repo(5000)
+    results = write_timings(root)
+    print("write timings at 5,000 decisions:", {key: round(value, 2) for key, value in results.items()})
+    assert all(value <= 1.5 for key, value in results.items() if not key.startswith("first")), results

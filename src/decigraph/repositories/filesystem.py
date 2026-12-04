@@ -6,6 +6,7 @@ import threading
 from datetime import datetime, timezone
 from pathlib import Path
 from decigraph import index_cache
+from decigraph.integrity import content_hash
 from decigraph.repositories.base import DecisionRepository
 from decigraph.repositories.errors import CorruptDecisionFile, SchemaTooNew, DecisionAlreadyExists, DecisionNotFound, RevisionConflict
 from decigraph.repositories.markdown import parse_markdown, render_markdown
@@ -18,6 +19,9 @@ class MarkdownDecisionRepository(DecisionRepository):
         self.storage_dir = self.base_dir / "decisions"
         self.storage_dir.mkdir(parents=True, exist_ok=True)
         self._lock = threading.RLock()
+        # Content hash of each decision file as last read by this object (decision id -> hash), so a caller can
+        # compare the text it was shown with what the journal recorded, without reading anything twice.
+        self.read_hashes: dict[str, str] = {}
 
     def _path_for(self, decision_id: str) -> Path:
         if not DECISION_ID_PATTERN.fullmatch(decision_id):
@@ -27,9 +31,17 @@ class MarkdownDecisionRepository(DecisionRepository):
     def path_for(self, decision_id: str) -> Path:
         return self._path_for(decision_id)
 
-    def _read_path(self, path: Path) -> Decision:
+    def read_uncached(self, decision_id: str) -> Decision | None:
+        """One decision parsed straight from its file, without opening the parse cache (what a write needs)."""
+        path = self._path_for(decision_id)
+        with self._lock:
+            return self._read_path(path, cached=False) if path.exists() else None
+
+    def _read_path(self, path: Path, *, cached: bool = True) -> Decision:
         try:
-            decision = index_cache.parse_decision(self.repository_root, path.read_text(encoding="utf-8"))
+            text = path.read_text(encoding="utf-8")
+            decision = index_cache.parse_decision(self.repository_root, text) if cached else parse_markdown(text)
+            self.read_hashes[decision.id] = content_hash(text)
         except SchemaTooNew as exc:
             raise SchemaTooNew(f"{path}: {exc}") from exc
         except Exception as exc:

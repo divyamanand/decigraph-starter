@@ -105,6 +105,12 @@ def _actor(service: DecisionService, ctx: Context | None) -> Actor:
     return Actor.agent(_agent_id(ctx), on_behalf_of=email)
 
 
+def _with_warnings(data: dict[str, Any], service: DecisionService, ids=None) -> dict[str, Any]:
+    """Add a ``warnings`` field when a decision just read no longer matches its journal (local tampering notice)."""
+    notes = service.tamper_warnings(ids)
+    return {**data, "warnings": notes} if notes else data
+
+
 def _guard(call):
     """Turn service errors into messages the agent can act on."""
     try:
@@ -143,8 +149,9 @@ def decisions_for_path(
     "line_decisions" come from the commit that last changed the line.
     """
     def run():
-        found = trace.trace_file(_service(), path)
-        return serialize.line_trace(found, line) if line else serialize.file_trace(found)
+        service = _service()
+        found = trace.trace_file(service, path)
+        return _with_warnings(serialize.line_trace(found, line) if line else serialize.file_trace(found), service)
     return _guard(run)
 
 
@@ -163,9 +170,11 @@ def search_decisions(
     def run():
         filters = DecisionQuery(statuses=set(status) if status else None, tags=[tag] if tag else [],
                                 component=component, path=path, limit=1_000_000)
-        matches = _service().search(query, filters)
-        return {"decisions": [serialize.brief(item) for item in matches[:limit]],
-                "total": len(matches), "truncated": len(matches) > limit}
+        service = _service()
+        matches = service.search(query, filters)
+        return _with_warnings({"decisions": [serialize.brief(item) for item in matches[:limit]],
+                               "total": len(matches), "truncated": len(matches) > limit}, service,
+                              {item.id for item in matches[:limit]})
     return _guard(run)
 
 
@@ -177,12 +186,12 @@ def get_decision(
     def run():
         service = _service()
         decision = service.get(id)
-        return {
+        return _with_warnings({
             "decision": serialize.full(decision),
             "related": [serialize.related(item) for item in service.related(decision.id)],
             "people": [serialize.participant(item) for item in service.participants(decision.id)],
             "history": [serialize.event(item) for item in service.history(decision.id)],
-        }
+        }, service, {decision.id})
     return _guard(run)
 
 
@@ -196,7 +205,7 @@ def decision_overview() -> dict[str, Any]:
         report = service.validate(check_files=True, check_integrity=True)
         conflicts = [item for item in MergeAnalyzer().analyze(decisions, edges, overlaps=False).findings
                      if item.code == "accepted_decisions_conflict"]
-        return {
+        return _with_warnings({
             "counts": {name: sum(1 for item in decisions if item.status == name)
                        for name in ("proposed", "accepted", "rejected", "deprecated", "superseded")},
             "policy": {"agent_may_accept": policy.allow_agent_accept and policy.required_approvals == 1,
@@ -206,7 +215,7 @@ def decision_overview() -> dict[str, Any]:
                                             if serialize.brief(item)["needs_human_confirmation"]],
             "problems": [serialize.issue(item) for item in [*report.issues, *conflicts]
                          if item.code != "unconfirmed_agent_decision"],
-        }
+        }, service)
     return _guard(run)
 
 
