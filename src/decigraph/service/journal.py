@@ -17,7 +17,14 @@ from decigraph.schema import StrictModel
 from decigraph.service.actors import Actor
 from decigraph.service.errors import RepositoryUnreadable
 
+# Version written into new events. 1.1 adds the optional hash fields below; this
+# stays "1.0" until the service starts filling them in (unit A3).
 JOURNAL_SCHEMA_VERSION = "1.0"
+# Versions this code can read. Anything else is rejected, never guessed at.
+SUPPORTED_SCHEMA_VERSIONS = ("1.0", "1.1")
+
+# 'sha256:<64 hex>', the format integrity.content_hash returns.
+HashStr = Annotated[str, Field(pattern=r"^sha256:[0-9a-f]{64}$")]
 
 
 class RecordChange(StrictModel):
@@ -29,6 +36,9 @@ class RecordChange(StrictModel):
     after_revision: int | None = None
     before_status: str | None = None
     after_status: str | None = None
+    # Schema 1.1: content_hash of the record file as written by this event. None for
+    # deletions and for events written before 1.1.
+    after_hash: HashStr | None = None
 
 
 class JournalEvent(StrictModel):
@@ -41,6 +51,11 @@ class JournalEvent(StrictModel):
     edge_ids: list[str] = Field(default_factory=list)
     changes: list[RecordChange] = Field(default_factory=list)
     note: str = ""
+    # Schema 1.1: content_hash of the previous event of the same decision (the
+    # "primary" decision, decision_ids[0]), or None for the first one and for
+    # events written before 1.1. The chain is per decision, so two branches
+    # never write to a shared head and merge as a plain file union.
+    prev_hash: HashStr | None = None
 
     @field_validator("timestamp")
     @classmethod
@@ -52,8 +67,9 @@ class JournalEvent(StrictModel):
     @field_validator("schema_version")
     @classmethod
     def validate_schema_version(cls, value: str) -> str:
-        if value != JOURNAL_SCHEMA_VERSION:
-            raise ValueError(f"unsupported journal schema version: {value}")
+        if value not in SUPPORTED_SCHEMA_VERSIONS:
+            raise ValueError(
+                f"unsupported journal schema version: {value} (this version reads {', '.join(SUPPORTED_SCHEMA_VERSIONS)})")
         return value
 
 
