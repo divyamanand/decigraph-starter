@@ -10,6 +10,7 @@ from typing import Any, Callable, Iterable
 from pydantic import ValidationError
 
 from decigraph import paths as scope_paths
+from decigraph.integrity import content_hash
 from decigraph.graph.builder import GraphBuilder
 from decigraph.graph.models import Edge
 from decigraph.graph.relationships import RelationType, relationship_spec
@@ -699,6 +700,10 @@ class DecisionService:
         known_warnings = {_issue_key(issue) for issue in before_report.warnings}
         warnings = [issue for issue in after_report.warnings if _issue_key(issue) not in known_warnings]
 
+        # Render every file first: after_hash is the hash of exactly these bytes.
+        decision_texts = {decision.id: render_markdown(decision) for decision in put_decisions}
+        edge_texts = {edge.edge_id: serialize_edge(edge) for edge in put_edges}
+
         changes: list[RecordChange] = []
         for decision in put_decisions:
             previous = old_decisions.get(decision.id)
@@ -706,10 +711,12 @@ class DecisionService:
                 record_id=decision.id, kind="decision", change="updated" if previous else "created",
                 before_revision=previous.revision if previous else None, after_revision=decision.revision,
                 before_status=previous.status if previous else None, after_status=decision.status,
+                after_hash=content_hash(decision_texts[decision.id]),
             ))
         for edge in put_edges:
             changes.append(RecordChange(record_id=edge.edge_id, kind="edge",
-                                        change="updated" if edge.edge_id in old_edges else "created"))
+                                        change="updated" if edge.edge_id in old_edges else "created",
+                                        after_hash=content_hash(edge_texts[edge.edge_id])))
         for edge in remove_edges:
             changes.append(RecordChange(record_id=edge.edge_id, kind="edge", change="deleted"))
 
@@ -717,16 +724,19 @@ class DecisionService:
         decision_ids = list(dict.fromkeys(
             [decision.id for decision in put_decisions] + list(about)
             + [endpoint for edge in touched_edges for endpoint in (edge.source_id, edge.target_id)]))
+        # The per-decision chain hangs off the event's primary decision (decision_ids[0]).
+        # The action lock is held, so no other writer can slip an event in before ours.
         event = JournalEvent(
             timestamp=now, actor=actor, action=action, decision_ids=decision_ids,
             edge_ids=[edge.edge_id for edge in touched_edges], changes=changes, note=note,
+            prev_hash=self.journal.previous_hash(decision_ids[0]) if decision_ids else None,
         )
 
         unit = UnitOfWork()
         for decision in put_decisions:
-            unit.write(self.decisions.path_for(decision.id), render_markdown(decision))
+            unit.write(self.decisions.path_for(decision.id), decision_texts[decision.id])
         for edge in put_edges:
-            unit.write(self.edges.path_for(edge.edge_id), serialize_edge(edge))
+            unit.write(self.edges.path_for(edge.edge_id), edge_texts[edge.edge_id])
         for edge in remove_edges:
             unit.delete(self.edges.path_for(edge.edge_id))
         unit.write(self.journal.path_for(event), serialize_event(event))

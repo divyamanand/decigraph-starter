@@ -2,6 +2,21 @@
 
 One file per event keeps the journal free of Git merge conflicts. Events record
 what changed (who, what, when, before/after), not full copies of records.
+
+Hash chain (schema 1.1). Every new event records ``after_hash`` for each record
+file it wrote (the content hash of the exact bytes staged) and ``prev_hash``, the
+content hash of the previous event file of the same decision, or None for the
+first. "Same decision" means the event's primary decision, ``decision_ids[0]``;
+an event that also names other decisions (link, supersede) is chained only under
+its primary one. The chain is per decision, never global, so concurrent branches
+add files without touching any shared head and still merge as a plain file union.
+
+The chain is verifiable per branch tip: on one branch it is linear. After a merge
+of two branches that both added events to the same decision, two events share one
+``prev_hash`` (a fork); both still resolve to an existing event, and the next
+write chains to the newest of them by file name. Verifiers must treat such forks
+as normal, not as tampering. Events written before 1.1 carry no hashes and are
+tolerated; the first 1.1 event after them links to the newest one.
 """
 from __future__ import annotations
 
@@ -13,13 +28,14 @@ from typing import Annotated, Literal
 
 from pydantic import Field, field_validator
 
+from decigraph.integrity import file_hash
 from decigraph.schema import StrictModel
 from decigraph.service.actors import Actor
 from decigraph.service.errors import RepositoryUnreadable
 
-# Version written into new events. 1.1 adds the optional hash fields below; this
-# stays "1.0" until the service starts filling them in (unit A3).
-JOURNAL_SCHEMA_VERSION = "1.0"
+# Version written into new events. 1.1 adds the optional hash fields below, which
+# the service fills in on every new event.
+JOURNAL_SCHEMA_VERSION = "1.1"
 # Versions this code can read. Anything else is rejected, never guessed at.
 SUPPORTED_SCHEMA_VERSIONS = ("1.0", "1.1")
 
@@ -100,3 +116,20 @@ class JournalRepository:
         if unreadable:
             raise RepositoryUnreadable(unreadable)
         return events
+
+    def previous_hash(self, decision_id: str) -> str | None:
+        """Hash of the newest existing event whose primary decision is ``decision_id``.
+
+        Files are ordered by name (UTC timestamp, then event id), the same order as
+        ``list_all``. Unparseable files are skipped here: writing must not be blocked
+        by a damaged old event, and the verifier reports it separately. Returns None
+        when the decision has no event yet.
+        """
+        for path in sorted(self.storage_dir.glob("*.json"), reverse=True):
+            try:
+                ids = json.loads(path.read_text(encoding="utf-8")).get("decision_ids") or []
+            except Exception:
+                continue
+            if ids and ids[0] == decision_id:
+                return file_hash(path)
+        return None
