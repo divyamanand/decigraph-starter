@@ -96,6 +96,7 @@ def _file_for(event: JournalEvent, files: dict[str, AddingCommit]) -> AddingComm
 _CO_AUTHOR = re.compile(r"<([^<>\s]+@[^<>\s]+)>")
 # "U" (good signature, unknown key) proves nothing about who signed, so only a trusted-key "G" counts.
 ACCEPTED_SIGNATURES = ("G",)
+_SIGNER_EMAIL = re.compile(r"<([^<>\s]+@[^<>\s]+)>")
 
 
 def _coauthors(root: str | Path, sha: str) -> set[str]:
@@ -114,6 +115,56 @@ def _signature_status(root: str | Path, sha: str) -> str:
         return "N"
 
 
+def _signature_identity(root: str | Path, sha: str) -> set[str]:
+    """What names the signer of a commit: key fingerprint, key id and signer e-mail/name, lowercased."""
+    try:
+        out = gitio.run(root, "log", "-1", f"--format=%GF{_SEP}%GK{_SEP}%GS", sha)
+    except gitio.GitError:
+        return set()
+    found: set[str] = set()
+    for part in out.rstrip("\n").split(_SEP):
+        part = part.strip().lower()
+        if not part:
+            continue
+        found.add(part.replace(" ", ""))
+        found.update(m.group(1) for m in _SIGNER_EMAIL.finditer(part))
+    return found
+
+
+def _key_match(identities: set[str], keys) -> bool:
+    for key in keys:
+        for ident in identities:
+            if ident == key or (len(key) >= 16 and ident.endswith(key)) or (len(ident) >= 16 and key.endswith(ident)):
+                return True
+    return False
+
+
+def confirmed_persons(policy: DecisionPolicy, platform) -> set[str]:
+    """Person e-mails whose current GitHub approval at head the platform confirms (only with verify_approvals)."""
+    if not policy.verify_approvals or platform is None or not getattr(platform, "token", ""):
+        return set()
+    from decigraph import approvals_check
+    from decigraph.platform_github import PlatformError
+    try:
+        report = approvals_check.fetch_approvers(platform.repo, platform.pr_number, platform.token,
+                                                 platform.head_sha, api_url=platform.api_url)
+    except PlatformError:
+        return set()
+    logins = {login.lower() for login in report.approvers}
+    return {email for email, login in policy.identities.items() if login.lower() in logins}
+
+
+NEXT_STEPS = (
+    " What to do: (1) if the author is the same person under another address (GitHub noreply or web-UI commits), "
+    "add `author_aliases: {<author e-mail>: <person>}` to config.yaml in a separate commit on the base branch, "
+    "reviewed by an owner; (2) if an agent acted for one person but another person committed, run the agent with "
+    "DECIGRAPH_ACTOR=human:<the committer's e-mail> (or set the git user.email to the person it acts for) so the "
+    "event and the commit author agree; (3) for pair/mob/squash work, put each person's events in a separate commit "
+    "by that person, or list a bot under trusted_committers, or turn on verify_approvals so GitHub confirms the "
+    "person's approval, or map signing_keys and sign the commit with that person's key."
+)
+
+
 def _outside_window(event: JournalEvent, commit: AddingCommit) -> bool:
     times = [t for t in (commit.author_time, commit.committer_time) if t]
     if not times:
@@ -128,8 +179,15 @@ def _primaries(events) -> tuple[str, ...]:
 
 
 def check_authorship(root: str | Path, base_commit: str, head: str | None, directory: str,
-                     new_events: list[JournalEvent], policy: DecisionPolicy):
-    """Findings about who added each new event and when. At most one finding per commit and reason."""
+                     new_events: list[JournalEvent], policy: DecisionPolicy, *,
+                     confirmed: set[str] | frozenset[str] = frozenset(), working_tree: bool = False):
+    """Findings about who added each new event and when. Each event is judged on its own.
+
+    An event by a person other than the commit's author is an error unless the commit is by a trusted
+    committer, the platform confirmed that person's approval, the commit is signed by that person's key
+    (``signing_keys``), or an alias-mapped ``Co-authored-by`` trailer names them.
+    ``working_tree``: events that are in no commit yet are skipped (they are only attributed once committed).
+    """
     from decigraph.review import Finding
     if head is None or not new_events:
         return []
@@ -144,15 +202,15 @@ def check_authorship(root: str | Path, base_commit: str, head: str | None, direc
             by_commit.setdefault(commit.sha, []).append((event, commit))
     findings: list[Finding] = []
     unchecked: dict[tuple[str, str], list[JournalEvent]] = {}
-    squash_people: dict[tuple[str, str], set[str]] = {}
 
-    def note(event: JournalEvent, key: str, why: str, people: set[str] | None = None) -> None:
+    def note(event: JournalEvent, key: str, why: str) -> None:
         unchecked.setdefault((key, why), []).append(event)
-        if people is not None:
-            squash_people.setdefault((key, why), set()).update(people)
 
     for event in unlocated:
-        if policy.require_signed_commits:
+        if working_tree:
+            if shallow:
+                note(event, "", "the history is shallow, so there is no git history to attribute it to a commit author")
+        elif policy.require_signed_commits:
             findings.append(Finding(
                 "commit_unsigned", "error",
                 f"Journal event {event.event_id} ({event.action}) cannot be tied to a commit, so its signature "
@@ -162,14 +220,36 @@ def check_authorship(root: str | Path, base_commit: str, head: str | None, direc
     for sha, group in by_commit.items():
         commit = group[0][1]
         label = sha[:8]
+        trusted = policy.is_trusted_committer(commit.author_email) or policy.is_trusted_committer(commit.committer_email)
+        author_ids = policy.persons_for(commit.author_email) | policy.persons_for(commit.mailmap_author)
+        signature: list = []          # lazily [status, signer identities]
+
+        def signed_by(sha=sha, signature=signature) -> tuple[str, set[str]]:
+            if not signature:
+                status = _signature_status(root, sha)
+                signature.extend([status, _signature_identity(root, sha) if status in ACCEPTED_SIGNATURES else set()])
+            return signature[0], signature[1]
+
         if policy.require_signed_commits:
-            status = _signature_status(root, sha)
+            status, signer = signed_by()
             if status not in ACCEPTED_SIGNATURES:
                 findings.append(Finding(
                     "commit_unsigned", "error",
                     f"Commit {label} added {len(group)} journal event(s) but has no good signature "
                     f"(git reports {status!r}) and require_signed_commits is on in the base policy.",
                     _primaries(event for event, _ in group)))
+            elif policy.signing_keys and not trusted:
+                author_keys = policy.keys_for(author_ids)
+                if not _key_match(signer, author_keys):
+                    why = ("the base policy's signing_keys lists no key for the author" if not author_keys
+                           else "it is not one of the keys signing_keys lists for the author")
+                    findings.append(Finding(
+                        "signer_mismatch", "error",
+                        f"Commit {label} by {commit.author_email} is signed by "
+                        f"{', '.join(sorted(signer)) or 'an unknown key'}, but {why}. A good signature by someone "
+                        "else's key does not make the commit the author's. Sign with the author's own key, or fix "
+                        "signing_keys on the base branch.",
+                        _primaries(event for event, _ in group)))
         skewed = [event for event, _ in group if _outside_window(event, commit)]
         if skewed:
             findings.append(Finding(
@@ -178,48 +258,48 @@ def check_authorship(root: str | Path, base_commit: str, head: str | None, direc
                 f"{min(e.timestamp for e in skewed).isoformat()} to {max(e.timestamp for e in skewed).isoformat()}, "
                 "outside the commit's author and committer dates (plus a day): backdated or post-dated. "
                 "Event timestamps are self-reported.", _primaries(skewed)))
-        if policy.is_trusted_committer(commit.author_email) or policy.is_trusted_committer(commit.committer_email):
+        if trusted:
             continue
-        author_ids = policy.persons_for(commit.author_email) | policy.persons_for(commit.mailmap_author)
-        people = {person_of(event) for event, _ in group} - {None}
         coauthors: set[str] | None = None
+        foreign: dict[str, list[JournalEvent]] = {}
         for event, _ in group:
             person = person_of(event)
             if person is None:
                 note(event, sha, "the agent has no person it acts for")
             elif shallow and commit.parents == 0:
                 note(event, sha, "the history is shallow, so the commit that added it is not known")
-            elif is_bot(commit.author_email, policy):
-                note(event, sha, f"commit {label} was made by a bot")
-            elif person in author_ids:
+            elif person in author_ids or person in confirmed:
                 continue
             else:
-                if coauthors is None:
-                    coauthors = _coauthors(root, sha)
-                if person in coauthors:
-                    continue
-                if len(people) > 1:
-                    others = {p for p in people if p not in author_ids and p not in coauthors}
-                    note(event, sha, f"commit {label} (by {commit.author_email}) added events by "
-                                     f"{len(people)} different people, as a squash does", others)
-                else:
-                    findings.append(Finding(
-                        "actor_commit_mismatch", "error",
-                        f"Journal event {event.event_id} ({event.action}) names {person} "
-                        f"({event.actor.display()}), but commit {label} that added it was authored by "
-                        f"{commit.author_email}. The event may have been written by hand for someone else. "
-                        "The committer e-mail is not trusted; if the author is the same person, map it under "
-                        "author_aliases in config.yaml (on the base branch).",
-                        tuple(event.decision_ids[:1])))
+                if policy.is_alias_mapped(person):
+                    if coauthors is None:
+                        coauthors = _coauthors(root, sha)
+                    if person in coauthors:
+                        continue
+                keys = policy.keys_for({person})
+                if keys:
+                    status, signer = signed_by()
+                    if status in ACCEPTED_SIGNATURES and _key_match(signer, keys):
+                        continue
+                foreign.setdefault(person, []).append(event)
+        if foreign:
+            every = [event for events in foreign.values() for event in events]
+            who = "; ".join(f"{person} ({', '.join(sorted({e.actor.display() for e in events}))}, {len(events)})"
+                            for person, events in sorted(foreign.items()))
+            ids = ", ".join(event.event_id for event in every[:3]) + (" ..." if len(every) > 3 else "")
+            findings.append(Finding(
+                "actor_commit_mismatch", "error",
+                f"{len(every)} journal event(s) ({ids}; {every[0].action}) name {who}, but commit "
+                f"{label} that added them was authored by {commit.author_email}, who is not that person. They may "
+                "have been written by hand for someone else. The committer e-mail and Co-authored-by trailers "
+                "are not trusted." + NEXT_STEPS,
+                _primaries(every)))
     for (key, why), events in unchecked.items():
-        people = squash_people.get((key, why))
-        mapped = people is not None and all(policy.is_mapped(person) for person in people)
         names = ", ".join(sorted({event.actor.display() for event in events}))
         findings.append(Finding(
-            "actor_unchecked", "info" if mapped else "warning",
-            f"{len(events)} journal event(s) ({names}) could not be tied to a commit author: {why}."
-            + (" Every person involved is mapped in config.yaml, so this is informational." if mapped else
-               " Map the people under identities or author_aliases in config.yaml to make this informational."),
+            "actor_unchecked", "warning",
+            f"{len(events)} journal event(s) ({names}) could not be tied to a commit author: {why}. "
+            "Fetch full history (fetch-depth: 0) so every event can be attributed.",
             _primaries(events)))
     return findings
 
@@ -234,14 +314,22 @@ def check_timestamps(base_events: list, new_events: list, *, now: datetime | Non
     for item in sorted(base_events, key=lambda i: (i.event.timestamp, i.event.event_id)):
         if item.primary:
             newest_base[item.primary] = item
+    newest_all: dict[str, object] = {}
+    for item in sorted([*base_events, *new_events], key=lambda i: (i.event.timestamp, i.event.event_id)):
+        if item.primary:
+            newest_all[item.primary] = item
     for item in new_events:
         event = item.event
         ids = tuple(event.decision_ids[:1])
         if item.legacy:
+            newest_here = bool(item.primary) and newest_all.get(item.primary) is item
             findings.append(Finding(
-                "legacy_event_added", "warning",
+                "legacy_event_added", "error" if newest_here else "warning",
                 f"Journal event {event.event_id} ({event.action}) uses the legacy schema 1.0, which has no "
-                "hashes. Only old tools write it; a current decigraph writes schema 1.1.", ids))
+                "hashes. Only old tools write it; a current decigraph writes schema 1.1."
+                + (" It is the newest event of its decision, so it decides the decision's current state and cannot "
+                   "be verified: a hashless event could hide a fabricated accepted decision. Re-record it with a "
+                   "current decigraph." if newest_here else ""), ids))
         if event.timestamp - now > FUTURE_TOLERANCE:
             findings.append(Finding(
                 "event_in_future", "warning",
@@ -260,7 +348,13 @@ def check_timestamps(base_events: list, new_events: list, *, now: datetime | Non
 
 
 def findings_for(root: str | Path, base_commit: str, head: str | None, directory: str, policy: DecisionPolicy,
-                 base_events: list, new_events: list) -> list:
-    """The single entry point review calls. Both event lists are ``verify.HashedEvent``s."""
-    return [*check_authorship(root, base_commit, head, directory, [item.event for item in new_events], policy),
+                 base_events: list, new_events: list, *, platform=None) -> list:
+    """The single entry point review calls. Both event lists are ``verify.HashedEvent``s.
+
+    With no ``head`` (a review of the working tree) the commits base..HEAD are still attributed, so the bare
+    form agrees with the Action; events that are in no commit yet are skipped.
+    """
+    confirmed = confirmed_persons(policy, platform) if new_events else set()
+    return [*check_authorship(root, base_commit, head or "HEAD", directory, [item.event for item in new_events],
+                              policy, confirmed=confirmed, working_tree=head is None),
             *check_timestamps(base_events, new_events)]

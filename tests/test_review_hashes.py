@@ -10,9 +10,9 @@ BEN = Actor.human("ben@example.com", name="Ben Okoro")
 BOT = Actor.agent("bot", on_behalf_of="ben@example.com")
 
 
-def commit(repo, message="change"):
+def commit(repo, message="change", who=None):
     git(repo, "add", "-A")
-    git(repo, "commit", "-q", "--allow-empty", "-m", message)
+    git(repo, "commit", "-q", "--allow-empty", "-m", message, author=(who.split("@")[0], who) if who else None)
 
 
 def finding(report, code):
@@ -129,11 +129,13 @@ def test_new_legacy_event_cannot_hide_a_hand_edit(project):
 def test_legitimate_changes_have_no_hash_findings(project):
     repo, service, pg, agent, waiting = project
     service.amend(pg.id, actor=ASHA, review_by="2031-01-01")
+    commit(repo, "asha 1", "asha@example.com")
     service.confirm(agent.id, actor=BEN)
     service.accept(waiting.id, actor=BEN)
+    commit(repo, "ben", "ben@example.com")
     service.comment(pg.id, actor=ASHA, text="note")
     service.amend(pg.id, actor=ASHA, review_by="2032-01-01")
-    commit(repo)
+    commit(repo, "asha 2", "asha@example.com")
     report = review.review(repo, "main", "HEAD")
     assert not [f for f in report.findings if f.level == "error"] and not finding(report, "unjournaled_change")
 

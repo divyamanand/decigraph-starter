@@ -28,9 +28,9 @@ lead_approvers: [lead@example.com]
 """
 
 
-def commit(repo, message="change"):
+def commit(repo, message="change", who=None):
     git(repo, "add", "-A")
-    git(repo, "commit", "-q", "--allow-empty", "-m", message)
+    git(repo, "commit", "-q", "--allow-empty", "-m", message, author=(who.split("@")[0], who) if who else None)
 
 
 def write_config(repo, text):
@@ -289,8 +289,9 @@ def approve_on_branch(repo, scope="src/db"):
     s = DecisionService(repo)
     d = s.propose(Decision(title="Use PostgreSQL", summary="S", scope=Scope(paths=[scope])),
                   actor=Actor.human("cara@example.com")).decisions[0]
+    commit(repo, "propose", "cara@example.com")
     s.approve(d.id, actor=Actor.human("asha@example.com"))
-    commit(repo)
+    commit(repo, "approve", "asha@example.com")
     return d
 
 

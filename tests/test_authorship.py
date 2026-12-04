@@ -96,15 +96,15 @@ def test_one_actor_who_is_not_the_committer_is_an_error(project):
     assert codes(review.review(repo, "main", "HEAD")) == [("actor_commit_mismatch", "error")]
 
 
-def test_squash_of_events_by_several_people_is_a_warning(project):
+def test_squash_of_events_by_several_people_is_an_error(project):
     repo, service, pg = project
     service.comment(pg.id, actor=ASHA, text="one")
     service.comment(pg.id, actor=BEN, text="two")
     commit(repo, "squash", author=SQUASHER)
-    assert codes(review.review(repo, "main", "HEAD")) == [("actor_unchecked", "warning")]      # one per commit, not per event
+    assert codes(review.review(repo, "main", "HEAD")) == [("actor_commit_mismatch", "error")]   # one per commit and person
 
 
-def test_commit_by_a_known_bot_is_skipped_with_a_warning(git_repo):
+def test_commit_by_a_known_bot_is_an_error_unless_trusted(git_repo):
     service = DecisionService(git_repo)
     (git_repo / ".decisions" / ".gitignore").write_text("graph/index/\n.lock\n", encoding="utf-8")
     (git_repo / ".decisions" / "config.yaml").write_text("identities:\n  merge@bots.test: merge-bot\n", encoding="utf-8")
@@ -113,7 +113,7 @@ def test_commit_by_a_known_bot_is_skipped_with_a_warning(git_repo):
     git(git_repo, "checkout", "-q", "-b", "feature")
     service.comment(pg.id, actor=BEN, text="by ben")
     commit(git_repo, "bot merge", author=("Merge Bot", "merge@bots.test"))
-    assert codes(review.review(git_repo, "main", "HEAD")) == [("actor_unchecked", "warning")]
+    assert codes(review.review(git_repo, "main", "HEAD")) == [("actor_commit_mismatch", "error")]
 
 
 def test_shallow_clone_is_a_warning_not_an_error(project, tmp_path):
@@ -154,8 +154,8 @@ def test_uncommitted_events_are_not_attributed(project):
     assert codes(review.review(repo, "main"), "actor_commit_mismatch", "actor_unchecked") == []
 
 
-def test_new_legacy_event_is_a_warning(project):
+def test_new_legacy_event_that_is_the_newest_is_an_error(project):
     repo, service, pg = project
     write_event(repo, pg.id, after_hash=None, actor=ASHA, action="comment", schema="1.0", chain=False)
     commit(repo, "legacy")
-    assert ("legacy_event_added", "warning") in codes(review.review(repo, "main", "HEAD"))
+    assert ("legacy_event_added", "error") in codes(review.review(repo, "main", "HEAD"))

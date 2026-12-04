@@ -15,7 +15,7 @@ EMITTED_LEVEL = {
     "accepted_decisions_conflict": "conflict", "candidate_conflict": "warning",
     "hash_mismatch": "error", "chain_broken": "error", "journal_modified": "error", "journal_deleted": "error",
     "unjournaled_change": "error", "decision_removed": "error", "policy_weakened": "error",
-    "approval_unverified": "error", "actor_commit_mismatch": "error", "commit_unsigned": "error",
+    "approval_unverified": "error", "actor_commit_mismatch": "error", "commit_unsigned": "error", "signer_mismatch": "error",
     "conflict_link_removed": "warning", "policy_changed": "warning", "legacy_event_added": "warning",
     "actor_unchecked": "warning", "event_timestamp_skew": "warning",
     "chain_forked": "info", "policy_strengthened": "info", "policy_change_approved": "info",
