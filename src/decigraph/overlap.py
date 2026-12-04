@@ -18,6 +18,7 @@ segment are nested) or when they share a component name (case-insensitive).
 from __future__ import annotations
 
 import re
+from functools import lru_cache
 from dataclasses import dataclass, field
 from typing import Iterable
 
@@ -33,6 +34,12 @@ _WORD = re.compile(r"[a-z0-9]+")
 def title_tokens(title: str) -> tuple[str, ...]:
     from decigraph import contradiction
     return tuple(_WORD.findall(contradiction.strip_title_prefix(title).lower()))
+
+
+def near_tokens(title: str) -> tuple[str, ...]:
+    """Title tokens with spellings of one technology folded ("Pg", "Postgres", "PostgreSQL"), for near-duplicate scoring."""
+    from decigraph import contradiction
+    return tuple(contradiction.canonical_word(word) for word in title_tokens(title))
 
 
 def normalise_title(title: str) -> str:
@@ -136,6 +143,39 @@ class Overlap:
     reasons: tuple[str, ...] = ()   # every contradiction/duplicate signal behind ``why``
 
 
+_WEAK_TOPIC = frozenset("""service services api apis data model models system systems app application layer module component
+components feature features support handle manage management process processing default global shared common internal
+external public private core base main general new old""".split())
+MAX_TOPIC_NEIGHBOURS = 12
+
+
+@lru_cache(maxsize=16384)
+def _topic_words(title: str) -> tuple[frozenset[str], frozenset[str]]:
+    """(topic words, technology names) of a title: stems without filler, the weak words above and sides of known choices."""
+    from decigraph import contradiction
+    weak = {contradiction.title_stem(w) for w in _WEAK_TOPIC}
+    stems = contradiction.title_stems(title)
+    choices = frozenset(word for word in stems if word in contradiction.CHOICE_STEMS)
+    return frozenset(word for word in stems if word not in choices and word not in weak and len(word) > 2), choices
+
+
+def _topic_neighbours(decisions: list[Decision], title: str, skip: set[str]) -> list[Decision]:
+    """Accepted decisions outside the scope that share a topic word and one more word (topic or technology name) with ``title``."""
+    topic, choices = _topic_words(title)
+    if not topic:
+        return []
+    ranked = []
+    for item in decisions:
+        if item.status != "accepted" or item.id in skip:
+            continue
+        other_topic, other_choices = _topic_words(item.title)
+        shared_topic = len(topic & other_topic)
+        if shared_topic and shared_topic + len(choices & other_choices) >= 2:
+            ranked.append((-shared_topic, item.id, item))
+    ranked.sort(key=lambda row: (row[0], row[1]))
+    return [row[2] for row in ranked[:MAX_TOPIC_NEIGHBOURS]]
+
+
 @dataclass(frozen=True)
 class Duplicate:
     decision: Decision
@@ -149,12 +189,15 @@ class OverlapReport:
     duplicates: list[Duplicate]
     superseded: list[Duplicate] = field(default_factory=list)   # superseded decisions the new title repeats
     total_overlaps: int = 0                                     # before the cap
+    # H49: ACCEPTED decisions in another scope whose wording repeats or contradicts the proposal ("Orders data lives in Postgres"
+    # in src/db, "Orders data is stored in PostgreSQL" proposed for services/orders); only filled when ``new`` is given.
+    elsewhere: list[Overlap] = field(default_factory=list)
 
 
 def find_overlaps(decisions: Iterable[Decision], scope_paths_: Iterable[str], title: str, *,
                   components: Iterable[str] = (), exclude_id: str | None = None,
                   threshold: float = NEAR_DUPLICATE_THRESHOLD, new: Decision | None = None,
-                  limit: int | None = None) -> OverlapReport:
+                  limit: int | None = None, topics: bool | None = None) -> OverlapReport:
     """Accepted and proposed decisions whose scope overlaps, and those whose title duplicates ``title``.
 
     Overlaps are listed accepted first, then proposed, each by id. Duplicates are exact first, then
@@ -163,13 +206,18 @@ def find_overlaps(decisions: Iterable[Decision], scope_paths_: Iterable[str], ti
     With ``new`` (the decision being proposed) the overlaps are RANKED by relevance instead: those whose
     wording contradicts or repeats ``new`` first, then accepted before proposed, then by shared title
     words; ``limit`` caps the list (``total_overlaps`` keeps the uncapped count). Superseded decisions
-    whose title ``new`` repeats are reported in ``superseded``.
+    whose title ``new`` repeats are reported in ``superseded``. With ``new`` the ACCEPTED decisions of
+    other scopes that share the topic and whose wording repeats or contradicts it are in ``elsewhere``;
+    without ``new`` (``topics`` on, the default when ``exclude_id`` is given) the same neighbours are
+    returned as ``Duplicate(kind="topic")`` so a caller can read them first. ``topics=False`` turns it off.
     """
     wanted_paths, wanted_components = list(scope_paths_), list(components)
     tokens, normal = title_tokens(title), normalise_title(title)
+    near = near_tokens(title)
     overlaps: list[Overlap] = []
     duplicates: list[Duplicate] = []
     superseded: list[Duplicate] = []
+    decisions = list(decisions)
     for item in decisions:
         if item.id == exclude_id:
             continue
@@ -190,18 +238,30 @@ def find_overlaps(decisions: Iterable[Decision], scope_paths_: Iterable[str], ti
             if normalise_title(item.title) == normal:
                 duplicates.append(Duplicate(item, "exact", 1.0))
             else:
-                score = jaccard(tokens, title_tokens(item.title))
+                score = jaccard(near, near_tokens(item.title))
                 if score >= threshold:
                     duplicates.append(Duplicate(item, "near", round(score, 2)))
     overlaps.sort(key=lambda found: (found.decision.status != "accepted", found.decision.id))
-    duplicates.sort(key=lambda found: (found.kind != "exact", -found.similarity, found.decision.id))
+    elsewhere: list[Overlap] = []
+    if tokens and (topics if topics is not None else (new is not None or exclude_id is not None)):
+        taken = {found.decision.id for found in overlaps} | {found.decision.id for found in duplicates}
+        neighbours = _topic_neighbours([item for item in decisions if item.id != exclude_id], title, taken)
+        if new is None:
+            duplicates.extend(Duplicate(item, "topic", 0.0) for item in neighbours)   # candidates to read, not a verdict
+        else:
+            from decigraph import contradiction
+            for item in neighbours:
+                signals = contradiction.contradiction_reasons(new, item)
+                if signals:
+                    elsewhere.append(Overlap(item, "another scope", "may contradict or repeat it: " + signals[0], tuple(signals)))
+    duplicates.sort(key=lambda found: (found.kind != "exact", found.decision.status != "accepted", -found.similarity, found.decision.id))
     superseded.sort(key=lambda found: (found.kind != "exact", -found.similarity, found.decision.id))
     total = len(overlaps)
     if new is not None:
         overlaps = _rank(overlaps, new)
     if limit is not None:
         overlaps = overlaps[:limit]
-    return OverlapReport(overlaps, duplicates, superseded, total)
+    return OverlapReport(overlaps, duplicates, superseded, total, elsewhere)
 
 
 def _rank(overlaps: list[Overlap], new: Decision) -> list[Overlap]:
@@ -218,7 +278,8 @@ def _rank(overlaps: list[Overlap], new: Decision) -> list[Overlap]:
                 tuple(signals))))
     # Contradicting first; then decisions that govern the same thing before ones merely nested inside a broad scope
     # (so a `src/` proposal is not flooded by every sub-folder decision); accepted before proposed; similar titles.
-    ranked.sort(key=lambda row: (not row[0], row[1], not row[2], -row[3], row[4]))
+    # H49: an ACCEPTED decision that contradicts or repeats the proposal comes before any proposed one, nested or not.
+    ranked.sort(key=lambda row: (not row[0], not (row[0] and row[2]), row[1], not row[2], -row[3], row[4]))
     return [row[5] for row in ranked]
 
 
@@ -261,6 +322,9 @@ def to_json(report: OverlapReport) -> dict:
                                for found in report.superseded],
         "candidate_conflicts": [{**brief(found.decision), "reasons": list(found.reasons)}
                                 for found in report.overlaps if found.reasons],
+        # H49: ACCEPTED decisions that repeat or contradict the proposal, in scope or not, with the reason; look here first
+        "accepted_conflicts": [{**brief(found.decision), "reason": found.reason, "reasons": list(found.reasons)}
+                               for found in accepted_first(report)],
         "candidate_conflict_advice": "if one of these contradicts your proposal run `decigraph link <yours> "
                                      "conflicts_with <other>` (or supersede it); if it is independent, a person "
                                      "links them related_to with a note starting 'independent:'.",
@@ -270,13 +334,27 @@ def to_json(report: OverlapReport) -> dict:
     }
 
 
+def accepted_first(report: OverlapReport) -> list[Overlap]:
+    """The ACCEPTED decisions whose wording repeats or contradicts the proposal (same scope first, then other scopes)."""
+    return [found for found in report.overlaps if found.reasons and found.decision.status == "accepted"] + list(report.elsewhere)
+
+
 def to_lines(report: OverlapReport) -> list[str]:
-    """Human text for the CLI: governing decisions first, then duplicate flags."""
+    """Human text for the CLI: accepted decisions that repeat or contradict the proposal first, then the governing ones."""
     lines = []
-    if report.overlaps:
+    first = accepted_first(report)
+    if first:
+        lines.append("Accepted decisions this proposal may contradict or repeat:")
+        lines += [f"  {found.decision.short_id}  {found.decision.status:<9}  {found.decision.title}  <- {found.why}"
+                  + ("" if found.reason == "another scope" else f"  (scope: {found.reason})")
+                  + ("  [another scope]" if found.reason == "another scope" else "") for found in first]
+    listed = {found.decision.id for found in first}
+    rest = [found for found in report.overlaps if found.decision.id not in listed]
+    if rest:
         lines.append("Decisions already covering the same scope:")
         lines += [f"  {found.decision.short_id}  {found.decision.status:<9}  {found.decision.title}"
-                  + (f"  <- {found.why}" if found.why else "") for found in report.overlaps]
+                  + (f"  <- {found.why}" if found.why else "") for found in rest]
+    if report.overlaps:
         hidden = (report.total_overlaps or len(report.overlaps)) - len(report.overlaps)
         if hidden > 0:
             lines.append(f"  ... and {hidden} more; `decigraph why <path>` lists them all")

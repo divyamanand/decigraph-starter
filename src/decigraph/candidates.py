@@ -40,7 +40,8 @@ rejected alternative  the new decision's title or summary picks (not negated, no
            rejected alternative (reason)". Known noise: the alternative was rejected for another layer.
 
 ``cross_path_candidate`` (warning, never ``triage_required``): the scopes do NOT overlap, but the titles of a new and an
-    accepted decision share at least two strong topic words (not technology names, not generic words) and the pair
+    accepted decision share at least two strong topic words (not technology names, not generic words) OR are the same words
+    once the technology names are removed ("Public API for partners uses REST" / "... uses GraphQL", H49) and the pair
     fires a category, antonym, value or rejected-alternative signal. Found through an index of title words, so it costs
     little at thousands of decisions; at most five per decision. Polarity and duplicate signals are not used across paths.
 
@@ -207,17 +208,26 @@ def _strong_title_words(title: str) -> frozenset[str]:
     return frozenset(word for word in contradiction.title_stems(title) if word not in weak and len(word) > 2)
 
 
+def _title_skeleton(title: str) -> frozenset[str]:
+    """Title words without technology choices, opposite-pair sides and negations ("Public API for partners uses REST")."""
+    return frozenset(word for word in contradiction.title_stems(title) if word not in contradiction.CHOICE_STEMS)
+
+
 class _TopicIndex:
     """Accepted decisions by strong title word, so a new decision finds topic neighbours without scanning them all."""
 
     def __init__(self, accepted: list[Decision]) -> None:
         self.words: dict[str, list[Decision]] = {}
         self.strong: dict[str, frozenset[str]] = {}
+        self.skeleton: dict[frozenset[str], list[Decision]] = {}
         for item in accepted:
             strong = _strong_title_words(item.title)
             self.strong[item.id] = strong
             for word in strong:
                 self.words.setdefault(word, []).append(item)
+            shape = _title_skeleton(item.title)
+            if len(shape) >= 2:
+                self.skeleton.setdefault(shape, []).append(item)
 
     def neighbours(self, new: Decision, skip: set[str]) -> list[tuple[Decision, list[str]]]:
         mine = _strong_title_words(new.title)
@@ -230,6 +240,14 @@ class _TopicIndex:
             for item in postings:
                 if item.id != new.id and item.id not in skip:
                     counts[item.id] = counts.get(item.id, 0) + 1
+                    found[item.id] = item
+        # H49: the same title with only the technology swapped ("Internal service APIs are REST" / "... use gRPC") shares
+        # words that are all generic, so the words above never meet it; the title WITHOUT its choices is the topic.
+        shape = _title_skeleton(new.title)
+        if len(shape) >= 2:
+            for item in self.skeleton.get(shape, ())[:_CROSS_PATH_MAX_POSTINGS]:
+                if item.id != new.id and item.id not in skip:
+                    counts[item.id] = max(counts.get(item.id, 0), CROSS_PATH_MIN_SHARED)
                     found[item.id] = item
         ranked = sorted((identifier for identifier, count in counts.items() if count >= CROSS_PATH_MIN_SHARED),
                         key=lambda identifier: (-counts[identifier], identifier))
@@ -244,7 +262,7 @@ def heuristic_checker(to_check: list[Decision], accepted: list[Decision],
     # Newest first, so that a pair of two new decisions is reported from the newer one.
     for new in sorted(to_check, key=lambda item: (item.created_at, item.id), reverse=True):
         report = overlap.find_overlaps(accepted, new.scope.paths, new.title, components=new.scope.components,
-                                       exclude_id=new.id)
+                                       exclude_id=new.id, topics=False)
         duplicates = {found.decision.id: found for found in report.duplicates}
         text = _decision_text(new)
         overlapping = {found.decision.id for found in report.overlaps}
