@@ -1,0 +1,189 @@
+"""Per-record journal head index: the newest event of each decision without reading every event file.
+
+Why: writing an event needs ``prev_hash`` (the hash of the decision's newest event file), and reading a decision
+should warn when its file no longer matches what the journal last recorded. Scanning thousands of event files for
+either is the cost that made every write grow linearly with the size of the repository.
+
+The index lives beside the parse cache (outside every tracked folder), keyed by the journal directory itself:
+it remembers each event file's name, size and modification time, so one directory listing shows which files are
+new (they are read and added), and any removed or modified file makes it rebuild from scratch.
+
+Safety rules (advisory speed-up only, never a verdict):
+
+* A head taken from the index is always confirmed by reading that one event file (it must exist and still name the
+  decision as its primary decision) and its hash is computed from the file bytes, never taken from the index.
+* Anything that does not add up (missing file, wrong decision, unreadable index) falls back to the full scan.
+* ``DECIGRAPH_NO_CACHE=1`` disables the index; the scan is then used every time.
+* Integrity verdicts (verify, validate, review) never use this module; they read the files.
+"""
+from __future__ import annotations
+
+import json
+import os
+import tempfile
+from pathlib import Path
+
+from decigraph import index_cache
+from decigraph.integrity import file_hash
+
+_FORMAT = 1
+
+
+def for_directory(journal_dir: Path) -> "JournalIndex | None":
+    """The index for this journal folder, or None when caching is off."""
+    if not index_cache.enabled():
+        return None
+    return JournalIndex(journal_dir, journal_dir.parent.parent)
+
+
+class JournalIndex:
+    def __init__(self, journal_dir: Path, repository_root: Path) -> None:
+        self.journal_dir = Path(journal_dir)
+        self.file = index_cache.cache_dir(repository_root) / "journal_heads.json"
+        self.files: dict[str, str] = {}              # event file name -> "size:mtime_ns"
+        self.heads: dict[str, str] = {}              # primary decision id -> newest event file name
+        self.recorded: dict[str, list[str]] = {}     # decision id -> [event file name, after_hash] of its newest writer
+        self.dirty = False
+        self.loaded = False
+
+    # ------------------------------------------------------------------ persistence
+
+    def _load(self) -> None:
+        self.loaded = True
+        try:
+            raw = json.loads(self.file.read_text(encoding="utf-8"))
+            if (raw.get("format") != _FORMAT or raw.get("fingerprint") != index_cache._fingerprint()
+                    or raw.get("dir") != str(self.journal_dir)):
+                return
+            self.files = {str(k): str(v) for k, v in raw["files"].items()}
+            self.heads = {str(k): str(v) for k, v in raw["heads"].items()}
+            self.recorded = {str(k): [str(v[0]), str(v[1])] for k, v in raw["recorded"].items()}
+        except (OSError, ValueError, AttributeError, KeyError, TypeError, IndexError):
+            self.files, self.heads, self.recorded = {}, {}, {}
+
+    def _save(self) -> None:
+        try:
+            self.file.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+            fd, temp = tempfile.mkstemp(prefix=".journal.", suffix=".tmp", dir=self.file.parent)
+            try:
+                with os.fdopen(fd, "w", encoding="utf-8") as handle:
+                    json.dump({"format": _FORMAT, "fingerprint": index_cache._fingerprint(), "dir": str(self.journal_dir),
+                               "files": self.files, "heads": self.heads, "recorded": self.recorded},
+                              handle, separators=(",", ":"))
+                os.replace(temp, self.file)
+            except BaseException:
+                try:
+                    os.unlink(temp)
+                except OSError:
+                    pass
+                raise
+            self.dirty = False
+        except (OSError, ValueError, TypeError):
+            pass
+
+    # --------------------------------------------------------------------- refresh
+
+    def _listing(self) -> dict[str, str]:
+        found: dict[str, str] = {}
+        with os.scandir(self.journal_dir) as entries:
+            for entry in entries:
+                if entry.name.endswith(".json"):
+                    info = entry.stat()
+                    found[entry.name] = f"{info.st_size}:{info.st_mtime_ns}"
+        return found
+
+    def _absorb(self, name: str) -> None:
+        try:
+            event = json.loads((self.journal_dir / name).read_text(encoding="utf-8"))
+            ids = event.get("decision_ids") or []
+            changes = event.get("changes") or []
+        except Exception:
+            return                                          # unparseable: skipped, the verifier reports it
+        if ids and isinstance(ids[0], str) and name > self.heads.get(ids[0], ""):
+            self.heads[ids[0]] = name
+        for change in changes:
+            try:
+                if change.get("kind") == "decision" and change.get("after_hash"):
+                    current = self.recorded.get(change["record_id"])
+                    if current is None or name > current[0]:
+                        self.recorded[change["record_id"]] = [name, change["after_hash"]]
+            except (AttributeError, KeyError):
+                continue
+
+    def refresh(self) -> None:
+        """Bring the index up to date with the journal folder: read only the files that are new."""
+        if not self.loaded:
+            self._load()
+        current = self._listing()
+        if any(name not in current or current[name] != sig for name, sig in self.files.items()):
+            # A file was removed or rewritten: nothing remembered can be trusted.
+            self.files, self.heads, self.recorded = {}, {}, {}
+            self.dirty = True
+        added = sorted(set(current) - set(self.files))
+        for name in added:
+            self._absorb(name)
+        if added:
+            self.dirty = True
+        self.files = current
+        if self.dirty:
+            self._save()
+
+    def rebuild(self) -> None:
+        self.files, self.heads, self.recorded, self.loaded = {}, {}, {}, True
+        self.dirty = True
+        self.refresh()
+
+    # ---------------------------------------------------------------------- queries
+
+    def previous_hash(self, decision_id: str) -> tuple[bool, str | None]:
+        """(trusted, hash): the head hash after confirming it against its file. trusted=False means: scan instead."""
+        for attempt in (0, 1):
+            if attempt == 0:
+                self.refresh()
+            else:
+                self.rebuild()
+            name = self.heads.get(decision_id)
+            if name is None:
+                return True, None                           # the listing covers every file: no event yet
+            path = self.journal_dir / name
+            try:
+                ids = json.loads(path.read_text(encoding="utf-8")).get("decision_ids") or []
+                if ids and ids[0] == decision_id:
+                    return True, file_hash(path)
+            except Exception:
+                pass
+        return False, None
+
+    def mismatched(self, hashes: dict[str, str]) -> list[str]:
+        """Decision ids whose file hash differs from the hash their newest writing event recorded.
+
+        The comparison is made in memory against the index; only a difference is confirmed by reading that event.
+        """
+        self.refresh()
+        found = []
+        for decision_id, current in hashes.items():
+            entry = self.recorded.get(decision_id)
+            if entry is None or entry[1] == current:
+                continue
+            confirmed = self.recorded_hash(decision_id)
+            if confirmed is not None and confirmed != current:
+                found.append(decision_id)
+        return found
+
+    def recorded_hash(self, decision_id: str) -> str | None:
+        """The after_hash of the newest event that wrote the decision's file, confirmed against that event file."""
+        self.refresh()
+        entry = self.recorded.get(decision_id)
+        if entry is None:
+            return None
+        try:
+            event = json.loads((self.journal_dir / entry[0]).read_text(encoding="utf-8"))
+            for change in event.get("changes") or []:
+                if change.get("kind") == "decision" and change.get("record_id") == decision_id \
+                        and change.get("after_hash") == entry[1]:
+                    return entry[1]
+        except Exception:
+            pass
+        self.rebuild()
+        entry = self.recorded.get(decision_id)
+        return entry[1] if entry else None

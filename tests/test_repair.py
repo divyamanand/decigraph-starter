@@ -82,7 +82,7 @@ def test_repair_relinks_and_both_checks_pass(git_repo, monkeypatch, capsys):
     assert "relink" in capsys.readouterr().out.lower()
     assert ("hash_mismatch", "error") in verify_codes(git_repo)                  # dry run changed nothing
     assert main(["repair"]) == 0
-    assert verify_codes(git_repo) == [("chain_forked", "info")]
+    assert verify_codes(git_repo) == []                                            # the relink settled the fork
     commit(git_repo, "repair")
     report = review.review(git_repo, "main", "HEAD")
     assert [c for c in codes(report, *GRAPH) if c[1] == "error"] == []

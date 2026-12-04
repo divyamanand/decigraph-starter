@@ -125,6 +125,11 @@ def check_chain(base_events: list[HashedEvent], new_events: list[HashedEvent]) -
             seen.add(item.event.event_id)
             by_primary.setdefault(item.primary, []).append(item)
     new_ids = {item.event.event_id for item in new_events}
+    relinked = {}   # primary -> timestamp of the newest relink: a fork it joins is settled
+    for primary, group in by_primary.items():
+        stamps = [item.event.timestamp for item in group if item.event.action == RELINK]
+        if stamps:
+            relinked[primary] = max(stamps)
     for primary, group in by_primary.items():
         if not any(item.event.event_id in new_ids for item in group):
             continue
@@ -148,11 +153,14 @@ def check_chain(base_events: list[HashedEvent], new_events: list[HashedEvent]) -
             elif position[prev] > index and not group[position[prev]].legacy:
                 detail = "its prev_hash names an event that is not earlier than it (a reordered or backdated link)"
             elif fork_of is not None:
+                if primary in relinked and relinked[primary] > item.event.timestamp:
+                    continue
                 issues.append(Issue(
                     "chain_forked", "info",
                     f"Journal event {name} ({item.event.action}) branches off the same earlier event as another "
                     "event of this decision. That is normal after merging two branches that both changed it; "
-                    "`decigraph repair` re-links it if the merged file no longer matches the newest event.",
+                    "`decigraph repair` re-links it if the merged file no longer matches the newest event, "
+                    "and `decigraph repair --acknowledge` records that the merge is settled.",
                     (primary,)))
                 continue
             else:

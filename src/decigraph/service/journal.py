@@ -124,7 +124,43 @@ class JournalRepository:
         ``list_all``. Unparseable files are skipped here: writing must not be blocked
         by a damaged old event, and the verifier reports it separately. Returns None
         when the decision has no event yet.
+
+        Fast path: the per-record head index (``decigraph.journal_index``) names the newest event file; that
+        one file is read and hashed before use. Anything that does not add up falls back to the scan below.
         """
+        from decigraph import journal_index
+        index = journal_index.for_directory(self.storage_dir)
+        if index is not None:
+            try:
+                trusted, found = index.previous_hash(decision_id)
+            except OSError:
+                trusted, found = False, None
+            if trusted:
+                return found
+        return self.scan_previous_hash(decision_id)
+
+    def mismatched(self, hashes: dict[str, str]) -> list[str]:
+        """Decision ids (of ``hashes``: id -> content hash of its file now) that differ from the newest recorded hash."""
+        from decigraph import journal_index
+        index = journal_index.for_directory(self.storage_dir)
+        if index is not None:
+            try:
+                return index.mismatched(hashes)
+            except OSError:
+                pass
+        newest: dict[str, str] = {}                        # newest event (by file name) that wrote each decision
+        for path in sorted(self.storage_dir.glob("*.json")):
+            try:
+                changes = json.loads(path.read_text(encoding="utf-8")).get("changes") or []
+                for change in changes:
+                    if change.get("kind") == "decision" and change.get("after_hash"):
+                        newest[change["record_id"]] = change["after_hash"]
+            except Exception:
+                continue
+        return [item for item, current in hashes.items() if item in newest and newest[item] != current]
+
+    def scan_previous_hash(self, decision_id: str) -> str | None:
+        """``previous_hash`` by reading every event file, newest first (the reference answer)."""
         for path in sorted(self.storage_dir.glob("*.json"), reverse=True):
             try:
                 ids = json.loads(path.read_text(encoding="utf-8")).get("decision_ids") or []

@@ -44,18 +44,27 @@ class RepairItem:
         return bool(set(self.other_statuses) - {self.kept_status})
 
 
-def plan(root: str | Path, directory: str = ".decisions") -> list[RepairItem]:
-    """What repair would do for every decision whose file does not match its newest journal event."""
+def plan(root: str | Path, directory: str = ".decisions", *, acknowledge: bool = False) -> list[RepairItem]:
+    """What repair would do for every decision whose file does not match its newest journal event.
+
+    With ``acknowledge`` it also plans a relink for each forked decision whose file already matches its newest
+    event and that no relink has settled yet, so a merge that needed no repair stops being reported as a fork.
+    """
     state = review_module.worktree_state(root, directory)
     events = state.hashed_events()
     items: list[RepairItem] = []
+    by_primary: dict[str, list[verify.HashedEvent]] = {}
+    for item in verify.ordered(events):
+        if item.primary:
+            by_primary.setdefault(item.primary, []).append(item)
     for decision_id in sorted(state.decisions):
         current = state.decision_hashes.get(decision_id)
-        if verify.check_record(events, decision_id, current) != "mismatch":
+        status = verify.check_record(events, decision_id, current)
+        if status != "mismatch" and not (acknowledge and status == "ok"):
             continue
         decision = state.decisions[decision_id]
         title = decision.title
-        group = [item for item in verify.ordered(events) if item.primary == decision_id]
+        group = by_primary.get(decision_id, [])
         ordinary = [item for item in group if item.event.action != verify.RELINK]
         followed = {item.event.prev_hash for item in ordinary if item.event.prev_hash}
         leaves: dict[str, str | None] = {}
@@ -63,7 +72,19 @@ def plan(root: str | Path, directory: str = ".decisions") -> list[RepairItem]:
             change = verify.decision_change(item.event, decision_id)
             if item.file_hash not in followed and change is not None and change.after_hash:
                 leaves[change.after_hash] = change.after_status
-        if len(leaves) < 2:
+        if status == "ok":
+            newest_leaf = max((item.event.timestamp for item in ordinary if item.file_hash not in followed),
+                              default=None)
+            settled = any(item.event.action == verify.RELINK and item.event.timestamp > newest_leaf for item in group)
+            if len(leaves) >= 2 and not settled:
+                items.append(RepairItem(decision_id, title, "relink",
+                                        "the merged branches both changed it and the file already matches the newest "
+                                        "event; record that the merge is settled",
+                                        kept_status=leaves.get(current), current_hash=current,
+                                        other_statuses=tuple(sorted({status_ or "" for hash_, status_ in leaves.items()
+                                                                     if hash_ != current})),
+                                        revision=decision.revision))
+        elif len(leaves) < 2:
             items.append(RepairItem(decision_id, title, "refuse",
                                     "its journal chain is not forked, so the file was changed by hand or the journal "
                                     "was altered; repair only resolves merges"))

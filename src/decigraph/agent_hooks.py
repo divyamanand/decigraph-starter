@@ -102,7 +102,9 @@ def pre_edit(payload: dict) -> str:
         seen = set(json.loads(seen_path.read_text(encoding="utf-8")))
     except (OSError, ValueError):
         seen = set()
-    key = relative + "|" + ",".join(sorted(f"{item.decision.id}@{item.decision.revision}" for item in governing))
+    notes = service.tamper_warnings({item.decision.id for item in governing}, show=3)
+    key = relative + "|" + ",".join(sorted(f"{item.decision.id}@{item.decision.revision}" for item in governing)) \
+        + ("|tampered" if notes else "")
     if key in seen:
         return ""
     try:
@@ -115,6 +117,8 @@ def pre_edit(payload: dict) -> str:
     for item in governing[:6]:
         lines.append(f"> - {sanitise(item.decision.title, MAX_TITLE)} ({item.decision.short_id}): "
                      f"{sanitise(item.decision.summary)}")
+    for note in notes:
+        lines.append(f"Note: {note}.")
     return json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse", "additionalContext": "\n".join(lines)}})
 
 

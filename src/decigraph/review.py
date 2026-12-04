@@ -141,7 +141,9 @@ def _absorb(state: State, kind: str, shown_path: str, text: str) -> None:
 
 def worktree_state(root: str | Path, directory: str = ".decisions") -> State:
     """Records as they are on disk; unparseable files are listed, not raised."""
-    state = State(cache_root=Path(root))
+    # Integrity findings come from the bytes of the files, never from a parse-cache answer (a poisoned or stale
+    # cache entry must not be able to hide a hand edit), so nothing here uses the cache.
+    state = State(cache_root=None)
     base = Path(root) / directory
     if not base.is_dir():
         return state
@@ -184,7 +186,7 @@ def check_ref(ref: str) -> None:
 def state_at(root: str | Path, ref: str, directory: str = ".decisions") -> State:
     """Records as committed at a Git ref. "root" may be a subfolder of the repository."""
     check_ref(ref)
-    state = State(cache_root=Path(root))
+    state = State(cache_root=None)       # raw parse, like worktree_state: see there
     directory = directory.strip("/")
     # ls-tree takes paths relative to "root", but "ref:path" needs them from the top of the repository.
     top = gitio.run(root, "rev-parse", "--show-prefix").strip() + directory + "/"
@@ -1110,8 +1112,24 @@ def _conflict_text(report: ReviewReport, finding: Finding) -> str:
     return f"{_name(report, left)} conflicts with {_name(report, right)}"
 
 
+MAX_ROWS = 50           # rows per table in the pull-request comment; ``--json`` is never cut
+MAX_OVERLAP_ROWS = 5    # info-only "same code" pairs: a few examples, then a count
+
+
+def _more(items: list, shown: int, label: str) -> str:
+    """The line that replaces the rows left out of a table: how many, and per finding code when they have one."""
+    rest = items[shown:]
+    codes: dict[str, int] = {}
+    for item in rest:
+        code = getattr(item, "code", None)
+        if code:
+            codes[code] = codes.get(code, 0) + 1
+    by_code = " (" + ", ".join(f"{code}: {count}" for code, count in sorted(codes.items())) + ")" if codes else ""
+    return f"… {len(rest)} more {label}{by_code}. Use `decigraph review --show-all` or `--format json` for all of them."
+
+
 def to_markdown(report: ReviewReport, *, fail_on: str = "conflicts", max_files: int = 30,
-                show_existing: bool = False) -> str:
+                show_existing: bool = False, show_all: bool = False, max_rows: int = MAX_ROWS) -> str:
     errors, conflicts, warnings = (report.count(level) for level in ("error", "conflict", "warning"))
     failed = report.failed(fail_on)
     parts = [f"{errors} error{'s' * (errors != 1)}", f"{conflicts} conflict{'s' * (conflicts != 1)}",
@@ -1130,25 +1148,30 @@ def to_markdown(report: ReviewReport, *, fail_on: str = "conflicts", max_files: 
     existing = [finding for finding in report.findings
                 if not finding.new and finding.level in ("conflict", "error", "warning")]
     shown = report.findings if show_existing else [finding for finding in report.findings if finding.new or finding not in existing]
+    row_cap = len(report.findings) + len(report.changes) + 1 if show_all else max_rows
     conflict_rows = [finding for finding in shown if finding.level == "conflict"]
     if conflict_rows:
         lines += ["### Conflicting decisions", "", "| Decision | Conflicts with | Introduced here |", "|---|---|---|"]
-        for finding in conflict_rows:
+        for finding in conflict_rows[:row_cap]:
             left, right = (finding.decision_ids + ("", ""))[:2]
             lines.append(f"| {_cell(_name(report, left))} | {_cell(_name(report, right))} | {'yes' if finding.new else 'no'} |")
+        if len(conflict_rows) > row_cap:
+            lines += ["", _more(conflict_rows, row_cap, "conflicts")]
         lines += ["", "Both decisions are accepted and marked as conflicting. Supersede or deprecate one of them, "
                       "or remove the conflict link if it no longer applies.", ""]
 
     problem_rows = [finding for finding in shown if finding.level in ("error", "warning")]
     if problem_rows:
         lines += ["### Problems", "", "| Level | Problem | Introduced here |", "|---|---|---|"]
-        for finding in problem_rows:
+        for finding in problem_rows[:row_cap]:
             lines.append(f"| {finding.level} | {_cell(finding.message)} | {'yes' if finding.new else 'no'} |")
+        if len(problem_rows) > row_cap:
+            lines += ["", _more(problem_rows, row_cap, "problems")]
         lines.append("")
 
     if report.changes or report.edges_added or report.edges_removed:
         lines += ["### Decision changes", "", "| Change | Decision | Status | By |", "|---|---|---|---|"]
-        for change in report.changes:
+        for change in report.changes[:row_cap]:
             if change.change == "added":
                 status = change.after_status
             elif change.change == "removed":
@@ -1158,19 +1181,28 @@ def to_markdown(report: ReviewReport, *, fail_on: str = "conflicts", max_files: 
             else:
                 status = change.after_status
             lines.append(f"| {change.change} | {_cell(_name(report, change.decision.id))} | {status} | {_cell(change.by)} |")
-        for edge in report.edges_added:
+        for edge in report.edges_added[:row_cap]:
             lines.append(f"| linked | {_cell(_name(report, edge.source_id))} {edge.relation.value.replace('_', ' ')} "
                          f"{_cell(_name(report, edge.target_id))} | | {_cell((edge.created_by or '').partition(':')[2])} |")
-        for edge in report.edges_removed:
+        for edge in report.edges_removed[:row_cap]:
             lines.append(f"| unlinked | {_cell(_name(report, edge.source_id))} {edge.relation.value.replace('_', ' ')} "
                          f"{_cell(_name(report, edge.target_id))} | | |")
+        hidden = [*report.changes[row_cap:], *report.edges_added[row_cap:], *report.edges_removed[row_cap:]]
+        if hidden:
+            counts = {kind: sum(1 for change in report.changes[row_cap:] if change.change == kind)
+                      for kind in ("added", "changed", "removed")}
+            summary = ", ".join(f"{count} {kind}" for kind, count in counts.items() if count)
+            lines += ["", f"… {len(hidden)} more changes ({summary or 'links'}). "
+                          "Use `decigraph review --show-all` or `--format json` for all of them."]
         lines.append("")
 
     if existing and not show_existing:
         lines += [f"<details><summary>{len(existing)} pre-existing problem{'s' * (len(existing) != 1)} "
                   "(already on the base branch, not caused by this change)</summary>", ""]
         lines += [f"- {finding.level}: {_cell(finding.message if finding.level != 'conflict' else _conflict_text(report, finding))}"
-                  for finding in existing]
+                  for finding in existing[:row_cap]]
+        if len(existing) > row_cap:
+            lines += ["", _more(existing, row_cap, "pre-existing problems")]
         lines += ["", "</details>", ""]
 
     unchecked = [finding for finding in report.findings if finding.code == "actor_unchecked" and finding.level == "info"]
@@ -1183,17 +1215,20 @@ def to_markdown(report: ReviewReport, *, fail_on: str = "conflicts", max_files: 
     overlaps = [finding for finding in report.findings if finding.code == "accepted_scope_overlap"]
     if overlaps:
         lines += ["### Accepted decisions that cover the same code", "", "| Changed here | Already covering it |", "|---|---|"]
-        for finding in overlaps:
+        for finding in overlaps if show_all else overlaps[:MAX_OVERLAP_ROWS]:
             ordered = sorted(finding.decision_ids, key=lambda identifier: identifier not in report.touched)
             left, right = (tuple(ordered) + ("", ""))[:2]
             lines.append(f"| {_cell(_name(report, left))} | {_cell(_name(report, right))} |")
+        if not show_all and len(overlaps) > MAX_OVERLAP_ROWS:
+            lines += ["", f"… {len(overlaps) - MAX_OVERLAP_ROWS} more pairs of decisions share code "
+                          f"({len(overlaps)} in total). Use `decigraph review --show-all` or `--format json` for all of them."]
         lines += ["", "Sharing code is normal. Check that these decisions still agree.", ""]
 
     if report.governed:
         lines += ["### Decisions governing the changed files", "", "| File | Decisions |", "|---|---|"]
-        for name, decisions in report.governed[:max_files]:
+        for name, decisions in report.governed[:max_files if not show_all else len(report.governed)]:
             lines.append(f"| {_TICK}{name}{_TICK} | " + "<br>".join(_cell(_name(report, d.id)) for d in decisions) + " |")
-        if len(report.governed) > max_files:
+        if len(report.governed) > max_files and not show_all:
             lines.append(f"| … | {len(report.governed) - max_files} more files |")
         lines += ["", "Check that the change still follows these decisions.", ""]
 

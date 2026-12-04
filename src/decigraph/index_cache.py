@@ -24,7 +24,7 @@ import tempfile
 from pathlib import Path
 from typing import Any, Callable
 
-CACHE_FORMAT = 1
+CACHE_FORMAT = 2
 _FINGERPRINT: tuple[str, str] | None = None
 _OPEN: dict[tuple[str, str], "KindCache"] = {}
 
@@ -64,25 +64,41 @@ def text_key(text: str) -> str:
 
 
 class KindCache:
-    """One cache file for one kind of record ("decision")."""
+    """One cache file for one kind of record ("decision").
+
+    The file is append-only JSON lines: a header line carrying the fingerprint, then one ``{"k": key, "p": payload}``
+    line per parsed record. Saving appends only the new records (cost proportional to what changed, not to the size
+    of the cache); a damaged or half-written line is skipped on read. The file is rewritten, compacted, only when
+    a full scan shows that many records no longer have a file.
+    """
 
     def __init__(self, directory: Path, kind: str) -> None:
-        self.path = directory / f"{kind}.json"
+        self.path = directory / f"{kind}.jsonl"
         self.fingerprint = _fingerprint()
         self.entries: dict[str, Any] = {}
         self.seen: set[str] = set()
+        self.fresh: list[str] = []          # keys parsed in this process, not yet on disk
         self.dirty = False
         self.hits = 0
         self.misses = 0
+        self._on_disk = False               # the file exists with a header for this fingerprint
         self._read()
 
     def _read(self) -> None:
         try:
-            raw = json.loads(self.path.read_text(encoding="utf-8"))
-            if raw.get("fingerprint") == self.fingerprint and isinstance(raw.get("entries"), dict):
-                self.entries = raw["entries"]
+            with open(self.path, encoding="utf-8") as handle:
+                header = json.loads(handle.readline())
+                if not isinstance(header, dict) or header.get("fingerprint") != self.fingerprint:
+                    return
+                self._on_disk = True
+                for line in handle:
+                    try:
+                        row = json.loads(line)
+                        self.entries[row["k"]] = row["p"]
+                    except (ValueError, KeyError, TypeError):
+                        continue          # a torn or damaged line only costs a re-parse
         except (OSError, ValueError, AttributeError):
-            self.entries = {}
+            self.entries, self._on_disk = {}, False
 
     def fetch(self, text: str, parse: Callable[[str], Any], dump: Callable[[Any], Any],
               load: Callable[[Any], Any]) -> Any:
@@ -101,34 +117,47 @@ class KindCache:
         record = parse(text)
         self.entries[key] = dump(record)
         self.seen.add(key)
+        self.fresh.append(key)
         self.dirty = True
         self.misses += 1
         return record
 
     def flush(self, *, prune: bool = False) -> None:
         """Save new entries. With ``prune`` (after a scan of the whole tree) forget records no file has any more."""
+        rewrite = not self._on_disk
         if prune:
             stale = [key for key in self.entries if key not in self.seen]
-            if stale:
+            # Compact only when it pays: rewriting is O(cache), so wait until a good share is dead.
+            if stale and (len(stale) >= 200 or len(stale) * 4 >= len(self.entries)):
                 for key in stale:
                     del self.entries[key]
-                self.dirty = True
+                rewrite = self.dirty = True
         if not self.dirty:
             return
         try:
             self.path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-            fd, temp = tempfile.mkstemp(prefix=".cache.", suffix=".tmp", dir=self.path.parent)
-            try:
-                with os.fdopen(fd, "w", encoding="utf-8") as handle:
-                    json.dump({"fingerprint": self.fingerprint, "entries": self.entries}, handle,
-                              separators=(",", ":"), ensure_ascii=False)
-                os.replace(temp, self.path)
-            except BaseException:
+            if rewrite:
+                fd, temp = tempfile.mkstemp(prefix=".cache.", suffix=".tmp", dir=self.path.parent)
                 try:
-                    os.unlink(temp)
-                except OSError:
-                    pass
-                raise
+                    with os.fdopen(fd, "w", encoding="utf-8") as handle:
+                        handle.write(json.dumps({"fingerprint": self.fingerprint, "format": 2}) + "\n")
+                        for key, payload in self.entries.items():
+                            handle.write(json.dumps({"k": key, "p": payload}, separators=(",", ":"), ensure_ascii=False) + "\n")
+                    os.replace(temp, self.path)
+                except BaseException:
+                    try:
+                        os.unlink(temp)
+                    except OSError:
+                        pass
+                    raise
+                self._on_disk = True
+            else:
+                lines = "".join(json.dumps({"k": key, "p": self.entries[key]}, separators=(",", ":"), ensure_ascii=False) + "\n"
+                                for key in dict.fromkeys(self.fresh) if key in self.entries)
+                if lines:
+                    with open(self.path, "a", encoding="utf-8") as handle:
+                        handle.write(lines)
+            self.fresh = []
             self.dirty = False
         except (OSError, ValueError, TypeError):
             pass  # a cache that cannot be written is only a missed speed-up

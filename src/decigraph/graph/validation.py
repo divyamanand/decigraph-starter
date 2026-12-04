@@ -33,7 +33,8 @@ class ValidationReport:
 class GraphValidator:
     """Validate references, canonical IDs, lifecycle consistency and DAG rules."""
 
-    def validate(self, decisions: list[Decision], edges: list[Edge]) -> ValidationReport:
+    def validate(self, decisions: list[Decision], edges: list[Edge], *, known_ids=None) -> ValidationReport:
+        """``known_ids``: every decision id that exists, when ``decisions`` is only part of the graph."""
         report = ValidationReport()
         decision_by_id: dict[str, Decision] = {}
         for decision in decisions:
@@ -48,8 +49,9 @@ class GraphValidator:
             if edge.edge_id in seen_edge_ids:
                 report.issues.append(ValidationIssue("duplicate_edge_id", "error", f"Duplicate edge ID {edge.edge_id}", (edge.source_id, edge.target_id), edge.edge_id))
             seen_edge_ids.add(edge.edge_id)
-            if edge.source_id not in decision_by_id or edge.target_id not in decision_by_id:
-                missing = [node for node in (edge.source_id, edge.target_id) if node not in decision_by_id]
+            exists = decision_by_id if known_ids is None else known_ids
+            if edge.source_id not in exists or edge.target_id not in exists:
+                missing = [node for node in (edge.source_id, edge.target_id) if node not in exists]
                 report.issues.append(ValidationIssue("dangling_edge", "error", f"Edge {edge.edge_id} references missing decision(s): {', '.join(missing)}", tuple(missing), edge.edge_id))
                 continue
             spec = relationship_spec(edge.relation)

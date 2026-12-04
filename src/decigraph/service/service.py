@@ -9,7 +9,7 @@ from typing import Any, Callable, Iterable
 
 from pydantic import ValidationError
 
-from decigraph import index_cache, overlap, path_index, paths as scope_paths
+from decigraph import index_cache, meta_index, overlap, path_index, paths as scope_paths
 from decigraph.diagnose import describe_validation_error, unreadable_reason
 from decigraph.integrity import content_hash
 from decigraph.graph.builder import GraphBuilder
@@ -25,6 +25,7 @@ from decigraph.service.actors import Actor, ActorKind
 from decigraph.service.errors import (
     GraphRuleViolation, InvalidAction, NotFound, PolicyViolation, RepositoryUnreadable,
 )
+from decigraph.service.lazy_graph import LazyGraph
 from decigraph.service.journal import JournalEvent, JournalRepository, RecordChange, serialize_event
 from decigraph.service.lock import ActionLock
 from decigraph.service.policy import DecisionPolicy, union_scope
@@ -86,7 +87,7 @@ class DecisionService:
         """Save a new decision as proposed, whatever status the input carries."""
         with self._lock:
             before = self._begin("propose", actor)
-            if any(existing.id == decision.id for existing in before[0]):
+            if before.exists(decision.id):
                 raise DecisionAlreadyExists(f"Decision {decision.id} already exists")
             now = self._clock()
             proposed = Decision.model_validate({
@@ -165,7 +166,7 @@ class DecisionService:
         """
         with self._lock:
             before = self._begin("supersede", actor, old_id)
-            old = self._require(before[0], old_id)
+            old = before.get(old_id)
             self._policy.check_scope("supersede", actor, old.scope)
             self._require_status("supersede", old, {"accepted"})
             now = self._clock()
@@ -179,7 +180,7 @@ class DecisionService:
                         "This project does not let anyone approve their own proposals: propose the replacement, "
                         "have someone else accept it, then supersede with its ID")
                 self._policy.check_scope("supersede", actor, new.scope)
-                if any(existing.id == new.id for existing in before[0]):
+                if before.exists(new.id):
                     raise DecisionAlreadyExists(f"Decision {new.id} already exists")
                 approvals = []
                 if actor.kind == ActorKind.HUMAN.value:
@@ -195,7 +196,7 @@ class DecisionService:
                 })
                 written = [replacement]
             else:
-                replacement = self._require(before[0], new)
+                replacement = before.get(new)
                 self._policy.check_scope("supersede", actor, replacement.scope)
                 if replacement.id == old.id:
                     raise InvalidAction("A decision cannot supersede itself")
@@ -203,7 +204,7 @@ class DecisionService:
                 written = []
             edge = Edge(source_id=replacement.id, relation=RelationType.SUPERSEDES, target_id=old.id,
                         note=note, created_by=actor.label(), created_at=now)
-            self._refuse_cycle(before[1], edge)
+            self._refuse_cycle(before.edges, edge)
             retired = self._revise(old, now, status="superseded")
             result = self._apply("supersede", actor, now, before=before, put_decisions=[*written, retired],
                                  put_edges=[edge], note=note, about=[replacement.id])
@@ -253,7 +254,7 @@ class DecisionService:
 
         with self._lock:
             before = self._begin("amend", actor)
-            existing = self._require(before[0], decision_id)
+            existing = before.get(decision_id)
             had_approvals, before_scope = len(existing.approvals), existing.scope
             result = self._change_decision("amend", decision_id, actor, expected_revision, changes, note)
             if "scope" in fields and result.event is not None:
@@ -290,7 +291,7 @@ class DecisionService:
                                    if unknown else ""))
         with self._lock:
             before = self._begin("correct", actor, decision_id)
-            current = self._require(before[0], decision_id)
+            current = before.get(decision_id)
             self._policy.check_scope("correct", actor, current.scope)
             if expected_revision is not None and current.revision != expected_revision:
                 raise RevisionConflict(
@@ -332,7 +333,7 @@ class DecisionService:
         """Record the commits and pull requests that carry out a decision."""
         with self._lock:
             before = self._begin("implement", actor)
-            current = self._require(before[0], decision_id)
+            current = before.get(decision_id)
             self._require_status("implement", current, {"proposed", "accepted"})
             existing = current.implementation
             merged = {
@@ -359,7 +360,7 @@ class DecisionService:
             raise InvalidAction("A comment needs some text")
         with self._lock:
             before = self._begin("comment", actor)
-            current = self._require(before[0], decision_id)
+            current = before.get(decision_id)
             return self._apply("comment", actor, self._clock(), before=before, note=text.strip(), about=[current.id])
 
     # -------------------------------------------------------------- relationships
@@ -370,18 +371,18 @@ class DecisionService:
         with self._lock:
             before = self._begin("link", actor)
             relation = self._linkable_relation(relation)
-            source = self._require(before[0], source_id)
-            target = self._require(before[0], target_id)
+            source = before.get(source_id)
+            target = before.get(target_id)
             if source.id == target.id:
                 raise InvalidAction("A decision cannot be linked to itself")
             now = self._clock()
             edge = Edge(source_id=source.id, relation=relation, target_id=target.id,
                         note=note, created_by=actor.label(), created_at=now)
-            existing = next((item for item in before[1] if item.edge_id == edge.edge_id), None)
+            existing = next((item for item in before.edges if item.edge_id == edge.edge_id), None)
             if existing is not None:
                 return ActionResult(action="link", decisions=[], edges=[existing], removed_edges=[],
                                     event=None, warnings=[])
-            self._refuse_cycle(before[1], edge)
+            self._refuse_cycle(before.edges, edge)
             return self._apply("link", actor, now, before=before, put_edges=[edge], note=note)
 
     def unlink(self, source_id: str, relation: RelationType | str, target_id: str, *,
@@ -394,15 +395,16 @@ class DecisionService:
         with self._lock:
             before = self._begin("unlink", actor)
             relation = self._linkable_relation(relation)
-            source_id, target_id = (self._expand(before[0], value) for value in (source_id, target_id))
+            source_id, target_id = (before.expand(value) for value in (source_id, target_id))
             try:
                 edge_id = Edge.create(source_id, relation, target_id).edge_id
             except ValidationError:
                 edge_id = None
-            edge = next((item for item in before[1] if item.edge_id == edge_id), None)
+            edge = next((item for item in before.edges if item.edge_id == edge_id), None)
             if edge is None:
                 raise NotFound(f"No {relation.value} relationship between {source_id!r} and {target_id!r}")
-            ends = [item for item in before[0] if item.id in (source_id, target_id)]
+            ends = [item for identifier in (source_id, target_id)
+                    if (item := before.find(identifier)) is not None]
             if relation.value == "conflicts_with" and any(item.status == "accepted" for item in ends):
                 self._policy.check("unlink_conflict", actor)
                 for item in ends:
@@ -578,13 +580,45 @@ class DecisionService:
 
     def overlaps_for(self, decision: Decision) -> overlap.OverlapReport:
         """Other accepted/proposed decisions sharing this decision's scope, and likely duplicates of its title."""
-        decisions, _ = self._load()
+        index = meta_index.open_index(self.repository_root, self.decisions.storage_dir)
+        rows = index.refresh() if index is not None else {}
+        if index is not None and not index.bad():
+            # Pick the few candidates from the metadata (the same predicates, so nothing is missed), then read
+            # only those decisions for the ranking.
+            first = overlap.find_overlaps([row.as_decision_like() for row in rows.values()], decision.scope.paths,
+                                          decision.title, components=decision.scope.components, exclude_id=decision.id)
+            wanted = {found.decision.id for found in (*first.overlaps, *first.duplicates, *first.superseded)}
+            decisions = [record for identifier in sorted(wanted)
+                         if (record := self.decisions.read_uncached(identifier)) is not None]
+        else:
+            decisions, _ = self._load()
         return overlap.find_overlaps(decisions, decision.scope.paths, decision.title,
                                      components=decision.scope.components, exclude_id=decision.id,
                                      new=decision, limit=overlap.MAX_OVERLAPS)
 
     def policy(self) -> DecisionPolicy:
         return DecisionPolicy.load(self.base_dir)
+
+    def tamper_warnings(self, ids: Iterable[str] | None = None, *, show: int = 5) -> list[str]:
+        """One line for each decision this service has read whose file no longer matches its newest journal event.
+
+        Cheap: the file hashes were taken while reading, and the journal side comes from the head index (see
+        ``decigraph.journal_index``). This is a local notice, not a verdict: ``decigraph verify`` and ``review`` decide.
+        """
+        wanted = None if ids is None else set(ids)
+        hashes = {identifier: found for identifier, found in self.decisions.read_hashes.items()
+                  if wanted is None or identifier in wanted}
+        if not hashes:
+            return []
+        try:
+            bad = sorted(self.journal.mismatched(hashes))
+        except Exception:
+            return []
+        lines = [f"decision {identifier[:12]} does not match its journal: the file was changed outside DeciGraph "
+                 "(run `decigraph verify`; do not rely on its text until it is checked)" for identifier in bad[:show]]
+        if len(bad) > show:
+            lines.append(f"{len(bad) - show} more decisions do not match their journal (run `decigraph verify`)")
+        return lines
 
     def validate(self, *, check_files: bool = False, check_integrity: bool = False) -> ValidationReport:
         """Check the whole graph as it is on disk right now.
@@ -674,8 +708,8 @@ class DecisionService:
                 return False
         return True
 
-    def _begin(self, action: str, actor: Actor, *references: str) -> GraphState:
-        """Start of every write action: permission check, then a full, strict load.
+    def _begin(self, action: str, actor: Actor, *references: str) -> LazyGraph:
+        """Start of every write action: permission check, then the graph as a write needs it.
 
         When the action names decisions that do not exist, "does not exist" is reported
         in preference to a permission refusal: there is nothing to be refused on.
@@ -685,11 +719,54 @@ class DecisionService:
             self._policy.check(action, actor)
         except PolicyViolation:
             if references:
-                decisions, _ = self._load()
+                graph = self._open_graph()
                 for reference in references:
-                    self._require(decisions, reference)
+                    graph.get(reference)
             raise
-        return self._load()
+        return self._open_graph()
+
+    def _open_graph(self) -> LazyGraph:
+        """Every decision id and edge, with decision files opened only when an action asks for them.
+
+        Rules cannot be checked against a partly-readable graph, so a file that does not parse still stops the
+        write and is named. The metadata index (``decigraph.meta_index``) tells which files do not parse without
+        reading the ones that have not changed; without it (caching off) every file is read, as before.
+        """
+        index = meta_index.open_index(self.repository_root, self.decisions.storage_dir)
+        if index is not None:
+            rows = index.refresh()
+            edges = None if index.bad() else self._read_edges()
+            if edges is not None:
+                return LazyGraph(set(rows), edges, self.decisions.read_uncached, self._require)
+        decisions, edges = self._load()                    # strict: raises naming every unreadable file
+        return LazyGraph({item.id for item in decisions}, edges, self.decisions.read_uncached, self._require,
+                         loaded={item.id: item for item in decisions})
+
+    def _read_edges(self) -> list[Edge] | None:
+        """All edge files, or None when one does not parse (the strict load then reports it)."""
+        edges: list[Edge] = []
+        for path in sorted(self.edges.storage_dir.glob("edge_*.json")):
+            try:
+                record = self.edges.get(path.stem)
+            except (RepositoryError, ValueError):
+                return None
+            if record is not None:
+                edges.append(record)
+        return edges
+
+    def _rebuild_graph_index(self, edges: dict[str, Edge]) -> None:
+        """Regenerate graph.json; from the metadata index when there is one, so no decision file is parsed."""
+        index = meta_index.open_index(self.repository_root, self.decisions.storage_dir)
+        if index is None:
+            self._builder.build()
+            return
+        rows = index.refresh()
+        if index.bad():
+            self._builder.build()
+            return
+        self._builder.build(
+            rows={stem: {"title": row.title, "status": row.status, "revision": row.revision} for stem, row in rows.items()},
+            edges=list(edges.values()))
 
     def _load(self) -> GraphState:
         """Read every record.
@@ -806,7 +883,7 @@ class DecisionService:
         """
         with self._lock:
             before = self._begin(action, actor, decision_id)
-            current = self._require(before[0], decision_id)
+            current = before.get(decision_id)
             self._policy.check_scope(action, actor, current.scope)
             if expected_revision is not None and current.revision != expected_revision:
                 raise RevisionConflict(
@@ -864,7 +941,7 @@ class DecisionService:
         if not isinstance(reason, str) or not reason.strip():
             raise InvalidAction(f"A reason is required to {action} a decision")
 
-    def _apply(self, action: str, actor: Actor, now: datetime, *, before: GraphState,
+    def _apply(self, action: str, actor: Actor, now: datetime, *, before: LazyGraph,
                put_decisions: Iterable[Decision] = (), put_edges: Iterable[Edge] = (),
                remove_edges: Iterable[Edge] = (), note: str = "", about: Iterable[str] = ()) -> ActionResult:
         """The one write path: check the proposed state, then commit records + journal together.
@@ -872,18 +949,23 @@ class DecisionService:
         "about" names decisions the action concerns without changing them.
         """
         put_decisions, put_edges, remove_edges = list(put_decisions), list(put_edges), list(remove_edges)
-        old_decisions = {decision.id: decision for decision in before[0]}
-        old_edges = {edge.edge_id: edge for edge in before[1]}
-
-        new_decisions = {**old_decisions, **{decision.id: decision for decision in put_decisions}}
+        old_edges = {edge.edge_id: edge for edge in before.edges}
         new_edges = {**old_edges, **{edge.edge_id: edge for edge in put_edges}}
         for edge in remove_edges:
             new_edges.pop(edge.edge_id, None)
 
+        # Only the decisions this action touches can gain or lose a problem: the ones it writes and the ends of the
+        # edges it adds or removes. Everything else is unchanged, so its problems are neither new nor fixed.
+        touched = dict.fromkeys([decision.id for decision in put_decisions]
+                                + [end for edge in (*put_edges, *remove_edges) for end in (edge.source_id, edge.target_id)])
+        old_decisions = {identifier: found for identifier in touched if (found := before.find(identifier)) is not None}
+        new_decisions = {**old_decisions, **{decision.id: decision for decision in put_decisions}}
+
         # Refuse anything that adds a *new* error. Problems that were already there
         # (e.g. from a messy merge) must not block unrelated work.
-        before_report = self._validator.validate(*before)
-        after_report = self._validator.validate(list(new_decisions.values()), list(new_edges.values()))
+        before_report = self._validator.validate(list(old_decisions.values()), before.edges, known_ids=before.ids)
+        after_report = self._validator.validate(list(new_decisions.values()), list(new_edges.values()),
+                                                known_ids=before.ids | set(new_decisions))
         known_errors = {_issue_key(issue) for issue in before_report.errors}
         new_errors = [issue for issue in after_report.errors if _issue_key(issue) not in known_errors]
         if new_errors:
@@ -937,7 +1019,7 @@ class DecisionService:
         # The records and the journal are saved at this point. graph.json is only a
         # generated cache, so a failure to rebuild it is reported, not raised.
         try:
-            self._builder.build()
+            self._rebuild_graph_index(new_edges)
         except Exception as error:
             warnings.append(ValidationIssue(
                 "index_rebuild_failed", "warning",
