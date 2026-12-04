@@ -34,3 +34,14 @@
 - `.gitignore`/`.gitattributes` differing from canonical in old repos only flagged when changed in a PR.
 - `validate --overlaps` super-linear (16s at 10,000).
 - Meta-file change (`decision_meta_file_changed`) has no CODEOWNER-approval path.
+
+## Wave 11 follow-ups
+- Contradiction (AB2): pooled FP 0.7% of 868 consistent pairs, but the one never-tuned batch (fresh) has 3.1% FP and 89% recall; expect 50-75% recall and a few percent FP on real decisions. 7 of 64 fresh misses and 4 FPs listed in tests/fixtures/contradiction_h49_sealed.json. Incidental-tool guard untested at 5,000 decisions.
+- Merge (AB1): re-applied heuristic is by event kind, not content; two `merge` journal events per decision (log/show collapse them); dropped `accept` still unreported; review of a committed unrepaired keep-ours merge reports hash_mismatch (driver note is local).
+- Bulk waiver still one edge file per pair (AB4); a single bulk-waiver record would need honouring in candidates/review/verify/repair/driver.
+- `link supersedes` from a proposal: the old decision is retired by an explicit `supersede` step (accept cannot change another decision's status without breaking review replay).
+- `--local` does not override CI (existing test); off CI the preflight is implicit.
+- `decigraph commit` is refused under require_signed_commits + signing_keys; `--as-me` covers the single-signer case.
+- verify replay (AB6): repos that tightened allow_self_approval without committed config history fail `verify` on old self-approvals; rescope events not replayed in whole-tree mode.
+- Wave 11 builders R3 and (partly) others wrote code before tests for some units.
+- Round-6 reviewers hit a one-off pip wheel-build failure when building the shared source dir concurrently: round 7 brief tells them to clone first.
