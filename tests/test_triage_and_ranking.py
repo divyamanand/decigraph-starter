@@ -71,7 +71,7 @@ def test_required_triage_is_satisfied_by_any_link(project):
     first = project.add("Use PostgreSQL for orders", paths=["src/orders"])
     project.branch()
     second = project.add("Use MongoDB for orders", paths=["src/orders"])
-    project.service.link(second.id, "related_to", first.id, actor=ASHA, note="independent: different bounded context")
+    project.service.link(second.id, "related_to", first.id, actor=Actor.human("cara@example.com"), note="independent: different bounded context")
     report = project.review()
     assert not [f for f in report.findings if f.code in ("triage_required", "candidate_conflict")]
 

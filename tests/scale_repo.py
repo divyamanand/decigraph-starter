@@ -37,9 +37,11 @@ def generate(root: Path, count: int, *, commit: bool = True) -> list[str]:
         stamp = event.timestamp.astimezone(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
         text = serialize_event(event)
         (journal / f"{stamp}_{event.event_id.removeprefix('evt_')}.json").write_text(text, encoding="utf-8", newline="\n")
+        last[event.decision_ids[0]] = (content_hash(text), event.timestamp)
         return content_hash(text)
 
     ids: list[str] = []
+    last: dict[str, tuple[str, datetime]] = {}
     for n in range(count):
         area = AREAS[n % len(AREAS)]
         when = start + timedelta(seconds=n * 7)
@@ -74,7 +76,14 @@ def generate(root: Path, count: int, *, commit: bool = True) -> list[str]:
         ids.append(proposed.id)
     for n in range(0, count - 1, 10):
         edge = Edge(source_id=ids[n], target_id=ids[n + 1], relation=RelationType.RELATED_TO)
-        (base / "graph" / "edges" / f"{edge.edge_id}.json").write_text(serialize_edge(edge), encoding="utf-8")
+        edge_text = serialize_edge(edge)
+        (base / "graph" / "edges" / f"{edge.edge_id}.json").write_text(edge_text, encoding="utf-8")
+        previous, stamp = last[ids[n]]          # H26: a link is journaled, like every record
+        write_event(JournalEvent(
+            timestamp=stamp + timedelta(seconds=1), actor=boss, action="link", decision_ids=[ids[n], ids[n + 1]],
+            prev_hash=previous,
+            changes=[RecordChange(record_id=edge.edge_id, kind="edge", change="created",
+                                  after_hash=content_hash(edge_text))]))
     if commit:
         if not (root / ".git").exists():
             _git(root, "init", "-q", "-b", "main")

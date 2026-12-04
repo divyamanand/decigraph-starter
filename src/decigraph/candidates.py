@@ -44,13 +44,16 @@ rejected alternative  the new decision's title or summary picks (not negated, no
 
 ``superseded_repeat`` (warning): a new decision repeats the title of a SUPERSEDED decision.
 ``triage_required`` (error): with ``required_triage: true`` in config.yaml every ``candidate_conflict`` becomes
-    this error until the pair is linked (conflicts_with, supersedes, depends_on, or related_to with a note).
+    this error until the pair is linked (conflicts_with, supersedes, depends_on, or a related_to/depends_on waiver by a person who proposed neither decision).
     Turning required_triage off is a policy weakening.
 
 Already linked pairs are skipped: the graph already knows. A link settles a pair when it is conflicts_with,
 supersedes (new -> old, so a superseding decision never needs triage against the one it supersedes), depends_on,
-or related_to made by a HUMAN with a note ("independent: why"). A related_to made by an agent is ignored here
-(the service lets agents link, review does not let them waive), so the pair stays a candidate/triage_required. Pairs are reported once, from the newer decision.
+or any other link (related_to with a note "independent: why", depends_on) made by a HUMAN who proposed neither decision
+and does not act for either proposer, judged by the actor of the journal event that created the edge (H25). Links by
+agents, by a proposer, with no journal event, or whose file differs from the journaled one (H26) are ignored here (the
+service lets them be recorded and says so, review does not let them waive), so the pair stays a candidate/triage_required.
+Pairs are reported once, from the newer decision.
 
 Scope rule (H21)
 ----------------
@@ -323,7 +326,9 @@ def review_findings(policy, before, after) -> list[CandidateFinding]:
     if not to_check:
         return []
     accepted = [item for item in after.decisions.values() if item.status == "accepted"]
-    linked = {_pair_of(edge) for edge in after.edges.values() if _resolves(edge)}
+    events = list(getattr(after, "events", None) or [])
+    hashes = getattr(after, "edge_hashes", None)
+    linked = {_pair_of(edge) for edge in after.edges.values() if _resolves(edge, after.decisions, events, hashes)}
     found = checker(to_check, accepted, linked)
     if triage:
         found = [_as_triage(item) for item in found]
@@ -332,16 +337,69 @@ def review_findings(policy, before, after) -> list[CandidateFinding]:
     return found
 
 
-def _resolves(edge) -> bool:
-    """Does this link settle a candidate pair? conflicts_with, supersedes and depends_on always do. related_to is a
-    WAIVER ("independent: why"): it counts only when a human made it and gave a note; an agent cannot waive."""
+def is_proposer(decision: Decision, actor) -> bool:
+    """Is the actor, or the person the actor acts for, the proposer of the decision?"""
+    proposer = (decision.proposed_by or "").lower()
+    principal = (decision.proposed_for or "").lower()
+    if not principal and proposer.startswith("human:"):
+        principal = proposer[len("human:"):]
+    return proposer == actor.label() or (bool(principal) and principal == actor.principal())
+
+
+def waiver_problem(relation: str, note: str, actor, decisions) -> str | None:
+    """Why a link does NOT count as a triage waiver, or None when it does (or is no waiver at all).
+
+    conflicts_with and supersedes escalate rather than waive, so any actor may record them. Every other link
+    (related_to with a note, depends_on, ...) says "these two do not clash" and so needs a HUMAN who proposed neither
+    decision (nor acts for either proposer), judged by the actor the journal recorded (``actor`` is None when no
+    journal event backs the link).
+    """
+    if relation in ("conflicts_with", "supersedes"):
+        return None
+    if actor is None:
+        return "no journal event records who made this link"
+    if actor.kind != "human":
+        return f"it was made by an agent ({actor.label()}); only a person can waive triage"
+    if relation == "related_to" and not (note or "").strip():
+        return "a related_to waiver needs a note (\"independent: why\")"
+    for decision in decisions:
+        if decision is not None and is_proposer(decision, actor):
+            return (f"it was made by {actor.display()}, who proposed '{decision.title}'; someone who proposed "
+                    "neither decision has to waive the pair")
+    return None
+
+
+def pair_is_candidate(left: Decision, right: Decision) -> bool:
+    """Would the candidate check flag these two as a possible conflict (whatever their status)?"""
+    first, second = (left, right) if (left.created_at, left.id) >= (right.created_at, right.id) else (right, left)
+    accepted = [second.model_copy(update={"status": "accepted"})]
+    return bool(heuristic_checker([first], accepted, set()))
+
+
+def _creating_event(events, edge_id: str):
+    touching = [event for event in events
+                if any(c.kind == "edge" and c.record_id == edge_id for c in event.changes)]
+    return max(touching, key=lambda event: (event.timestamp, event.event_id), default=None)
+
+
+def _resolves(edge, decisions=None, events=None, edge_hashes=None) -> bool:
+    """Does this link settle a candidate pair? conflicts_with and supersedes always do; every other link is a WAIVER
+    and counts only when ``waiver_problem`` finds nothing wrong with the journaled actor (H25) and the edge file is
+    the one that event wrote (H26)."""
     relation = edge.relation.value
-    if relation in ("conflicts_with", "supersedes", "depends_on"):
+    if relation in ("conflicts_with", "supersedes"):
         return True
-    if relation != "related_to":
+    event = _creating_event(events or [], edge.edge_id)
+    change = next((c for c in event.changes if c.kind == "edge" and c.record_id == edge.edge_id), None) if event else None
+    if change is None or change.change == "deleted":
         return False
-    author = edge.created_by or ""
-    return bool(edge.note.strip()) and not author.startswith("agent:")
+    if change.after_hash is not None and edge_hashes and edge_hashes.get(edge.edge_id) not in (None, change.after_hash):
+        return False
+    if edge.created_by is not None and edge.created_by.lower() != event.actor.label():
+        return False
+    decisions = decisions or {}
+    ends = (decisions.get(edge.source_id), decisions.get(edge.target_id))
+    return waiver_problem(relation, edge.note, event.actor, ends) is None
 
 
 def _as_triage(item: CandidateFinding) -> CandidateFinding:

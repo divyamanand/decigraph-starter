@@ -112,7 +112,7 @@ def test_a_human_waiver_with_a_note_clears_triage(project):
     first = project.add("Use PostgreSQL for orders", paths=["src/orders"])
     project.branch()
     second = project.add("Use MongoDB for orders", paths=["src/orders"])
-    project.service.link(second.id, "related_to", first.id, actor=ASHA, note="independent: different context")
+    project.service.link(second.id, "related_to", first.id, actor=Actor.human("cara@example.com"), note="independent: different context")
     assert project.findings("triage_required", "candidate_conflict") == []
 
 

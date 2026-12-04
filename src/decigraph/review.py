@@ -39,6 +39,7 @@ TAMPER_CODE_DOCS = {
     "policy_changed": "The policy file changed in a way that is not a clear weakening; a person should read the diff.",
     "legacy_event_added": "A journal event without hash-chain fields was added, bypassing the chain.",
     "actor_unchecked": "A recorded actor could not be checked against the policy or the platform.",
+    "correction_meaning_may_change": "A `correct` event changed an accepted decision's text in a way that may change its meaning (a number, a negation, a different word, or more words than a typo fix); a person should read the old and new text shown in the review.",
     "event_timestamp_skew": "A journal event is dated after the commit that added it, or before its chain predecessor or the base commit (backdated or post-dated).",
 }
 TAMPER_WARNING_CODES = frozenset(TAMPER_CODE_DOCS)
@@ -58,6 +59,7 @@ class State:
     # Canonical content hashes of the record files as read: decision id and event id -> hash.
     decision_hashes: dict[str, str] = field(default_factory=dict)
     event_hashes: dict[str, str] = field(default_factory=dict)
+    edge_hashes: dict[str, str] = field(default_factory=dict)
     # Where the parse cache for this repository lives (None: parse every file).
     cache_root: Path | None = None
 
@@ -84,6 +86,16 @@ class DecisionChange:
     by: str
 
 
+@dataclass(frozen=True)
+class CorrectionView:
+    decision_id: str
+    title: str
+    by: str                                   # actors of the correct events, oldest first
+    reasons: tuple[str, ...]
+    fields: tuple[tuple[str, str, str], ...]  # (field, old text, new text)
+    signals: tuple[str, ...]
+
+
 @dataclass
 class ReviewReport:
     base: str
@@ -95,6 +107,8 @@ class ReviewReport:
     governed: list[tuple[str, list[Decision]]] = field(default_factory=list)
     titles: dict[str, str] = field(default_factory=dict)
     touched: set[str] = field(default_factory=set)
+    # Old and new text of every accepted decision whose text was corrected in this change (H24).
+    corrections: list[CorrectionView] = field(default_factory=list)
     # True when history was too shallow to find the common ancestor, so the base tip was used instead.
     shallow: bool = False
     # The commit the comparison started from, when it is not the tip of the base ref.
@@ -130,6 +144,7 @@ def _absorb(state: State, kind: str, shown_path: str, text: str) -> None:
             if edge.edge_id != stem:
                 raise ValueError("file name does not match the edge ID")
             state.edges[edge.edge_id] = edge
+            state.edge_hashes[edge.edge_id] = content_hash(text)
         else:
             event = JournalEvent.model_validate(json.loads(text))
             state.events.append(event)
@@ -184,6 +199,7 @@ def verify_worktree(root: str | Path, directory: str = ".decisions") -> verify.V
     # H23: the quorum cross-check (approvals vs journal, approvers, no self-approval, agent-accept ban).
     result.issues.extend(quorum.check_accepted(
         state.decisions, state.events, policy, required_at=quorum.required_history(root, directory)).issues)
+    result.issues.extend(verify.edge_issues(state.edges, state.edge_hashes, state.hashed_events(), titles))
     return result
 
 
@@ -858,6 +874,58 @@ def _accepted_content_findings(policy: DecisionPolicy, before: State, after: Sta
     return found
 
 
+def _correction_findings(policy: DecisionPolicy, before: State, after: State, new_events: list[JournalEvent],
+                         directory: str) -> tuple[list[Finding], list[CorrectionView]]:
+    """H24: show old and new text of every correction, warn when the meaning may have changed, and enforce the
+    size rules the service applies (a second approver above a typo, a refusal above a rewrite)."""
+    found: list[Finding] = []
+    views: list[CorrectionView] = []
+    for identifier, previous in before.decisions.items():
+        current = after.decisions.get(identifier)
+        if previous.status != "accepted" or current is None or previous == current:
+            continue
+        mine = [event for event in new_events if identifier in event.decision_ids]
+        corrections = [event for event in mine if event.action == "correct"]
+        if not corrections or not _valid_correction(policy, previous, current, mine):
+            continue
+        assessment = correction.assess(previous, current)
+        path = f"{directory}/decisions/{identifier}.md"
+        shown = "; ".join(f"{change.name} was {_quote(change.old)} and is now {_quote(change.new)}"
+                          for change in assessment.changes)
+        views.append(CorrectionView(
+            identifier, previous.title, ", ".join(dict.fromkeys(e.actor.display() for e in corrections)),
+            tuple(e.note.rsplit(" [correct ", 1)[0] for e in corrections),
+            tuple((change.name, change.old, change.new) for change in assessment.changes), assessment.signals))
+        found.append(Finding(
+            "decision_corrected", "info",
+            f"'{previous.title}' was corrected ({assessment.describe()}): {shown}", (identifier,), path))
+        if assessment.signals:
+            found.append(Finding(
+                "correction_meaning_may_change", "warning",
+                f"'{previous.title}': a correction may have changed what the decision says ("
+                + "; ".join(assessment.signals[:4]) + f"). Old and new text: {shown}. "
+                "A person must read it; if the meaning changed, supersede the decision instead.",
+                (identifier,), path))
+        people = _distinct_principals(current, after.events)
+        if assessment.refused:
+            found.append(Finding(
+                "correction_too_large", "error",
+                f"'{previous.title}': " + correction.advice_to_supersede(assessment), (identifier,), path))
+        elif assessment.guarded and current.status == "accepted" and people < 2:
+            found.append(Finding(
+                "correction_needs_second_approver", "error",
+                f"'{previous.title}': this correction is larger than a typo fix or may change the meaning "
+                f"({assessment.describe()}), so a second person must approve the corrected text, but only "
+                f"{people} person approved it. Run `decigraph approve` as another approver, or supersede the "
+                "decision.", (identifier,), path))
+    return found, views
+
+
+def _quote(text: str, limit: int = 300) -> str:
+    text = " ".join(text.split())
+    return '"' + (text if len(text) <= limit else text[:limit - 1] + "…") + '"'
+
+
 def _migrate_findings(policy: DecisionPolicy, new_events: list[JournalEvent], before: State, after: State,
                       directory: str) -> list[Finding]:
     """A journaled ``migrate`` event (decigraph migrate) is fine when it only upgrades the schema.
@@ -1069,9 +1137,16 @@ def review(root: str | Path, base: str, head: str | None = None, *, directory: s
     report.touched = set(touched)
     report.edges_added = [edge for identifier, edge in after.edges.items() if identifier not in before.edges]
     report.edges_removed = [edge for identifier, edge in before.edges.items() if identifier not in after.edges]
+    changed_edges = {identifier for identifier in after.edges
+                     if before.edge_hashes.get(identifier) != after.edge_hashes.get(identifier)}
+    report.findings.extend(Finding(issue.code, issue.level, issue.message, issue.decision_ids, issue.path)
+                           for issue in verify.edge_issues(after.edges, after.edge_hashes, after.hashed_events(),
+                                                           report.titles, only=changed_edges))
 
     _flag_removed_conflicts(report, before, after, policy, new_events)
     report.findings.extend(_accepted_content_findings(policy, before, after, new_events, directory))
+    correction_findings, report.corrections = _correction_findings(policy, before, after, new_events, directory)
+    report.findings.extend(correction_findings)
     report.findings.extend(_approval_binding_findings(before, after, directory))
     report.findings.extend(_migrate_findings(policy, new_events, before, after, directory))
     report.findings.extend(_rename_findings(root, base_commit, head, after))
@@ -1206,6 +1281,17 @@ def to_markdown(report: ReviewReport, *, fail_on: str = "conflicts", max_files: 
             lines += ["", _more(problem_rows, row_cap, "problems")]
         lines.append("")
 
+    if report.corrections:
+        lines += ["### Corrected text (old and new)", ""]
+        for view in report.corrections[:row_cap]:
+            lines.append(f"**{_cell(view.title)}**, corrected by {_cell(view.by)}"
+                         + (f" ({_cell('; '.join(view.reasons))})" if any(view.reasons) else "") + ":")
+            for name, old, new in view.fields:
+                lines += ["", f"- {name}, was: {_cell(_quote(old, 600))}", f"- {name}, now: {_cell(_quote(new, 600))}"]
+            if view.signals:
+                lines += ["", "May change the meaning: " + _cell("; ".join(view.signals[:4]))]
+            lines.append("")
+
     if report.changes or report.edges_added or report.edges_removed:
         lines += ["### Decision changes", "", "| Change | Decision | Status | By |", "|---|---|---|---|"]
         for change in report.changes[:row_cap]:
@@ -1312,6 +1398,9 @@ def to_json(report: ReviewReport, *, fail_on: str = "conflicts") -> dict:
         "changes": [{"id": c.decision.id, "title": c.decision.title, "change": c.change,
                      "before_status": c.before_status, "after_status": c.after_status, "by": c.by}
                     for c in report.changes],
+        "corrections": [{"id": c.decision_id, "title": c.title, "by": c.by, "reasons": list(c.reasons),
+                         "fields": [{"field": n, "old": o, "new": w} for n, o, w in c.fields],
+                         "signals": list(c.signals)} for c in report.corrections],
         "edges_added": [{"source_id": e.source_id, "relation": e.relation.value, "target_id": e.target_id}
                         for e in report.edges_added],
         "edges_removed": [{"source_id": e.source_id, "relation": e.relation.value, "target_id": e.target_id}
