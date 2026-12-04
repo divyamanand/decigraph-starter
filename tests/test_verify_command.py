@@ -45,7 +45,7 @@ def test_hand_edited_decision_fails(repo, capsys):
     path = decisions(repo)[0]
     path.write_text(path.read_text(encoding="utf-8").replace("title:", "title: X", 1), encoding="utf-8")
     code, data = verify_json(capsys)
-    assert code == 1 and [i["code"] for i in data["issues"]] == ["hash_mismatch"]
+    assert code == 1 and sorted(i["code"] for i in data["issues"]) == ["approval_hash_mismatch", "hash_mismatch"]
     assert data["issues"][0]["decision_ids"] == [path.stem]
 
 

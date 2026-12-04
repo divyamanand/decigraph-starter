@@ -84,13 +84,13 @@ def test_hand_flip_proposed_to_accepted_is_an_error(project):
     assert [(f.level, f.decision_ids) for f in found] == [("error", (waiting.id,))]
 
 
-def test_hand_edited_proposed_decision_stays_a_warning(project):
+def test_hand_edited_proposed_decision_is_an_error(project):
     repo, service, _, _, waiting = project
     edit(service, waiting, "title: Adopt GraphQL", "title: Adopt gRPC")
     commit(repo)
     report = review.review(repo, "main", "HEAD")
-    assert [(f.code, f.level) for f in report.findings if f.code == "unjournaled_change"] == [("unjournaled_change", "warning")]
-    assert not report.failed("errors")
+    assert [(f.code, f.level) for f in report.findings if f.code == "unjournaled_change"] == [("unjournaled_change", "error")]
+    assert report.failed("errors")
 
 
 def test_forged_event_with_wrong_hash_is_an_error_naming_the_decision(project):

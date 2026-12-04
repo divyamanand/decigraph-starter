@@ -201,3 +201,17 @@ def verify_history(events: list[HashedEvent], decision_hashes: dict[str, str],
                 "decision_missing", "error",
                 f"Decision {decision_id} is in the journal but its file is gone.", (decision_id,)))
     return result
+
+
+def approval_issues(decisions: dict) -> list[Issue]:
+    """Approvals are bound to a hash of the text they approved: a mismatch means the text changed after approval."""
+    issues = []
+    for identifier, decision in sorted(decisions.items()):
+        digest = decision.text_digest()
+        for signoff in decision.approvals:
+            if signoff.content_hash is not None and signoff.content_hash != digest:
+                issues.append(Issue(
+                    "approval_hash_mismatch", "error",
+                    f"'{decision.title}': the approval by {signoff.by} was given for different text than the "
+                    "decision now has (text edited after approval).", (identifier,)))
+    return issues

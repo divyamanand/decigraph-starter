@@ -16,14 +16,14 @@ This page says what DeciGraph protects, from whom, and where it stops. The short
 
 - **Hashes.** Every decision and journal event carries a content hash; review recomputes them (`hash_mismatch`).
 - **Chain.** Journal events link to their predecessor; inserts, reorders and rewrites are `chain_broken`, a branch is `chain_forked`.
-- **Append-only journal.** Review compares with the base branch: modified or deleted events are `journal_modified` / `journal_deleted`; an accepted decision that changed with no journal event is `unjournaled_change`; a removed decision is `decision_removed`.
+- **Append-only journal.** Review compares with the base branch: modified or deleted events are `journal_modified` / `journal_deleted`; any decision that changed with no journal event is `unjournaled_change`; a removed decision is `decision_removed`. Review also compares the content of every decision accepted at the merge-base with head: any change to its text, rationale, title or alternatives is `accepted_content_changed` even when a hash-correct journal event vouches for it (unless the decision is superseded in the same change), and any other change is judged by its real effect (deprecate, supersede, rescope, confirm, implement) against the base policy, whatever the event's label claims (`accepted_change_not_permitted`). Approvals record a hash of the text they approved; editing text afterwards is `approval_content_changed` (review) or `approval_hash_mismatch` (`verify`). Removing a `conflicts_with` link without a journaled `unlink` by a permitted person is an error (`conflict_link_removed`) when either end is accepted.
 - **Base-branch policy.** Review applies the rules from the merge-base, so a pull request cannot loosen its own rules (`policy_weakened`, `policy_violation`).
 - **Verified approvals** (`verify_approvals: true`). A person's approval counts only if their mapped GitHub account approved the pull request (`approval_unverified`).
 - **`--fail-on tamper`.** Fails on every error and on the tampering warnings below; the Action default.
 
 | Warning code | Meaning |
 |---|---|
-| `conflict_link_removed` | A `conflicts_with` link between accepted decisions was removed |
+| `conflict_link_removed` | A `conflicts_with` link was removed through a journaled `unlink` by a permitted person (without one it is an error) |
 | `policy_changed` | The policy file changed without clearly weakening it |
 | `chain_forked` | Two journal events share the same predecessor |
 | `legacy_event_added` | A journal event without chain fields was added |
@@ -36,7 +36,7 @@ The list lives in one place, `TAMPER_CODE_DOCS` in `src/decigraph/review.py`. An
 ### Careless agent
 Acts through the CLI or MCP server, by mistake or from a wrong prompt: proposes too much, accepts something it should not, edits a record file directly.
 - **Prevented:** agent accept unless `allow_agent_accept` and the approver rules allow it; agents cannot approve, reject, deprecate, confirm, or remove a `conflicts_with` link on accepted decisions; accepted text cannot be edited through the service.
-- **Detected:** hand-edited records (`hash_mismatch`, `unjournaled_change`); agent-accepted decisions stay flagged until a person confirms.
+- **Detected:** hand-edited records (`hash_mismatch`, `unjournaled_change`, `accepted_content_changed`); agent-accepted decisions stay flagged until a person confirms.
 - **Not covered:** a wrong but well-formed proposal that a reviewer waves through.
 
 ### Rogue agent

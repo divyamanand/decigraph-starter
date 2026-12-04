@@ -152,6 +152,8 @@ class Signoff(StrictModel):
     name: str | None = None
     at: datetime
     note: str = ""
+    # sha256 of the decision text this person approved (Decision.text_digest()). None on older records.
+    content_hash: str | None = None
 
     @field_validator("at")
     @classmethod
@@ -185,6 +187,20 @@ class Decision(StrictModel):
     implementation: Implementation = Field(default_factory=Implementation)
     created_at: datetime = Field(default_factory=utc_now)
     updated_at: datetime = Field(default_factory=utc_now)
+
+    def text_fields(self) -> dict:
+        """What was decided: the fields a person reads and approves. Never changes once accepted."""
+        return {"title": self.title, "summary": self.summary, "context": self.context,
+                "rationale": self.rationale,
+                "alternatives": [alt.model_dump(mode="json") for alt in self.alternatives],
+                "consequences": list(self.consequences)}
+
+    def text_digest(self) -> str:
+        """'sha256:<hex>' of the text fields; approvals are bound to it."""
+        import hashlib
+        import json
+        data = json.dumps(self.text_fields(), sort_keys=True, ensure_ascii=False, separators=(",", ":"))
+        return "sha256:" + hashlib.sha256(data.encode("utf-8")).hexdigest()
 
     @field_validator("id")
     @classmethod

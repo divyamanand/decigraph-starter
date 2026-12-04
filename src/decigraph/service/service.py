@@ -179,7 +179,8 @@ class DecisionService:
                     raise DecisionAlreadyExists(f"Decision {new.id} already exists")
                 approvals = []
                 if actor.kind == ActorKind.HUMAN.value:
-                    approvals = [{"by": actor.label(), "name": actor.name, "at": now, "note": note}]
+                    approvals = [{"by": actor.label(), "name": actor.name, "at": now, "note": note,
+                                  "content_hash": new.text_digest()}]
                 replacement = Decision.model_validate({
                     **new.model_dump(mode="python"),
                     "schema_version": SCHEMA_VERSION, "revision": 1, "status": "accepted",
@@ -642,7 +643,8 @@ class DecisionService:
                 raise InvalidAction(f"{actor.id} has already approved decision {current.id}")
             self._refuse_self_approval(current, actor)
             approvals = [*[signoff.model_dump(mode="python") for signoff in current.approvals],
-                         {"by": actor.label(), "name": actor.name, "at": now, "note": note}]
+                         {"by": actor.label(), "name": actor.name, "at": now, "note": note,
+                          "content_hash": current.text_digest()}]
             if len(approvals) < self._policy.required_approvals:
                 return {"approvals": approvals}
             return {"approvals": approvals, "status": "accepted", "decided_by": actor.label(),

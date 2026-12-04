@@ -54,22 +54,22 @@ def test_deleting_an_accepted_decision_fails_the_cli_check(project, monkeypatch,
     assert "decision_removed" in capsys.readouterr().out
 
 
-def test_deleting_proposed_or_rejected_decisions_stays_a_warning(project):
+def test_deleting_proposed_or_rejected_decisions_is_an_error(project):
     repo, service, _, proposed, rejected, _ = project
     service.decisions.path_for(proposed.id).unlink()
     service.decisions.path_for(rejected.id).unlink()
     commit(repo)
     report = review.review(repo, "main", "HEAD")
-    assert [(f.level, f.new) for f in findings(report, "decision_removed")] == [("warning", True)] * 2
-    assert not report.failed("errors") and not report.failed("conflicts")
+    assert [(f.level, f.new) for f in findings(report, "decision_removed")] == [("error", True)] * 2
+    assert report.failed("errors")
 
 
-def test_deleting_a_superseded_decision_stays_a_warning(project):
+def test_deleting_a_superseded_decision_is_an_error(project):
     repo, service, *_, superseded = project
     service.decisions.path_for(superseded.id).unlink()
     commit(repo)
     report = review.review(repo, "main", "HEAD")
-    assert [f.level for f in findings(report, "decision_removed")] == ["warning"]
+    assert [f.level for f in findings(report, "decision_removed")] == ["error"]
 
 
 def test_rewriting_accepted_text_with_a_matching_event_but_other_hash_is_an_error(project):

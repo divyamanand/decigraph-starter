@@ -166,7 +166,9 @@ def verify_worktree(root: str | Path, directory: str = ".decisions") -> verify.V
     """Whole-history integrity check of the records on disk (see decigraph.verify)."""
     state = worktree_state(root, directory)
     titles = {identifier: decision.title for identifier, decision in state.decisions.items()}
-    return verify.verify_history(state.hashed_events(), state.decision_hashes, titles, state.unreadable)
+    result = verify.verify_history(state.hashed_events(), state.decision_hashes, titles, state.unreadable)
+    result.issues.extend(verify.approval_issues(state.decisions))
+    return result
 
 
 def check_ref(ref: str) -> None:
@@ -356,18 +358,46 @@ def _changed_files(root: str | Path, base_commit: str, head: str | None, directo
     return sorted({name for name in names if name and not name.startswith(prefix)})
 
 
-def _flag_removed_conflicts(report: ReviewReport, before: State) -> None:
-    """A conflicts_with link between two decisions accepted at base must not vanish silently."""
+def _flag_removed_conflicts(report: ReviewReport, before: State, after: State, policy: DecisionPolicy,
+                            new_events: list[JournalEvent]) -> None:
+    """A conflicts_with link must not vanish silently.
+
+    Removing one is an error when either end is accepted (at head or at base), unless a journaled `unlink`
+    event for that very edge was written by an actor the BASE policy lets remove conflict links; then it stays
+    a warning (a person should confirm the decisions no longer conflict).
+    """
     for edge in report.edges_removed:
         if edge.relation.value != "conflicts_with":
             continue
-        pair = [before.decisions.get(edge.source_id), before.decisions.get(edge.target_id)]
-        if all(item is not None and item.status == "accepted" for item in pair):
-            report.findings.append(Finding(
-                "conflict_link_removed", "warning",
-                f"The conflict link between '{pair[0].title}' and '{pair[1].title}' was removed. Both were accepted "
-                "at the base; confirm they no longer conflict, or supersede or deprecate one of them.",
-                _pair_key((edge.source_id, edge.target_id))))
+        ends = (edge.source_id, edge.target_id)
+        accepted_head = any(after.decisions.get(i) is not None and after.decisions[i].status == "accepted"
+                            for i in ends)
+        accepted_base = [before.decisions.get(i) is not None and before.decisions[i].status == "accepted"
+                         for i in ends]
+        if not (accepted_head or any(accepted_base)):
+            continue
+        names = " and ".join(f"'{report.titles.get(i, i)}'" for i in ends)
+        permitted = False
+        for event in new_events:
+            if event.action != "unlink" or edge.edge_id not in event.edge_ids:
+                continue
+            try:
+                policy.check("unlink_conflict", event.actor)
+                permitted = True
+            except PolicyViolation:
+                pass
+        if permitted:
+            if accepted_head or all(accepted_base):
+                report.findings.append(Finding(
+                    "conflict_link_removed", "warning",
+                    f"The conflict link between {names} was removed. Confirm they no longer conflict, "
+                    "or supersede or deprecate one of them.", _pair_key(ends)))
+            continue
+        report.findings.append(Finding(
+            "conflict_link_removed", "error",
+            f"The conflict link between {names} was removed, and no journaled unlink by an actor the base "
+            "policy allows records it. Remove conflict links with `decigraph unlink`, or supersede or "
+            "deprecate one of the decisions.", _pair_key(ends)))
 
 
 def _pair_key(finding_ids: tuple[str, ...]) -> tuple[str, ...]:
@@ -380,9 +410,8 @@ def _record_findings(identifier: str, decision: Decision, previous: Decision | N
     path = f"{directory}/decisions/{identifier}.md"
     status = verify.check_record(new_events, identifier, current_hash)
     if status == "unjournaled":
-        strict = decision.status == "accepted" or (previous is not None and previous.status == "accepted")
         return [Finding(
-            "unjournaled_change", "error" if strict else "warning",
+            "unjournaled_change", "error",
             f"'{decision.title}' was changed without a journal entry, so there is no record of who did it. "
             "Change decisions through decigraph, not by editing the files.", (identifier,), path)]
     if status == "mismatch":
@@ -392,6 +421,125 @@ def _record_findings(identifier: str, decision: Decision, previous: Decision | N
             "recorded for it, so it was edited by hand or the event was written by hand. "
             "Change decisions through decigraph, not by editing the files.", (identifier,), path)]
     return []
+
+
+_EFFECT_ACTIONS = {"deprecate": ("deprecate",), "supersede": ("supersede",), "rescope": ("amend",),
+                   "confirm": ("confirm",), "implement": ("implement",)}
+# Fields that may differ between base and head of an accepted decision without being an effect or a rewrite.
+_IGNORED_FIELDS = frozenset({"revision", "updated_at", "schema_version"})
+
+
+def _effects(previous: Decision, current: Decision) -> tuple[set[str], list[str]]:
+    """What a change to an accepted decision amounts to: (effects the service has an action for, forbidden changes)."""
+    effects: set[str] = set()
+    forbidden: list[str] = []
+    old, new = previous.model_dump(mode="json"), current.model_dump(mode="json")
+    text_old = previous.text_fields()
+    for key in sorted(old):
+        if key in _IGNORED_FIELDS or old[key] == new[key]:
+            continue
+        if key in text_old:
+            forbidden.append(f"its {key} (text of an accepted decision cannot change; supersede it)")
+        elif key == "status":
+            if new[key] == "deprecated":
+                effects.add("deprecate")
+            elif new[key] == "superseded":
+                effects.add("supersede")
+            else:
+                forbidden.append(f"its status ({old[key]} -> {new[key]})")
+        elif key in ("scope", "review_by"):
+            effects.add("rescope")
+        elif key == "implementation":
+            effects.add("implement")
+        elif key == "approval":
+            was, now = old[key] or {}, new[key] or {}
+            if (was.get("mode") == "agent" and now.get("mode") == "agent" and not was.get("confirmed_by")
+                    and now.get("confirmed_by")):
+                effects.add("confirm")
+            else:
+                forbidden.append("how it was approved")
+        else:
+            forbidden.append(f"its {key}")
+    return effects, forbidden
+
+
+def _accepted_content_findings(policy: DecisionPolicy, before: State, after: State,
+                               new_events: list[JournalEvent], directory: str) -> list[Finding]:
+    """X1: every decision accepted at the merge-base is compared by CONTENT with head.
+
+    Text changes are always errors (unless the decision was superseded in this change). Every other change
+    is classified by what it actually does (deprecate, supersede, rescope, confirm, implement) and needs a
+    journaled event with the matching action by an actor the BASE policy permits for that effect, whatever
+    label the hand-written event claims.
+    """
+    found: list[Finding] = []
+    new_supersedes = {edge.target_id for edge in after.edges.values()
+                      if edge.relation.value == "supersedes" and edge.edge_id not in before.edges
+                      and after.decisions.get(edge.source_id) is not None
+                      and after.decisions[edge.source_id].status == "accepted"}
+    for identifier, previous in before.decisions.items():
+        current = after.decisions.get(identifier)
+        if previous.status != "accepted" or current is None or previous == current:
+            continue
+        path = f"{directory}/decisions/{identifier}.md"
+        effects, forbidden = _effects(previous, current)
+        if (forbidden and current.status == "superseded" and identifier in new_supersedes
+                and all("text of an accepted" in item for item in forbidden)):
+            forbidden = []                                   # replaced in this change: the rewrite is moot
+        if forbidden:
+            found.append(Finding(
+                "accepted_content_changed", "error",
+                f"'{previous.title}' was accepted at the base, but this change alters " + "; ".join(forbidden)
+                + ". Accepted decisions are fixed: supersede them instead of editing them, whatever the "
+                  "journal says.", (identifier,), path))
+        mine = [event for event in new_events if identifier in event.decision_ids]
+        for effect in sorted(effects):
+            labels = _EFFECT_ACTIONS[effect]
+            ok = False
+            for event in mine:
+                if event.action not in labels:
+                    continue
+                try:
+                    if effect != "implement":
+                        policy.check(effect, event.actor)
+                        policy.check_paths(effect, event.actor, [*previous.scope.paths, *current.scope.paths])
+                    ok = True
+                    break
+                except PolicyViolation:
+                    continue
+            if not ok:
+                found.append(Finding(
+                    "accepted_change_not_permitted", "error",
+                    f"'{previous.title}' (accepted at the base) was changed in a way that amounts to "
+                    f"'{effect}', but no journaled '{labels[0]}' event by an actor the base branch's "
+                    f"{CONFIG_FILENAME} permits records it. The effect of the file change is judged, not the "
+                    "label on the event.", (identifier,), path))
+    return found
+
+
+def _approval_binding_findings(before: State, after: State, directory: str) -> list[Finding]:
+    """X7: an approval is only valid for the text it approved."""
+    found: list[Finding] = []
+    for identifier, decision in after.decisions.items():
+        if not decision.approvals:
+            continue
+        digest = decision.text_digest()
+        previous = before.decisions.get(identifier)
+        old_digest = previous.text_digest() if previous is not None else None
+        old_keys = {(s.by, s.at) for s in previous.approvals} if previous is not None else set()
+        for signoff in decision.approvals:
+            if signoff.content_hash is not None:
+                bad = signoff.content_hash != digest
+            else:
+                bad = old_digest is not None and old_digest != digest and (signoff.by, signoff.at) in old_keys
+            if bad:
+                found.append(Finding(
+                    "approval_content_changed", "error",
+                    f"'{decision.title}': the approval by {signoff.by} was given for different text than the "
+                    "decision now has. Changing the text after approval invalidates it; propose again or "
+                    "amend through decigraph so approvals are collected anew.", (identifier,),
+                    f"{directory}/decisions/{identifier}.md"))
+    return found
 
 
 def review(root: str | Path, base: str, head: str | None = None, *, directory: str = ".decisions",
@@ -472,7 +620,7 @@ def review(root: str | Path, base: str, head: str | None = None, *, directory: s
             report.changes.append(DecisionChange(decision, "removed", decision.status, None, "unknown"))
             accepted_at_base = decision.status == "accepted"
             report.findings.append(Finding(
-                "decision_removed", "error" if accepted_at_base else "warning",
+                "decision_removed", "error",
                 f"'{decision.title}' was deleted" + (" although it was accepted" if accepted_at_base else "")
                 + ". Deprecate or supersede decisions instead so their history is kept.",
                 (identifier,), f"{directory}/decisions/{identifier}.md"))
@@ -480,7 +628,9 @@ def review(root: str | Path, base: str, head: str | None = None, *, directory: s
     report.edges_added = [edge for identifier, edge in after.edges.items() if identifier not in before.edges]
     report.edges_removed = [edge for identifier, edge in before.edges.items() if identifier not in after.edges]
 
-    _flag_removed_conflicts(report, before)
+    _flag_removed_conflicts(report, before, after, policy, new_events)
+    report.findings.extend(_accepted_content_findings(policy, before, after, new_events, directory))
+    report.findings.extend(_approval_binding_findings(before, after, directory))
     report.findings.extend(Finding(item.code, item.level, item.message, item.decision_ids)
                            for item in candidates.review_findings(policy, before, after))
 
