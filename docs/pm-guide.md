@@ -35,6 +35,8 @@ decigraph propose --title "Use PostgreSQL for orders" \
 
 `--path` matters: it decides which files the decision governs, who must approve it when `path_approvers` is set, and which decisions `decigraph why src/orders/db.py` shows. Commit `.decisions/` with the pull request that needs the decision.
 
+`propose` prints hints, never a block. **Accepted** decisions that repeat or contradict your proposal come first, each with the reason ("duplicate or near-duplicate wording", "different database for the same thing: ..."), also when they govern a different path (marked `[another scope]`); `--json` has them as `accepted_conflicts`. Below them come the other decisions that cover the same path and any title that looks like a duplicate. The check is a word heuristic (it knows "Pg", "Postgres" and "PostgreSQL" are one name, but not what a sentence means), so expect some noise and some misses; if one of them really conflicts, link it with `decigraph link <yours> conflicts_with <other>` or supersede it.
+
 ## 4. Approve
 
 Someone on the `approvers` list (not the proposer, if `allow_self_approval: false`) runs:

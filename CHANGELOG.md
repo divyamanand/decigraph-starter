@@ -57,6 +57,23 @@ change is defined in [docs/semver-policy.md](docs/semver-policy.md).
   agent id of the proposer), using the committed `config.yaml` of the event's day (error) or the current one (warning;
   self-approval stays an error). `review` reports `governance_file_removed` (error) when a pull request removes the
   CODEOWNERS entry for `.decisions/`, the workflow that runs `decigraph review`, or the `identities` map.
+- Contradiction recall and propose-time hints (H49, round 6): schedules now compare clock times ("03:30" vs "02:00",
+  "at 4am") and cron expressions; new folds and lexicon entries for delivery semantics, release strategy (rolling, blue-green,
+  all-at-once), tests offline vs live network, docs in the repo vs a wiki, append-only vs editable audit rows, maker-checker vs
+  auto-approve, blocking vs advisory gates ("regardless of", "warnings only", "block merges"), backward-compatible vs unrestricted
+  schemas, opaque session ids vs JWT, TanStack Query as the only data layer, Wouter / React Hook Form / vanilla-extract, and
+  abbreviations folded to one name (Pg, Postgres, PostgreSQL, k8s, JS, TS, Mongo, ES). False positives fixed: different objects with
+  one swapped noun ("retry webhooks 3 times" vs "retry refunds 5 times"), technologies named in passing ("the Tailwind config",
+  "Dagster experiments", "Spark in notebooks"), different tiers (downsampled vs full-resolution retention), different parts
+  (frontend vs backend, unit vs integration, staff vs customer), build artifacts and telemetry as residency data, and numbered
+  templates ("Decision 14:", "Standard 12 -", "Policy 3.1:"). `decigraph propose` lists ACCEPTED decisions that repeat or contradict the
+  proposal FIRST, with the reason, also when they sit in another scope (`accepted_conflicts` in `--json`); an accepted contradiction is
+  no longer pushed out of the capped list by proposed ones. Near-duplicate titles fold technology spellings. Cross-path candidates also
+  match a title that differs only in its technology. Measured on `tests/fixtures/contradiction_h49_sealed.json` (written by the same
+  author as the detector): BEFORE any change 113 of 141 contradicting pairs (80.1%) and 19 of 330 consistent pairs flagged (5.8%); after
+  tuning on it 140 of 141 and 2 of 330 (so no longer held out); a fresh batch written afterwards and measured once: 57 of 64 (89.1%,
+  unmodified detector 50 of 64) and 4 of 130 consistent pairs flagged (3.1%). Pooled with the older corpus: 6 of 868 consistent pairs
+  flagged (0.7%). Real-world recall is lower and the false-positive rate on consistent same-path pairs is a few percent.
 - Contradiction detection (H40): about 35 new lexicon categories and rule-based negation handling (TLS library, libc, argument parser, async runtime, tuner, markup, docs generator, error format, snapshot semantics, region, CI service, purpose clauses, "without", "remove retries", counts and schedules as numbers), ADR boilerplate ignored, three round-5 false positives fixed. On the author-written corpus (290 contradicting, 408 consistent pairs) 264 of 290 are flagged with 0 false positives; the one never-tuned batch scores 75%, so expect 50-75% on real decisions.
 - `decigraph commit [--final-message MSG] [--dry-run]` (H47): commits uncommitted journal events one commit per person
   (author set from the event's person via `GIT_AUTHOR_NAME`/`GIT_AUTHOR_EMAIL`, committer stays you), refusing when a

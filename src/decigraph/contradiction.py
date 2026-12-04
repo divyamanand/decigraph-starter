@@ -61,6 +61,20 @@ How the lexicon works
 * Negation scope: "X not Y" and "use X instead of Y" take X and negate only Y; "do not X" negates the sentence;
   a sentence that starts with drop/remove/retire/sunset does not choose what it names.
 
+* H49 (round 6): clock times ("03:30", "at 4am") and cron expressions are values of one kind and are compared with
+  the other numbers; abbreviations fold to one canonical name before anything else (``_ALIASES``: Pg/Postgres/PostgreSQL,
+  k8s, JS, TS, Mongo, ES); phrases fold to one token for delivery semantics, release strategy, tests offline vs a live
+  network, docs in the repo vs a wiki, append-only vs editable rows, maker-checker vs auto-approve, blocking vs advisory
+  gates, backward-compatible vs unrestricted schemas, opaque sessions vs JWT, TanStack Query as the only data layer.
+  False-positive guards: a technology named in passing ("the Tailwind config", "Dagster experiments", ``_INCIDENTAL_*``) is
+  not a choice; decisions about different parts (``_LEVELS``: frontend/backend, unit/integration, staff/customer, web/s2s)
+  do not disagree on a choice or a number; two sentences that are the same except for ONE swapped noun are about different
+  objects; a downsampled/archived/hot/cold tier is not the full-resolution value; titles whose only difference is a plain
+  noun do not "restate each other" when both carry a number, and a duplicate whose subject differs ("Orders data lives in
+  Postgres" / "Billing data lives in PostgreSQL") is not a duplicate; build artifacts and telemetry are not residency data;
+  a code or name ("an ISO 4217 code") is not a rival choice for "integer cents"; numbered templates ("Decision 14:",
+  "Standard 12 -", "Policy 3.1:") are stripped from titles like ADR numbers.
+
 What is still missed
 --------------------
 * Contradictions with no shared vocabulary or lexicon entry ("never log personal data" vs "log full
@@ -76,6 +90,13 @@ What is still missed
   h40-sealed4, 44 pairs, written before the change) went from 28 (64%) to 33 (75%). Real-world recall is lower still: the
   author of the fixture also wrote the lexicon and every pair is a short, clean, two-sentence decision. 0 false positives in
   408 consistent pairs (the corpus is one author's idea of "consistent" too).
+* H49: tests/fixtures/contradiction_h49_sealed.json. Written and measured against the UNMODIFIED detector first: 113 of 141
+  contradicting pairs (80.1%) and 19 of 330 consistent pairs flagged (5.8%). Tuned on afterwards: 140 of 141 and 2 of 330. A
+  fresh batch written after the tuning and measured once: 57 of 64 (89.1%, the unmodified detector 50 of 64) and 4 of 130
+  consistent pairs flagged (3.1%). Still missed there: three-word duplicates, "canary" vs "all at once" without the shared noun,
+  "hermetic" tests vs "live staging", single- vs double-entry in other words, a data layer described without "only", session
+  cookies vs persistence. Still flagged: internal vs public APIs and staging vs production that pick different tools, a TTL next
+  to explicit invalidation. Real-world recall is lower and the false-positive rate on consistent same-path pairs is a few percent.
 * Choices in categories that are not listed, and synonyms that are not in ``_PHRASES``/``_ALIASES``.
 * Coexisting choices read as conflicts (Postgres for orders, SQLite for tests of orders) and other noise:
   expect warnings that a person dismisses. Measured on tests/test_contradiction_fixture.py, tests/test_contradiction_h9.py and tests/test_contradiction_recall.py.
@@ -83,6 +104,7 @@ What is still missed
 from __future__ import annotations
 
 import re
+import zlib
 from functools import lru_cache
 from itertools import product
 
@@ -112,12 +134,57 @@ decision decisions team project code system always we're up out go goes going vi
 # Multi-word names and paraphrases folded to one token (applied to lower-case text, in this order).
 _PHRASES: tuple[tuple[re.Pattern, str], ...] = tuple((re.compile(p), r) for p, r in (
     (r"(\d)\.(\d)", r"\1p\2"),
+    # ---- H49: paraphrases folded to one token (round-6 misses), before any other fold can consume their words
+    (r"\bvanilla[- ]extract\b", " vanillaextract "),
+    (r"\breact[- ]router(?:[- ]dom)?\b|\breach[- ]router\b", " reactrouter "),
+    (r"\btanstack[- ]router\b", " tanstackrouter "),
+    (r"\breact[- ]hook[- ]form\b", " reacthookform "),
+    (r"\bend[- ]to[- ]end\b", " e2e "),
+    (r"\bservice[- ]to[- ]service\b|\bmachine[- ]to[- ]machine\b|\binternal calls?\b", " s2s "),
+    (r"\bunit[- ](?:tests?|testing|suites?)\b", " unittests tests "),
+    (r"\bnon[- ]idempotent\b", " nonidempotent "),
+    (r"\b(?:(?:tanstack|react)[- ]query[^.;!?\n]*\bonly\b|only (?:with |via |using )?(?:tanstack|react)[- ]query\b)", r" reactqueryonly \g<0> "),
+    (r"\b(?:api|server|fetched|remote|backend) (?:state |data )?(?:is |are )?(?:stored|kept|held|managed|lives?) in "
+     r"(?:redux|zustand|mobx|the store)\b", r" apidatainstore \g<0> "),
+    (r"\brolling (?:updates?|deploy\w*|releases?|upgrades?|restarts?)\b|\brolling\b", " rolling "),
+    (r"\b(?:all|every) (?:the )?(?:instances?|nodes?|servers?|pods?|hosts?|replicas?)\b[^.;!?\n]{0,25}"
+     r"\b(?:at once|single step|simultaneous\w*)\b|\bbig[- ]bang\b", " bigbang "),
+    (r"\boffline\b|\bno (?:test |tests )?(?:makes? )?(?:a )?network calls?\b|\b(?:must |do |does )?not (?:touch|use|call|hit|access) "
+     r"(?:the )?(?:network|internet)\b|\bnetwork access is (?:blocked|disabled)\b|\bwithout (?:the |any )?(?:network|internet)\b|"
+     r"\brecorded (?:fixtures|responses|cassettes)\b", " offline "),
+    (r"\b(?:live|real|shared) (?:staging )?(?:apis?|services?|network|endpoints?)\b|\bstaging (?:network|apis?|environment|services?)\b|"
+     r"\b(?:hit|hits|call|calls) (?:the )?(?:staging|live|real)\b|\bover the network\b", " livenetwork "),
+    (r"\b(?:in|inside|within) (?:the |our |a )?(?:repo|repository|source tree)\b|\bnext to (?:the )?(?:code|source)\b|"
+     r"\bversioned with (?:the )?code\b|\bmarkdown(?: files?)? in docs\b|\bdocs?/", " repodocs "),
+    (r"\bwiki\b|\bconfluence\b|\bnotion\b|\bgoogle docs?\b|\bsharepoint\b", " wiki "),
+    (r"\bworm\b", " immutable "),
+    (r"\beditable\b|\b(?:can|may|could) (?:also )?be (?:edited|updated|modified|changed|overwritten|rewritten|amended)\b|"
+     r"\b(?:edit|update|modify|amend)\w* (?:\w+ ){0,2}(?:in place|directly)\b|"
+     r"\b(?:admins?|administrators?|finance|users?|staff|operators?) (?:can|may) (?:edit|update|modify|amend)\b", " mutable "),
+    (r"\bopaque (?:session |access |bearer )?(?:ids?|tokens?|identifiers?|handles?)\b|\bserver[- ]side (?:session|lookup|state)\b|"
+     r"\blooked up (?:in|on) (?:the )?(?:server|redis|database)\b", " serversession "),
+    (r"\bmaker[- ]?checker\b|\bfour[- ]eyes\b|\btwo[- ]person (?:rule|approval|review)\b|\bdual (?:control|approval)\b|"
+     r"\bsecond (?:person|reviewer|approver)(?: must)? (?:approv\w*|review\w*|sign\w*)\b", " manual "),
+    (r"\bauto[- ]?approv\w*|\bapproved (?:automatically|by the system)\b|\breleased automatically\b", " automatic "),
+    (r"\bregardless of\b|\birrespective of\b|\bwarnings? only\b|\badvisory\b|\binformational\b|\bnon[- ]?blocking\b|"
+     r"\bpipeline continues\b|\b(?:(?:do|does|will|would|should) not|never) (?:stop|block|halt|prevent|fail)(?=\s+(?:\w+\s+){0,3}"
+     r"(?:from (?:build\w*|run\w*|merg\w*|deploy\w*|releas\w*)|the (?:pipeline|build|run|release|merge)|merges|deploy\w*|"
+     r"releas\w*|builds?|pipeline\w*))", " nonblocking "),
+    (r"\bblock(?:s|ed|ing)? (?:the |all |any )?(?:merge|merges|pull|pr|prs|deploy\w*|releas\w*|build\w*|pipeline\w*|mart\w*|"
+     r"run\w*|promotion\w*|rollout\w*|publish\w*|load\w*|job\w*|ci)\b|"
+     r"\b(?:fail|fails|failed|stops?|halts?|breaks?) the (?:pipeline|build|run|job|deploy\w*|release)\b", " blocking "),
+    (r"\bwithout (?:any )?(?:restrictions?|limits?|constraints?|checks?)\b|\bfreely\b|\bnot (?:be )?checked for compatibility\b|"
+     r"\bno compatibility (?:checks?|rules?|guarantees?)\b|\bunrestricted\b|\bat will\b", " unrestricted "),
+    (r"\bnever (?:be )?(?:made|introduced|shipped|released|allowed|permitted)\b", " forbid "),
+    (r"\b(?:in )?the same (?:deploy\w*|release|rollout|commit|pull request|change)\b|\btogether with\b", " together "),
+    (r"\b(?:in )?a later (?:release|deploy\w*)\b|\b(?:subsequent|separate|next) (?:release|deploy\w*)\b", " later "),
+    (r"(?:\.env\b|\b(?:env|environment|dotenv)[- ]files?\b)", " dotenv "),
     (r"\bnot[- ]null(?:able)?\b|\bnon[- ]null(?:able)?\b", " nonnull "),
     (r"\braw sql\b|\bplain sql\b|\bhand[- ]?(?:written|rolled) sql\b|\bsql strings?\b", " rawsql "),
     (r"\bcss[- ]modules?\b", " cssmodules "),
     (r"\bstyled[- ]components?\b", " styledcomponents "),
     (r"\bcss[- ]in[- ]js\b", " cssinjs "),
-    (r"\btailwind(?:[- ]?css)?\b", " tailwind "),
+    (r"\btailwind(?:[- ]?css)?\b|\butility[- ](?:first|class(?:es)?)\b", " tailwind "),
     (r"\b(?:react|tanstack)[- ]query\b", " reactquery "),
     (r"\bapollo client\b", " apollo "),
     (r"\bsession[- ]?storage\b", " sessionstorage "),
@@ -125,7 +192,7 @@ _PHRASES: tuple[tuple[re.Pattern, str], ...] = tuple((re.compile(p), r) for p, r
     (r"\bhttp-?only\b", " "),
     (r"\bcookies?\b", " cookie "),
     (r"\bserver[- ]side sessions?\b|\bsession store\b|\bserver sessions?\b", " serversession "),
-    (r"\bstateless (?:jwt|tokens?)\b|\bjson web tokens?\b", " jwt "),
+    (r"\bstateless (?:jwts?|tokens?)\b|\bjson web tokens?\b|\bjwts\b", " jwt "),
     (r"\bin[- ]process memory\b|\bprocess memory\b|\bin[- ]memory\b|\bin[- ]process\b|\binside the process\b|\blocal lru\b|\blru\b|"
      r"\bper[- ]pod cache\b|\blocal cache\b|\bprocess[- ]local\b", " inmemory "),
     (r"\bsku availability\b|\bavailability\b", " count "),
@@ -301,6 +368,9 @@ _SCHEDULE_PHRASES: tuple[tuple[re.Pattern, str], ...] = tuple((re.compile(p), r)
 ))
 
 _ALIASES = {"postgres": "postgresql", "mongo": "mongodb", "restful": "rest", "k8s": "kubernetes",
+            # H49: abbreviations fold to the canonical name, so "Pg"/"Postgres"/"PostgreSQL" are one word
+            "pg": "postgresql", "pgsql": "postgresql", "psql": "postgresql", "kube": "kubernetes", "js": "javascript",
+            "ts": "typescript", "es": "elasticsearch", "mongod": "mongodb", "node.js": "nodejs",
             "memcache": "memcached", "vue.js": "vue", "react.js": "react",
             # synonyms, so that two phrasings of one subject share a word
             "inventory": "stock", "counts": "count", "levels": "count", "quantities": "count", "quantity": "count",
@@ -316,6 +386,15 @@ _ALIASES = {"postgres": "postgresql", "mongo": "mongodb", "restful": "rest", "k8
             "expire": "lifetime", "expires": "lifetime", "expired": "lifetime", "expiry": "lifetime", "expiration": "lifetime",
             "lasts": "lifetime", "lifespan": "lifetime", "ttl": "lifetime",
             "tenants": "tenant", "reports": "report", "dashboards": "dashboard"}
+
+# Spellings of one technology name (H49): propose-time duplicate detection compares titles with these folded.
+TECH_ALIASES = {w: _ALIASES[w] for w in ("postgres", "pg", "pgsql", "psql", "mongo", "mongod", "k8s", "kube", "js", "ts", "es",
+                                         "memcache", "restful")}
+
+
+def canonical_word(word: str) -> str:
+    return TECH_ALIASES.get(word, word)
+
 
 # name -> (members, topic words). Members are single tokens after _PHRASES/_ALIASES.
 _CATEGORY_DATA: dict[str, tuple[str, str]] = {
@@ -357,7 +436,11 @@ _CATEGORY_DATA: dict[str, tuple[str, str]] = {
     "experiment tracker": ("mlflow wandb neptune comet", ""),
     "pipeline scheduler": ("airflow dagster prefect cron luigi cronjob", ""),
     "password hashing": ("argon2 bcrypt scrypt pbkdf2", ""),
-    "release strategy": ("bluegreen canary", ""),
+    "release strategy": ("bluegreen canary rolling bigbang", ""),
+    # H49
+    "router library": ("reactrouter wouter tanstackrouter", "routing router route routes"),
+    "form library": ("reacthookform formik", "form forms"),
+    "documentation location": ("repodocs wiki", ""),
     "schedule": ("hourly daily weekly monthly eachcommit", ""),
     # H40: more mutually exclusive choices, by area
     "TLS library": ("openssl rustls boringssl gnutls libressl", ""),
@@ -400,7 +483,7 @@ IMPLICIT_TOPIC = frozenset({"styling approach", "rendering strategy", "branching
 # Categories whose members are common words or whose topic is the thing scheduled: two decisions must share at least
 # this many content words (and say nearly the same thing apart from the choice) before two different members conflict.
 MIN_ENTITIES: dict[str, int] = {"schedule": 2}
-STRICT_COVERAGE = frozenset({"schedule"})
+STRICT_COVERAGE = frozenset({"schedule", "ORM"})
 # A member counts for a category only when one of these words is in the same sentence.
 CONTEXT_MEMBERS: dict[tuple[str, str], frozenset[str]] = {
     ("message queue", "redis"): frozenset("queue queues job enqueue enqueued broker".split()),
@@ -408,17 +491,21 @@ CONTEXT_MEMBERS: dict[tuple[str, str], frozenset[str]] = {
                                               "dag dags".split()),
     ("id scheme", "snowflake"): frozenset("id ids key keys identifier twitter".split()),
     ("data warehouse", "snowflake"): frozenset("warehouse analytics sql tables data lake bi".split()),
+    ("documentation location", "repodocs"): frozenset("documentation readme markdown adr adrs runbook runbooks notes architecture".split()),
+    ("documentation location", "wiki"): frozenset("documentation readme markdown adr adrs runbook runbooks notes architecture".split()),
     ("argument parser", "manual"): frozenset("arg args argument arguments argv cli flags parse parsing parser".split()),
     ("distributed compute", "ray"): frozenset("distributed cluster training compute dataframe dataframes".split()),
     ("validation approach", "manual"): frozenset("validate validates validation validating check checks payload "
                                                  "payloads input schema".split()),
 }
 # Members of one category that are the same kind of thing: picking two of them is not a disagreement (H40).
-FAMILIES: dict[str, str] = {"xgboost": "gbdt", "lightgbm": "gbdt", "catboost": "gbdt"}
+FAMILIES: dict[str, str] = {"xgboost": "gbdt", "lightgbm": "gbdt", "catboost": "gbdt", "canary": "progressive",
+                            "rolling": "progressive"}   # H49: a canary is usually a rolling release
 CATEGORIES: dict[str, frozenset[str]] = {name: frozenset(members.split()) for name, (members, _) in _CATEGORY_DATA.items()}
 CATEGORY_TOPICS: dict[str, frozenset[str]] = {name: frozenset(topic.split()) for name, (_, topic) in _CATEGORY_DATA.items()}
 
 
+@lru_cache(maxsize=65536)
 def _stem(word: str) -> str:
     word = word.strip("'")
     for suffix, replacement in (("ations", "at"), ("ation", "at"), ("ies", "y"), ("ing", ""), ("ed", ""),
@@ -503,6 +590,13 @@ _ANTONYM_DATA: tuple[tuple, ...] = (
     ("isolated vs shared tenancy", "separate dedicated isolated isolate", "shared share sharing",
      {"tenant", "customer", "schema", "database"}),
     ("direct commits vs pull requests", "directmain", "pullrequest", (), True),
+    # H49
+    ("TanStack Query only vs API data in an app store", "reactqueryonly", "apidatainstore", ()),
+    ("offline vs live-network tests", "offline", "livenetwork", {"test"}),
+    ("blocking vs non-blocking", "blocking", "nonblocking", ()),
+    ("backward-compatible vs unrestricted schemas", "backward backwards compatible", "unrestricted",
+     {"schema", "event", "api", "contract", "message"}),
+    ("changes in the same release vs a later one", "together", "later", {"migration", "migrate", "destructive", "ship", "drop", "column"}),
 )
 ANTONYMS: tuple[tuple[str, frozenset[str], frozenset[str], frozenset[str], bool], ...] = tuple(
     (item[0], frozenset(_stem(w) for w in item[1].split()), frozenset(_stem(w) for w in item[2].split()),
@@ -514,13 +608,16 @@ for _name, _members in CATEGORIES.items():
         _MEMBER_CATEGORIES[_member] = _MEMBER_CATEGORIES.get(_member, ()) + (_name,)
 
 
+@lru_cache(maxsize=32768)
 def _normalise(text: str, schedule: bool = True) -> str:
-    text = text.lower().replace("’", "'")
-    for pattern, replacement in _PHRASES:
-        text = pattern.sub(replacement, text)
-    if schedule:
+    if schedule:        # the schedule folds run on the output of the general folds: reuse that (it is cached) instead of repeating it
+        text = _normalise(text, False)
         for pattern, replacement in _SCHEDULE_PHRASES:
             text = pattern.sub(replacement, text)
+        return text
+    text = text.lower().replace("\u2019", "'")
+    for pattern, replacement in _PHRASES:
+        text = pattern.sub(replacement, text)
     return text
 
 
@@ -543,6 +640,16 @@ def _scoped_apart(first: "Segment", second: "Segment") -> bool:
     return bool(first.scope and second.scope and not _entities(set(first.scope), set(second.scope), set()))
 
 
+# H49: a technology named in passing is not a choice: "the Tailwind config reads the tokens", "Dagster experiments are ignored"
+_INCIDENTAL_AFTER = frozenset("config configs configuration plugin plugins preset presets theme themes experiment experiments".split())
+_INCIDENTAL_SENTENCE = frozenset(_stem(w) for w in "passing incidentally experiment experiments experimental prototype prototypes "
+                                 "sandbox notebook notebooks exploration exploratory exempt ignored".split())
+
+
+_NOT_PERSONAL_DATA = frozenset(_stem(w) for w in "telemetry artifact artifacts build builds cdn asset assets anonymised anonymized "
+                               "aggregated".split())
+
+
 class Segment:
     """A run of words with one polarity."""
     __slots__ = ("words", "negated", "dropped", "content", "members", "scope")
@@ -555,14 +662,23 @@ class Segment:
         stems = {_stem(w) for w in self.words}
         self.scope = _scope(self.words)
         self.members = set()
-        for word in self.words:
+        incidental_sentence = bool(stems & _INCIDENTAL_SENTENCE)
+        for position, word in enumerate(self.words):
+            following = self.words[position + 1] if position + 1 < len(self.words) else ""
+            if incidental_sentence or following in _INCIDENTAL_AFTER:
+                continue            # H49: "the Tailwind config reads them", "Dagster experiments": a passing mention is no choice
             for category in _MEMBER_CATEGORIES.get(word, ()):
+                if category == "data region" and stems & _NOT_PERSONAL_DATA:
+                    continue        # H49: build artifacts, anonymised telemetry or CDN assets are not residency-bound data
                 context = CONTEXT_MEMBERS.get((category, word))
                 if context is None or stems & {_stem(c) for c in context}:
                     self.members.add((category, word))
 
 
 _LEXICON_STEMS = frozenset(w for _, l, r, _, _ in ANTONYMS for w in l | r)
+# H49: words that say WHICH part a decision governs; two decisions naming different ones do not disagree on a choice
+_LEVELS = frozenset(_stem(w) for w in "s2s web unittests integration e2e smoke contract frontend backend mobile ios android staff employee "
+                    "employees customer customers vendor vendors marketing".split())
 # Pairs about how something is STORED: a sentence about showing it ("reports render money as decimal dollars") is not a side.
 _STORAGE_PAIRS = frozenset({"decimal vs integer cents", "UTC vs local time", "floating point vs integer cents"})
 _PRESENTATION = frozenset(_stem(w) for w in "display displays displayed render renders rendered show shows shown format "
@@ -644,9 +760,14 @@ _TEMPLATE_HEADING = re.compile(r"(?im)^[ \t]*(?:#{1,6}[ \t]*)?(?:\*\*)?(?:status
 _TEMPLATE_INLINE = re.compile(r"(?i)\b(?:status|context|decision|consequences)\s*:")
 
 
+# H49: the same for other numbered templates at the start of a title ("Decision 14: ...", "Standard 12 - ...", "Policy 3.1: ...")
+_NUMBERED_PREFIX = re.compile(r"^\s*(?:decision|standard|runbook|policy|guideline|principle|rule|proposal|spec|design|story|item|std|req|"
+                              r"requirement|control|section|chapter|ticket|issue|task|epic)[\s_#-]*\d+(?:\.\d+)*[a-z]?[\s:.)\u2013\u2014-]+", re.I)
+
+
 def strip_title_prefix(title: str) -> str:
     """The title without an ADR-/RFC-style number prefix (unchanged when nothing else would be left)."""
-    stripped = _DOC_PREFIX.sub("", title or "").strip()
+    stripped = _NUMBERED_PREFIX.sub("", _DOC_PREFIX.sub("", title or "")).strip()
     return stripped if stripped else title
 
 
@@ -674,7 +795,17 @@ def _entities(first: set[str], second: set[str], exclude: set[str]) -> list[str]
 
 # General verbs: two sentences take opposite sides only when the SAME sentence pair shares an object ("Allow Word documents" /
 # "FAQ pages are not allowed" do not: different objects that happen to share a word elsewhere in the two texts).
-SENTENCE_LEVEL = frozenset({"add vs remove", "allow vs forbid", "include vs exclude", "keep vs replace", "required vs optional"})
+SENTENCE_LEVEL = frozenset({"add vs remove", "allow vs forbid", "include vs exclude", "keep vs replace", "required vs optional",
+                            "blocking vs non-blocking"})
+OBJECT_CHECKED = frozenset({"retry vs never retry"})
+# which requests a rule is about: "do not retry non-idempotent requests" / "retry idempotent GET requests" do not disagree
+_REQUEST_QUALIFIERS = frozenset(_stem(w) for w in "idempotent nonidempotent unsafe safe 4xx 5xx get post put patch delete read write "
+                                "transient permanent timeout timeouts".split())
+_CODE_WORDS = frozenset(_stem(w) for w in "iso rfc code codes name names id ids identifier identifiers standard".split())
+_ACTORS = frozenset(_stem(w) for w in "bot bots human humans person people user users engineer engineers developer developers "
+                    "admin admins owner owners reviewer reviewers agent agents".split())
+_WEEKDAYS = frozenset("monday tuesday wednesday thursday friday saturday sunday weekday weekdays weekend".split())
+SENTENCE_MIN_SHARED = {"blocking vs non-blocking": 2}      # H49: shared words the two sentences need
 _OLD_WORDS = frozenset(_stem(w) for w in "legacy old deprecated previous obsolete".split())
 _NEW_WORDS = frozenset(_stem(w) for w in "new next replacement modern v2 additional another second".split())
 
@@ -700,13 +831,13 @@ def _stance(segs: list[Segment], where: dict | None = None) -> dict[str, dict[st
     return taken
 
 
-def _same_sentence_object(first_segments: list[Segment], second_segments: list[Segment]) -> bool:
+def _same_sentence_object(first_segments: list[Segment], second_segments: list[Segment], minimum: int = 1) -> bool:
     """Some sentence of each side shares a non-lexicon word and they are not about different objects."""
     for a, b in product(first_segments, second_segments):
         ca, cb = a.content - _LEXICON_STEMS - _MEMBER_STEMS - _UNIT_STEMS, b.content - _LEXICON_STEMS - _MEMBER_STEMS - _UNIT_STEMS
         shared = _entities(ca, cb, set())
         wa, wb = {_stem(w) for w in a.words}, {_stem(w) for w in b.words}
-        if shared and not _scoped_apart(a, b) and not ((wa & _OLD_WORDS and wb & _NEW_WORDS) or (wb & _OLD_WORDS and wa & _NEW_WORDS)):
+        if len(shared) >= minimum and not _scoped_apart(a, b) and not ((wa & _OLD_WORDS and wb & _NEW_WORDS) or (wb & _OLD_WORDS and wa & _NEW_WORDS)):
             return True
     return False
 
@@ -743,6 +874,8 @@ _QUANTITY_FILLER = GENERIC | frozenset(_UNITS) | frozenset(_NUMBER_WORDS) | _LOW
     "last lasts once single".split())
 _INTERVAL_WORDS = frozenset("every each per once".split())
 _SCHEDULE_PERIODS = {"hourly": 3600.0, "daily": 86400.0, "weekly": 604800.0, "monthly": 2592000.0}
+_CLOCK = re.compile(r"(?<![\w:.])(?:([01]?\d|2[0-4]):([0-5]\d)(?:\s*(am|pm))?|(1[0-2]|[1-9])\s*(am|pm))(?![\w:])")
+_CRON = re.compile(r"(?<![\w*/,-])([\d*/,-]+)\s+([\d*/,-]+)\s+([\d*/,-]+)\s+([\d*/,-]+|[a-z]{3})\s+([\d*/,a-z-]+)(?![\w*])")
 _VERSIONED = ("python java node nodejs ruby php go golang rust kotlin scala typescript react vue angular django rails spring "
               "postgres postgresql mysql mariadb mongodb redis kafka kubernetes terraform ubuntu debian alpine android ios "
               "swift dotnet elasticsearch airflow spark pandas numpy")
@@ -784,6 +917,43 @@ def _quantities(text: str) -> tuple[tuple[str, float, frozenset[str], str, str, 
             subject = {_stem(w) for w in near if _content(w)}
             words = frozenset(_stem(w) for w in tokens if _content(w))
             found.append(("time", _SCHEDULE_PERIODS[word], frozenset(subject), "", "interval", words))
+    # H49: clock times ("03:30", "at 4am") and cron expressions are values of one kind: "02:00" and "03:30" disagree
+    for sentence in _SENTENCE.split(_normalise(text, schedule=False)):
+        clocks = []
+        for match in _CLOCK.finditer(sentence):
+            if match.group(1) is not None:
+                hour, minute, meridiem = int(match.group(1)), int(match.group(2)), match.group(3)
+            else:
+                hour, minute, meridiem = int(match.group(4)), 0, match.group(5)
+            if meridiem:
+                hour = hour % 12 + (12 if meridiem == "pm" else 0)
+            if hour <= 24 and minute < 60:
+                clocks.append((match.start(), match.end(), hour * 60 + minute))
+        for match in _CRON.finditer(sentence):
+            fields = match.groups()
+            if not re.search(r"[*/]", match.group(0)):
+                continue            # five plain numbers are not a schedule
+            if fields[0].isdigit() and fields[1].isdigit() and set(fields[2:]) == {"*"}:
+                clocks.append((match.start(), match.end(), int(fields[1]) * 60 + int(fields[0])))
+            else:
+                value = float(zlib.crc32(" ".join(fields).encode()) % 1000003 + 1)
+                left = _tokens(sentence[:match.start()])[-4:]
+                right = _tokens(sentence[match.end():])[:4]
+                subject = {_stem(w) for w in left + right if _content(w)}
+                words = frozenset(_stem(w) for w in _tokens(sentence) if _content(w))
+                found.append(("cron", value, frozenset(subject), "", "", words))
+        if not clocks:
+            continue
+        clocks.sort()
+        first_start, last_end = clocks[0][0], clocks[-1][1]
+        left = _tokens(sentence[:first_start])[-4:]
+        right = _tokens(sentence[last_end:])[:4]
+        subject = {_stem(w) for w in left + right if _content(w)}
+        words = frozenset(_stem(w) for w in _tokens(sentence) if _content(w))
+        if len(clocks) == 1:
+            found.append(("clock", float(clocks[0][2]), frozenset(subject), "", "", words))
+        else:       # a window ("between 02:00 and 04:00") is compared as one value
+            found.append(("clock", float(clocks[0][2] * 2000 + clocks[-1][2]), frozenset(subject), "", "window", words))
     # H40: "Python 3.11" / "Python 3.9": a product name followed by a version number
     for sentence in _SENTENCE.split(_normalise(text, schedule=False)):
         for match in _VERSION.finditer(sentence):
@@ -816,17 +986,53 @@ _UNIT_STEMS = (frozenset(_stem(w) for w in set(_UNITS) | set(_NUMBER_WORDS)) | f
     _stem(w) for w in "second minute hour day week month year time times".split())) - _COUNTED_NOUNS
 
 
-def _value_disagreements(new_text: str, other_text: str, shared_total: int) -> list[str]:
+# H49: "downsampled metrics for 13 months" and "metrics for 15 days at full resolution" are different tiers, not one value
+_TIERS = frozenset(_stem(w) for w in "downsampled downsample rollup rollups archive archived archival cold hot tier tiered aggregate "
+                   "aggregated compacted summary summaries".split())
+
+
+@lru_cache(maxsize=16384)
+def _slot_swap(title_a: str, title_b: str) -> bool:
+    """The two titles are the same words except one that was swapped in the same place ("Retry failed exports" /
+    "Retry failed imports", "Access tokens expire ..." / "Refresh tokens expire ..."): another object, not another value."""
+    def words(title: str) -> list[str]:
+        return [_stem(w) for w in _tokens(_normalise(strip_title_prefix(title))) if not w[0].isdigit() and w not in _NUMBER_WORDS and w not in _UNITS
+                and w not in _SCHEDULE_PERIODS and w not in _INTERVAL_WORDS and w not in _QUANTITY_FILLER
+                and _stem(w) not in _NEUTRAL_VERBS]
+    one, two = words(title_a), words(title_b)
+    only_one = [i for i, w in enumerate(one) if not any(_same(w, x) for x in two)]
+    only_two = [i for i, w in enumerate(two) if not any(_same(w, x) for x in one)]
+    if len(only_one) != 1 or len(only_two) != 1:
+        return False
+    i, j = only_one[0], only_two[0]
+    left = i > 0 and j > 0 and _same(one[i - 1], two[j - 1])
+    right = i + 1 < len(one) and j + 1 < len(two) and _same(one[i + 1], two[j + 1])
+    return (left or right) and len(one) > 2 and len(two) > 2
+
+
+def _value_disagreements(new_text: str, other_text: str, shared_total: int, titles_apart: bool = False,
+                         title_a: frozenset = frozenset(), title_b: frozenset = frozenset()) -> list[str]:
     reasons: list[str] = []
-    if shared_total < 2:
+    if shared_total < 2 or titles_apart:
         return reasons
+    quantities_a, quantities_b = _quantities(new_text), _quantities(other_text)
     for (kind_a, value_a, subject_a, bound_a, role_a, words_a), (kind_b, value_b, subject_b, bound_b, role_b, words_b) in product(
-            _quantities(new_text), _quantities(other_text)):
+            quantities_a, quantities_b):
         if kind_a != kind_b or {bound_a, bound_b} == {"lower", "upper"}:
             continue
+        if (words_a ^ words_b) & _TIERS:
+            continue
+        exempt = _NEUTRAL_VERBS | _UNIT_STEMS | _FILLER_STEMS | _WEEKDAYS
+        plain_x, plain_y = set(words_a) - exempt, set(words_b) - exempt
+        only_x = {w for w in plain_x if not any(_same(w, y) for y in plain_y)}
+        only_y = {w for w in plain_y if not any(_same(w, x) for x in plain_x)}
+        if len(only_x) == 1 and len(only_y) == 1 and len(plain_x) - 1 >= 2 and not (only_x | only_y) & CHOICE_STEMS:
+            continue            # H49: the same sentence with one noun swapped ("Export jobs ... 3 times" / "Import jobs ... 6 times")
         if role_a != role_b:
             continue            # "heartbeat every 10 seconds" is an interval, "expire after 30 seconds" a deadline
         plain_a, plain_b = set(words_a) - _NEUTRAL_VERBS, set(words_b) - _NEUTRAL_VERBS
+        # H49: a sentence with nothing but "lifetime is 24 hours" is about what its decision's title names
+        plain_a, plain_b = (plain_a - _UNIT_STEMS or set(title_a) - _FILLER_STEMS), (plain_b - _UNIT_STEMS or set(title_b) - _FILLER_STEMS)
         if _different_objects(plain_a, plain_b, len(_entities(plain_a, plain_b, set()))):
             continue            # same number word, different thing ("cache TTL 5 minutes for pages" / "1 hour for assets")
         if abs(value_a - value_b) <= 0.01 * max(value_a, value_b):
@@ -871,6 +1077,8 @@ def _frame_difference(first: Segment, second: Segment) -> str:
         return ""
     if comp_a & _ENVIRONMENT or comp_b & _ENVIRONMENT:
         return ""
+    if comp_a <= _CODE_WORDS or comp_b <= _CODE_WORDS:
+        return ""           # H49: "as integer cents" / "as an ISO 4217 code": a code or name is not a rival choice
     return f"the same action with a different choice ({prep} {', '.join(sorted(comp_a)[:2])} vs {', '.join(sorted(comp_b)[:2])})"
 
 
@@ -903,6 +1111,42 @@ def _twin(segment: Segment, pool: list[Segment]) -> bool:
     return any(other.negated == segment.negated
                and len(other.content & segment.content) / len(other.content | segment.content) >= TWIN_SIMILARITY
                for other in pool)
+
+
+@lru_cache(maxsize=16384)
+def _has_number(text: str) -> bool:
+    return bool(_QUANTITY.search(_normalise(text, schedule=False)))
+
+
+@lru_cache(maxsize=16384)
+def _lead_stems(title: str) -> list[str]:
+    return [_stem(w) for w in _tokens(_normalise(strip_title_prefix(title))) if w not in GENERIC and len(w) > 1][:1]
+
+
+def _leads(title: str, words: frozenset[str] | set[str]) -> bool:
+    """The words (stems) that differ stand at the start of the title: its subject, not its value."""
+    lead = _lead_stems(title)
+    return all(any(_same(w, x) for x in lead) for w in words)
+
+
+@lru_cache(maxsize=16384)
+def _title_stems(title: str) -> frozenset[str]:
+    return frozenset(_stem(w) for w in _tokens(title))
+
+
+@lru_cache(maxsize=16384)
+def _folded_title_stems(title: str) -> frozenset[str]:
+    return frozenset(_stem(w) for w in _tokens(_normalise(strip_title_prefix(title))) if w not in GENERIC and w not in NEGATIONS and len(w) > 1)
+
+
+@lru_cache(maxsize=16384)
+def _levels(text: str) -> frozenset[str]:
+    return frozenset(_stem(w) for s in _segments(text) for w in s.words) & _LEVELS
+
+
+@lru_cache(maxsize=16384)
+def _title_objects(title: str) -> frozenset[str]:
+    return frozenset({_stem(w) for w in _tokens(strip_title_prefix(title)) if _content(w)} - _NEUTRAL_VERBS - _UNIT_STEMS)
 
 
 def contradiction_reasons(new, other, *, categories: bool = True) -> list[str]:
@@ -946,8 +1190,15 @@ def contradiction_reasons(new, other, *, categories: bool = True) -> list[str]:
             reasons.append("one says to do it and the other not to (opposite polarity on "
                            + ", ".join(sorted(head_a.content & head_b.content)[:4]) + ")")
 
+    # H49: decisions that govern different parts ("frontend" / "backend", "unit" / "integration", "staff" / "customer")
+    # or different things named in the title do not disagree on a choice or a number
+    levels_a, levels_b = _levels(claim_text(new)), _levels(claim_text(other))
+    apart = bool(levels_a and levels_b and not levels_a & levels_b)
+    object_a, object_b = _title_objects(new.title), _title_objects(other.title)
+    titles_apart = False
+
     # same action, different complement ("Hash files with SHA-256" / "Hash files with MD5")
-    frame = _frame_difference(first[0], second[0])
+    frame = "" if apart else _frame_difference(first[0], second[0])
     if frame:
         reasons.append(frame)
 
@@ -956,7 +1207,7 @@ def contradiction_reasons(new, other, *, categories: bool = True) -> list[str]:
     where_b: dict = {}
     stance_a, stance_b = _stance(first, where_a), _stance(second, where_b)
     for name, _left, _right, must_share, implicit in ANTONYMS:
-        if name not in stance_a or name not in stance_b:
+        if apart or name not in stance_a or name not in stance_b:
             continue
         a, b = stance_a[name], stance_b[name]
         if (a.keys() == {"left"} and b.keys() == {"right"}) or (a.keys() == {"right"} and b.keys() == {"left"}):
@@ -965,18 +1216,26 @@ def contradiction_reasons(new, other, *, categories: bool = True) -> list[str]:
             taking_b = [g for side in where_b[name].values() for g in side]
             if first[0] in taking_a and second[0] in taking_b and _scoped_apart(first[0], second[0]):
                 continue        # "do not use async for CPU-bound work" / "handlers are async for I/O": limited to different things
+            if name in OBJECT_CHECKED:
+                qual_a = {_stem(w) for g in taking_a for w in g.words} & _REQUEST_QUALIFIERS
+                qual_b = {_stem(w) for g in taking_b for w in g.words} & _REQUEST_QUALIFIERS
+                if (qual_a or qual_b) and qual_a != qual_b:
+                    continue        # H49: different kinds of request
             if name in SENTENCE_LEVEL:
                 entities = entities if _same_sentence_object(
-                    [g for side in where_a[name].values() for g in side], [g for side in where_b[name].values() for g in side]) else []
+                    [g for side in where_a[name].values() for g in side], [g for side in where_b[name].values() for g in side],
+                    SENTENCE_MIN_SHARED.get(name, 1)) else []
                 if not entities:
                     continue
             if entities or must_share or implicit:      # a pair that names its own subject needs no shared entity word
                 reasons.append(f"opposite choices ({name})" + (f" about {', '.join(entities[:3])}" if entities else ""))
 
     # technology categories
-    if categories:
+    if categories and not apart:
         text_a, text_b = {_stem(w) for s in first for w in s.words}, {_stem(w) for s in second for w in s.words}
         for category in CATEGORIES:
+            if category == "data region" and (_title_stems(new.title) | _title_stems(other.title)) & _NOT_PERSONAL_DATA:
+                continue        # H49: "Store build artifacts in us-east-1" is not about where personal data lives
             chosen_a = {FAMILIES.get(m, m) for s in first if not (s.negated or s.dropped) for c, m in s.members if c == category}
             chosen_b = {FAMILIES.get(m, m) for s in second if not (s.negated or s.dropped) for c, m in s.members if c == category}
             if chosen_a and chosen_b and not (chosen_a & chosen_b):
@@ -992,17 +1251,32 @@ def contradiction_reasons(new, other, *, categories: bool = True) -> list[str]:
 
     # same subject, different number
     shared_total = len(_entities(all_first, all_second, _FILLER_STEMS - _COUNT_UNIT_STEMS))
-    reasons.extend(_value_disagreements(claim_text(new), claim_text(other), shared_total))
+    reasons.extend(_value_disagreements(claim_text(new), claim_text(other), shared_total, titles_apart, object_a, object_b))
 
     # near-duplicate wording
     if all_first and all_second:
         score = len(all_first & all_second) / len(all_first | all_second)
-        if score >= DUPLICATE_WORDING and len(all_first & all_second) >= MIN_DUPLICATE_SHARED:
+        folded_a, folded_b = _folded_title_stems(new.title), _folded_title_stems(other.title)
+        extra_a = {w for w in folded_a if not any(_same(w, x) for x in folded_b)}
+        extra_b = {w for w in folded_b if not any(_same(w, x) for x in folded_a)}
+        # H49: "Orders data lives in Postgres" / "Billing data lives in PostgreSQL": same template, another subject
+        other_subject = bool(extra_a and extra_b and not (extra_a | extra_b) & (CHOICE_STEMS | _ACTORS)
+                             and _leads(new.title, extra_a) and _leads(other.title, extra_b)
+                             and not any(_same(w, x) for w in extra_a for x in all_second)
+                             and not any(_same(w, x) for w in extra_b for x in all_first))
+        if score >= DUPLICATE_WORDING and len(all_first & all_second) >= MIN_DUPLICATE_SHARED and not other_subject:
             reasons.append(f"duplicate or near-duplicate wording ({round(score * 100)}% of the same words)")
     if not any(r.startswith("duplicate") for r in reasons):
         title_a, title_b = title_stems(new.title), title_stems(other.title)
         common = {x for x in title_a if any(_same(x, y) for y in title_b)}
-        if len(common) >= TITLE_RESTATEMENT_SHARED and len(common) / len(title_a | title_b) >= TITLE_RESTATEMENT:
+        # H49: each side adds a plain noun the other lacks ("webhooks" / "refunds"): another object, so a looser overlap is no restatement
+        folded_a, folded_b = _folded_title_stems(new.title), _folded_title_stems(other.title)
+        extra_a = {w for w in folded_a if not any(_same(w, x) for x in folded_b)}
+        extra_b = {w for w in folded_b if not any(_same(w, x) for x in folded_a)}
+        swapped = bool(extra_a and extra_b and not (extra_a | extra_b) & (CHOICE_STEMS | _ACTORS)
+                       and ((_has_number(new.title) and _has_number(other.title))
+                            or (_leads(new.title, extra_a) and _leads(other.title, extra_b))))
+        if len(common) >= TITLE_RESTATEMENT_SHARED and len(common) / len(title_a | title_b) >= (0.75 if swapped else TITLE_RESTATEMENT):
             reasons.append(f"the titles restate each other ({', '.join(sorted(common)[:4])})")
     reasons.extend(rejected_alternative_reasons(new, other))
     return reasons
