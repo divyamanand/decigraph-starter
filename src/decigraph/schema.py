@@ -174,6 +174,8 @@ class Decision(StrictModel):
     consequences: list[str] = Field(default_factory=list)
     scope: Scope = Field(default_factory=Scope)
     proposed_by: str | None = None
+    # The principal of the proposer (a person's id, or the Git user an agent acted for).
+    proposed_for: str | None = None
     decided_by: str | None = None
     decided_at: datetime | None = None
     approval: Approval | None = None

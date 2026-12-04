@@ -194,6 +194,20 @@ def _changed_files(root: str | Path, base_commit: str, head: str | None, directo
     return sorted({name for name in names if name and not name.startswith(prefix)})
 
 
+def _flag_removed_conflicts(report: ReviewReport, before: State) -> None:
+    """A conflicts_with link between two decisions accepted at base must not vanish silently."""
+    for edge in report.edges_removed:
+        if edge.relation.value != "conflicts_with":
+            continue
+        pair = [before.decisions.get(edge.source_id), before.decisions.get(edge.target_id)]
+        if all(item is not None and item.status == "accepted" for item in pair):
+            report.findings.append(Finding(
+                "conflict_link_removed", "warning",
+                f"The conflict link between '{pair[0].title}' and '{pair[1].title}' was removed. Both were accepted "
+                "at the base; confirm they no longer conflict, or supersede or deprecate one of them.",
+                _pair_key((edge.source_id, edge.target_id))))
+
+
 def _pair_key(finding_ids: tuple[str, ...]) -> tuple[str, ...]:
     return tuple(sorted(finding_ids))
 
@@ -263,6 +277,8 @@ def review(root: str | Path, base: str, head: str | None = None, *, directory: s
     report.touched = set(touched)
     report.edges_added = [edge for identifier, edge in after.edges.items() if identifier not in before.edges]
     report.edges_removed = [edge for identifier, edge in before.edges.items() if identifier not in after.edges]
+
+    _flag_removed_conflicts(report, before)
 
     validator = GraphValidator()
     before_report = validator.validate(list(before.decisions.values()), list(before.edges.values()))

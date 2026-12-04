@@ -20,7 +20,8 @@ _EMAIL = re.compile(r"^[^@\s]+@[^@\s]+$")
 
 _OPEN_TO_ALL = frozenset({"propose", "link", "unlink", "comment", "amend", "implement"})
 # "rescope" is changing the scope or review date of an accepted decision.
-_HUMAN_ONLY = frozenset({"approve", "reject", "deprecate", "confirm", "rescope"})
+# "unlink_conflict" is removing a conflicts_with link where either decision is accepted.
+_HUMAN_ONLY = frozenset({"approve", "reject", "deprecate", "confirm", "rescope", "unlink_conflict"})
 _AGENT_IF_ALLOWED = frozenset({"accept", "supersede"})
 
 
@@ -90,7 +91,8 @@ class DecisionPolicy(StrictModel):
             raise ValueError(f"unknown action: {action}")
         if action in _OPEN_TO_ALL:
             return
-        verb = "change the scope or review date of" if action == "rescope" else action
+        verb = {"rescope": "change the scope or review date of",
+                "unlink_conflict": "remove a conflicts_with link on"}.get(action, action)
         if actor.kind == ActorKind.HUMAN.value:
             if not self.is_approver(actor):
                 raise PolicyViolation(
@@ -99,6 +101,9 @@ class DecisionPolicy(StrictModel):
         if action in _HUMAN_ONLY:
             raise PolicyViolation(f"Only a human may {verb} an accepted decision; {actor.label()} is an agent"
                                   if action == "rescope" else
+                                  f"Only a human may {verb} an accepted decision (conflicts_with links on accepted "
+                                  f"decisions are protected); {actor.label()} is an agent"
+                                  if action == "unlink_conflict" else
                                   f"Only a human may {action} a decision; {actor.label()} is an agent")
         if not self.allow_agent_accept:
             raise PolicyViolation(f"Agents may not {action} decisions in this project (allow_agent_accept is false)")

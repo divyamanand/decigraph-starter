@@ -143,3 +143,24 @@ def test_state_at_reads_committed_records(project):
     assert set(state.decisions) == {pg.id, rest.id} and len(state.events) == 4 and state.unreadable == []
     assert review.state_at(repo, "main", directory="nothing-here").decisions == {}
     assert review.worktree_state(repo / "missing").decisions == {}
+
+
+def test_agent_cannot_unlink_conflict_so_removal_never_vanishes_silently(project):
+    from decigraph.service import PolicyViolation
+    repo, service, pg, rest = project
+    mongo = accepted(service, "Use MongoDB for orders", actor=BEN, paths=["src/db"])
+    service.link(mongo.id, "conflicts_with", pg.id, actor=BEN)
+    commit(repo, "Add MongoDB with conflict")
+    git(repo, "checkout", "-q", "-B", "main")           # the conflict is now part of base
+    git(repo, "checkout", "-q", "-b", "cleanup")
+    with pytest.raises(PolicyViolation, match="conflicts_with"):
+        service.unlink(mongo.id, "conflicts_with", pg.id, actor=AGENT)
+    assert review.review(repo, "main").edges_removed == []
+    service.unlink(mongo.id, "conflicts_with", pg.id, actor=BEN)     # a person may
+    commit(repo, "Remove conflict link")
+    report = review.review(repo, "main", "HEAD")
+    removed = [f for f in report.findings if f.code == "conflict_link_removed"]
+    assert len(removed) == 1 and removed[0].level == "warning"
+    assert set(removed[0].decision_ids) == {mongo.id, pg.id}
+    assert "accepted_decisions_conflict" not in codes(report) and report.failed("warnings")
+    assert not report.failed("conflicts")

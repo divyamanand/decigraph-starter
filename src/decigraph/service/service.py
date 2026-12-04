@@ -82,7 +82,8 @@ class DecisionService:
             proposed = Decision.model_validate({
                 **decision.model_dump(mode="python"),
                 "schema_version": SCHEMA_VERSION, "revision": 1, "status": "proposed",
-                "proposed_by": actor.label(), "decided_by": None, "decided_at": None, "approval": None,
+                "proposed_by": actor.label(), "proposed_for": actor.principal(),
+                "decided_by": None, "decided_at": None, "approval": None,
                 "approvals": [], "created_at": now, "updated_at": now,
             })
             return self._apply("propose", actor, now, before=before, put_decisions=[proposed])
@@ -170,7 +171,8 @@ class DecisionService:
                 replacement = Decision.model_validate({
                     **new.model_dump(mode="python"),
                     "schema_version": SCHEMA_VERSION, "revision": 1, "status": "accepted",
-                    "proposed_by": actor.label(), "decided_by": actor.label(), "decided_at": now,
+                    "proposed_by": actor.label(), "proposed_for": actor.principal(),
+                    "decided_by": actor.label(), "decided_at": now,
                     "approval": {"mode": actor.kind}, "approvals": approvals,
                     "created_at": now, "updated_at": now,
                 })
@@ -301,6 +303,9 @@ class DecisionService:
             edge = next((item for item in before[1] if item.edge_id == edge_id), None)
             if edge is None:
                 raise NotFound(f"No {relation.value} relationship between {source_id!r} and {target_id!r}")
+            if relation.value == "conflicts_with" and any(
+                    item.status == "accepted" for item in before[0] if item.id in (source_id, target_id)):
+                self._policy.check("unlink_conflict", actor)
             return self._apply("unlink", actor, self._clock(), before=before, remove_edges=[edge])
 
     # ---------------------------------------------------------------------- reads
@@ -600,7 +605,14 @@ class DecisionService:
             return result
 
     def _refuse_self_approval(self, decision: Decision, actor: Actor) -> None:
-        if not self._policy.allow_self_approval and (decision.proposed_by or "").lower() == actor.label():
+        """Refuse when the actor is, or acts for the same person as, the proposer."""
+        if self._policy.allow_self_approval:
+            return
+        proposer = (decision.proposed_by or "").lower()
+        proposer_principal = (decision.proposed_for or "").lower()
+        if not proposer_principal and proposer.startswith("human:"):
+            proposer_principal = proposer[len("human:"):]          # records written before proposed_for existed
+        if proposer == actor.label() or (proposer_principal and proposer_principal == actor.principal()):
             raise PolicyViolation(
                 "This project does not let anyone approve their own proposals (allow_self_approval is false)")
 
