@@ -204,14 +204,21 @@ def cmd_propose(args: argparse.Namespace) -> None:
 def cmd_list(args: argparse.Namespace) -> None:
     service = open_service(args)
     by = getattr(args, "by", None)
-    # Filtering by author happens after the search, so the limit must not cut the candidates first.
+    # Fetch everything that matches, then cut: the notice needs the true total, and filtering by
+    # author happens after the search.
     query = DecisionQuery(statuses=set(args.status) if args.status else None, tags=args.tag or [],
-                          component=args.component, path=args.path, limit=1_000 if by else args.limit)
+                          component=args.component, path=args.path, limit=1_000_000)
     matches = service.search(getattr(args, "text", None), query)
     if by:
-        matches = [decision for decision in matches if same_author(decision.proposed_by, by)][:args.limit]
-    found = [serialize.brief(decision) for decision in matches]
-    emit(args, {"decisions": found}, "\n".join(decision_row(item) for item in found) or "No decisions match.")
+        matches = [decision for decision in matches if same_author(decision.proposed_by, by)]
+    total = len(matches)
+    shown = matches if getattr(args, "all", False) else matches[:args.limit]
+    found = [serialize.brief(decision) for decision in shown]
+    truncated = len(shown) < total
+    lines = [decision_row(item) for item in found] or ["No decisions match."]
+    if truncated:
+        lines.append(f"Showing {len(shown)} of {total} matching decisions; use --all (or a larger --limit) to see the rest.")
+    emit(args, {"decisions": found, "total": total, "truncated": truncated}, "\n".join(lines))
 
 
 def cmd_show(args: argparse.Namespace) -> None:
@@ -668,6 +675,7 @@ def build_parser() -> argparse.ArgumentParser:
         sub.add_argument("--tag", action="append")
         sub.add_argument("--by", metavar="ACTOR", help="only decisions proposed by this actor (agent:bot1, bot1 or an e-mail)")
         sub.add_argument("--limit", type=int, default=100)
+        sub.add_argument("--all", action="store_true", help="show every match, ignoring --limit")
 
     add("show", cmd_show, "Show one decision with its people, links and history").add_argument("id")
 

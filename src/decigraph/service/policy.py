@@ -87,6 +87,8 @@ class DecisionPolicy(StrictModel):
     verify_approvals: StrictBool = False
     # Candidate-conflict check run by `decigraph review` (see candidates.py): the built-in heuristic, or off.
     candidate_check: Literal["heuristic", "off"] = "heuristic"
+    # Seconds a writer waits for the repository write lock (DECIGRAPH_LOCK_TIMEOUT overrides it).
+    lock_timeout_seconds: Annotated[float, Field(gt=0, le=3600)] = 60.0
     identities: dict[StrictStr, StrictStr] = Field(default_factory=dict)
     # To decide on a decision whose scope touches a rule's path, the actor must be listed for every such rule.
     path_approvers: list[PathApprovers] = Field(default_factory=list)
