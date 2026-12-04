@@ -1,5 +1,5 @@
-# Round 3 reviewer findings (6 of 7 in; r6-go-service pending)
-Scores: r1 5, r2 6, r3 6 (pilot-only adopt), r4 6, r5 4, r7 6 -> so far min 4, median 6, 0/6 would adopt org-wide.
+# Round 3 reviewer findings (COMPLETE, 7 of 7)
+Scores: r1 5, r2 6, r3 6 (pilot-only adopt), r4 6, r5 4, r6 6, r7 6 -> min 4, median 6, 0/7 would adopt org-wide.
 Full reports: scratchpad reviews/round3/<name>.json (repros inside). Round 2 was min 4, median 4.
 
 | ID | Finding | Reviewers | Goal | Planned unit |
@@ -21,3 +21,8 @@ Full reports: scratchpad reviews/round3/<name>.json (repros inside). Round 2 was
 | H15 | Write path scales with N (previous_hash scans all journal files, full reload per write): ~1s at N~740 for some, 366s for 890 writes under load; review with ~900 new decisions 16s; review comment 117 findings / accepted_scope_overlap noise; chain_forked info never clears | r4 r5 r2 r7 r3 | G5 | Y5: journal head index, incremental write, comment cap/summary, acknowledged forks |
 | H16 | Poisoned parse cache hides accepted_content_changed in review (verify still errors); show/why/status/MCP print tampered text without warning | r3 r5 r1 r7 | G2 | Y5: review never trusts cache; warn on hash mismatch locally |
 | H17 | README rows: hand-edit review codes are accepted_content_changed/approval_content_changed/unjournaled_change (hash_mismatch is verify); backdate-in-chain is event_out_of_order error; squash row understates; add subfolder row; co-author trailer row; PM guide; real GitHub Action never run end-to-end (CampX rule), SSH-signed untested | r7 r1 r2 | G6 | Y4/docs |
+| H18 | r6: a legitimate journaled human `unlink` of a conflicts_with link always fails the default tamper gate (warning, no approval path) | r6 | G6 | Y4: unlink by permitted human + (CODEOWNER/verified approval or base-permitted actor) is info |
+| H19 | r6: schema-1.0 fabricated accepted decision (hashless event + matching approval hash) only warns legacy_event_added; verify/validate say ok | r6 | G2 | Y1: a NEW legacy event is an error whenever it is the newest event of a decision at head |
+| H20 | r6: Action runs only on pull_request; merge_group (merge queue) and squash-merge put several people's events in one commit after the check passed | r6 | G3 | Y4: docs + doctor note; Y1 per-event judging covers squash |
+| H21 | r6: required_triage false positive for independent pair under different sub-scope (public GraphQL api/public vs internal gRPC api) | r6 | G4 | Y3: parent/child scope with different technology categories on disjoint subpaths is not a conflict unless same path |
+| H22 | r6/r2: `validate` summary says 0 errors while printing integrity errors; review with a PR adding 900 decisions yields ~1,600 findings; local review --head uses merge-base policy (differs from CI merge-ref) | r6 r2 r1 | G6 | Y4/Y5 |
