@@ -12,7 +12,9 @@ from typing import Any, Callable
 
 from pydantic import ValidationError
 
-from decigraph import __version__, doctor as doctor_module, export, gitio, overlap, review as review_module, serialize, trace
+from decigraph import (__version__, doctor as doctor_module, export, gitio, overlap, quorum as quorum_module,
+                       review as review_module, serialize, trace)
+from decigraph import verify as verify_module
 from decigraph.diagnose import describe_validation_error
 from decigraph.identity import current_actor
 from decigraph.repositories.errors import RepositoryError
@@ -409,13 +411,20 @@ def cmd_validate(args: argparse.Namespace) -> None:
     shown = [*report.issues, *conflicts, *(overlaps if args.overlaps else [])]
     tally = {level: sum(1 for item in shown if item.severity == level) for level in ("error", "warning", "info")}
     counts = {"errors": tally["error"], "warnings": tally["warning"], "notes": tally["info"]}
-    integrity = review_module.verify_worktree(service.repository_root, DIRECTORY)
+    state = review_module.worktree_state(service.repository_root, DIRECTORY)
+    integrity = verify_module.verify_history(
+        state.hashed_events(), state.decision_hashes,
+        {identifier: item.title for identifier, item in state.decisions.items()}, state.unreadable)
+    quorum = quorum_module.check_accepted(state.decisions, state.events, service.policy())
+    integrity.issues.extend(quorum.issues)
     data = {"valid": report.is_valid and integrity.ok, "issues": [serialize.issue(item) for item in shown],
-            "counts": counts, "verify": integrity.to_dict()}
+            "counts": counts, "verify": integrity.to_dict(),
+            "quorum": {"checked": quorum.checked, "unverified": quorum.unverified, "unconfirmed": quorum.unconfirmed}}
     lines = [f"{item.severity:<8} {item.code}: {item.message}" for item in shown]
     lines += [f"{issue.level:<8} {issue.code}: {issue.message}" for issue in integrity.issues]
     lines.append("The decision graph is valid." if report.is_valid and integrity.ok else "The decision graph has errors.")
     lines.append(integrity.summary())
+    lines.append(quorum.summary())
     lines.append(f"{counts['errors']} error{'s' * (counts['errors'] != 1)}, "
                  f"{counts['warnings']} warning{'s' * (counts['warnings'] != 1)}, "
                  f"{counts['notes']} note{'s' * (counts['notes'] != 1)}")

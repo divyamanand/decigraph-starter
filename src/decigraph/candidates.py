@@ -1,0 +1,213 @@
+"""Candidate conflicts at review time: new decisions that may contradict or repeat an accepted one.
+
+``decigraph review`` calls :func:`review_findings` once. For each decision that is NEW in the change or
+NEWLY ACCEPTED by it, the accepted decisions whose scope overlaps (``overlap.find_overlaps``) are
+compared with it. Pure, deterministic, standard library only: no LLM, no network.
+
+Findings
+--------
+``duplicate_decision`` (error): the new decision is accepted in this change, has the same title as an
+    accepted decision (case, punctuation and spacing ignored) and the scopes overlap.
+``candidate_conflict`` (warning): scopes overlap AND at least one rule below fires. Humans decide; the
+    message names the commands: ``decigraph link A conflicts_with B``, or supersede.
+
+Rules (a pair may fire several; they are listed in one message)
+---------------------------------------------------------------
+duplicate  titles are exact or near duplicates (Jaccard >= 0.8 on title words, see overlap.py). For a
+           decision that is only proposed, an exact duplicate is a warning, not an error.
+replacement  the new decision's own text (title, summary, context, rationale; NOT its alternatives) holds
+           replacement language -- instead of, replace(s/d), rather than, no longer, not use, switch from,
+           drop, deprecate -- and, in the same sentence AFTER that phrase, a word from the SUBJECT of the
+           accepted decision's title. The subject is the title without filler words and choice verbs and,
+           for "Use X for Y" shaped titles, only the X part. ("Use Zustand ... instead of Redux Toolkit"
+           against "Adopt Redux Toolkit for global state".)
+same-slot  both titles read "<choice verb> X for Y" (use, adopt, choose, select, standardise, prefer, pick,
+           introduce), the purposes Y are alike (Jaccard >= 2/3) and the choices X share no word:
+           "Use PostgreSQL for orders" against "Use MongoDB for orders".
+
+Already linked pairs (conflicts_with or supersedes, either direction) are skipped: the graph already
+knows. Pairs are reported once, from the newer decision.
+
+Known false positives / misses (heuristic, hence a warning)
+-----------------------------------------------------------
+* replacement fires on any sentence like "... instead of Redis" when the other decision is about Redis,
+  even if the new decision only describes a different layer; the words are matched, not understood.
+* same-slot fires for two alternatives that are meant to coexist ("Use Redis for session cache" and
+  "Use Memcached for session cache" on one path).
+* Misses: contradictions with no shared words ("keep data in SQL" vs "go document-oriented"), titles not
+  shaped "Use X for Y", other languages, negation placed in the other decision's text only.
+Measured on tests/test_candidates.py: 0 of 12 unrelated-but-overlapping pairs flagged, every repro found;
+that corpus is small and written by the rule author, so expect roughly one warning in ten to be noise on
+real projects. Treat the warning as a prompt to look, never as proof.
+
+Plugging in a stronger check
+----------------------------
+``config.yaml`` ``candidate_check: heuristic`` (default) or ``off``. A checker is any callable
+``(decisions_to_check, accepted, linked_pairs) -> list[CandidateFinding]`` registered with
+:func:`register_checker`, so CI can later add an embedding or LLM based one without touching review.py.
+Only "heuristic" and "off" exist today, and config.yaml accepts only those two.
+"""
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass
+from typing import Callable, Iterable
+
+from decigraph import overlap
+from decigraph.schema import Decision
+
+CONFLICT_CODE = "candidate_conflict"
+DUPLICATE_CODE = "duplicate_decision"
+
+_WORD = re.compile(r"[a-z0-9]+")
+_SENTENCE_END = re.compile(r"[.;!?\n]+")
+_REPLACEMENT = re.compile(
+    r"\b(?:instead of|replac(?:e|es|ed|ing)|rather than|no longer|not use|switch(?:es|ed|ing)? from|"
+    r"drop(?:s|ped|ping)?|deprecat(?:e|es|ed|ing))\b")
+_CHOICE_VERBS = frozenset({"use", "adopt", "choose", "select", "standardise", "standardize", "prefer", "pick",
+                           "introduce"})
+_SPLITTERS = frozenset({"for", "as", "in", "to", "on", "over"})
+_FILLER = frozenset("""a an the and or of for to in on at by with from as is are be been we it its this that these
+those our all any use using used adopt adopting choose select standardise standardize prefer pick introduce
+than not no longer instead""".split())
+SAME_SLOT_PURPOSE_SIMILARITY = 2 / 3
+
+
+@dataclass(frozen=True)
+class CandidateFinding:
+    code: str
+    level: str                      # "error" or "warning"
+    message: str
+    decision_ids: tuple[str, ...]
+
+
+Checker = Callable[[list[Decision], list[Decision], set[frozenset[str]]], list[CandidateFinding]]
+
+
+def _words(text: str) -> list[str]:
+    return _WORD.findall(text.lower())
+
+
+def _subject_and_purpose(title: str) -> tuple[set[str], set[str]] | None:
+    """('X', 'Y') words of a 'Use X for Y' title, or None when the title has no such shape."""
+    words = _words(title)
+    if not words or words[0] not in _CHOICE_VERBS:
+        return None
+    rest = words[1:]
+    cut = next((i for i, word in enumerate(rest) if word in _SPLITTERS), None)
+    if cut is None:
+        return None
+    subject = {word for word in rest[:cut] if word not in _FILLER}
+    purpose = {word for word in rest[cut + 1:] if word not in _FILLER}
+    return (subject, purpose) if subject and purpose else None
+
+
+def subject_words(title: str) -> set[str]:
+    """Words naming what the decision chose: the X of 'Use X for Y', else every non-filler title word."""
+    shaped = _subject_and_purpose(title)
+    return shaped[0] if shaped else {word for word in _words(title) if word not in _FILLER}
+
+
+def _decision_text(decision: Decision) -> str:
+    return ". ".join([decision.title, decision.summary, decision.context, decision.rationale])
+
+
+def replacement_hits(text: str, subject: set[str]) -> set[str]:
+    """Subject words that follow replacement language inside one sentence of ``text``."""
+    hits: set[str] = set()
+    for sentence in _SENTENCE_END.split(text.lower()):
+        for match in _REPLACEMENT.finditer(sentence):
+            hits |= subject & set(_words(sentence[match.end():]))
+    return hits
+
+
+def _same_slot(left: str, right: str) -> bool:
+    first, second = _subject_and_purpose(left), _subject_and_purpose(right)
+    if not first or not second:
+        return False
+    return (overlap.jaccard(first[1], second[1]) >= SAME_SLOT_PURPOSE_SIMILARITY
+            and not (first[0] & second[0]))
+
+
+def _pair(left: Decision, right: Decision) -> frozenset[str]:
+    return frozenset((left.id, right.id))
+
+
+def heuristic_checker(to_check: list[Decision], accepted: list[Decision],
+                      linked: set[frozenset[str]]) -> list[CandidateFinding]:
+    findings: list[CandidateFinding] = []
+    seen: set[frozenset[str]] = set()
+    # Newest first, so that a pair of two new decisions is reported from the newer one.
+    for new in sorted(to_check, key=lambda item: (item.created_at, item.id), reverse=True):
+        report = overlap.find_overlaps(accepted, new.scope.paths, new.title, components=new.scope.components,
+                                       exclude_id=new.id)
+        duplicates = {found.decision.id: found for found in report.duplicates}
+        text = _decision_text(new)
+        for found in report.overlaps:
+            other = found.decision
+            key = _pair(new, other)
+            if key in linked or key in seen or other.status != "accepted":
+                continue
+            reasons: list[str] = []
+            duplicate = duplicates.get(other.id)
+            if duplicate is not None:
+                reasons.append("the titles are " + ("identical" if duplicate.kind == "exact" else "near duplicates"))
+            hits = replacement_hits(text, subject_words(other.title))
+            if hits:
+                reasons.append("its text uses replacement or negation language about " + ", ".join(sorted(hits)))
+            if _same_slot(new.title, other.title):
+                reasons.append("both choose something for the same purpose, but different things")
+            if not reasons:
+                continue
+            seen.add(key)
+            if duplicate is not None and duplicate.kind == "exact" and new.status == "accepted":
+                findings.append(CandidateFinding(
+                    DUPLICATE_CODE, "error",
+                    f"'{new.title}' is accepted in this change but an accepted decision with the same title "
+                    f"already covers overlapping scope ({other.short_id}, {found.reason}). Supersede or deprecate "
+                    f"{other.short_id} instead of recording the decision twice.", (new.id, other.id)))
+                continue
+            findings.append(CandidateFinding(
+                CONFLICT_CODE, "warning",
+                f"'{new.title}' may conflict with accepted '{other.title}' ({other.short_id}): "
+                + "; ".join(reasons) + f"; scopes overlap ({found.reason}). If they conflict, run "
+                f"`decigraph link {new.short_id} conflicts_with {other.short_id}`; if one replaces the other, "
+                "supersede it. If they are unrelated, ignore this.", (new.id, other.id)))
+    return findings
+
+
+def _off_checker(to_check, accepted, linked) -> list[CandidateFinding]:
+    return []
+
+
+CHECKERS: dict[str, Checker] = {"heuristic": heuristic_checker, "off": _off_checker}
+
+
+def register_checker(name: str, checker: Checker) -> None:
+    """Add a checker CI can select with ``candidate_check: <name>`` (config.yaml must allow the name)."""
+    CHECKERS[name] = checker
+
+
+def review_findings(policy, before, after) -> list[CandidateFinding]:
+    """The review call site. ``before`` and ``after`` are review States (``.decisions``, ``.edges``)."""
+    checker = CHECKERS.get(getattr(policy, "candidate_check", "heuristic"))
+    if checker is None or checker is _off_checker:
+        return []
+    to_check = [item for item in after.decisions.values()
+                if item.status in overlap.LIVE_STATUSES
+                and (item.id not in before.decisions
+                     or (item.status == "accepted" and before.decisions[item.id].status != "accepted"))]
+    if not to_check:
+        return []
+    accepted = [item for item in after.decisions.values() if item.status == "accepted"]
+    linked = {_pair_of(edge) for edge in after.edges.values()
+              if edge.relation.value in ("conflicts_with", "supersedes")}
+    return checker(to_check, accepted, linked)
+
+
+def _pair_of(edge) -> frozenset[str]:
+    return frozenset((edge.source_id, edge.target_id))
+
+
+def pairs(findings: Iterable[CandidateFinding]) -> set[frozenset[str]]:
+    return {frozenset(item.decision_ids) for item in findings}
