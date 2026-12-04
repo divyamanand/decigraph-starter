@@ -24,6 +24,40 @@ class DecisionPolicy(StrictModel):
     required_approvals: Annotated[StrictInt, Field(ge=1, le=20)] = 1
     approvers: list[str] = Field(default_factory=list)
     allow_self_approval: StrictBool = True
+    # Count an approval only when the platform confirms it (enforced by the pull-request check).
+    verify_approvals: StrictBool = False
+
+    @classmethod
+    def parse(cls, text: str) -> "DecisionPolicy":
+        """Settings from the text of a config.yaml; raises InvalidConfig when they cannot be used."""
+        try:
+            payload = yaml.safe_load(text)
+            if payload is None:
+                return cls()
+            if not isinstance(payload, dict):
+                raise ValueError("the file must contain key: value settings")
+            return cls.model_validate(payload)
+        except (yaml.YAMLError, ValidationError, ValueError) as exc:
+            raise InvalidConfig(f"Invalid settings in {CONFIG_FILENAME}: {exc}") from exc
+
+    def weakened_by(self, new: "DecisionPolicy") -> list[str]:
+        """What "new" loosens compared with this policy, one sentence per setting."""
+        found = []
+        if new.required_approvals < self.required_approvals:
+            found.append(f"required_approvals lowered from {self.required_approvals} to {new.required_approvals}")
+        old_listed = {entry.strip().lower() for entry in self.approvers}
+        new_listed = {entry.strip().lower() for entry in new.approvers}
+        if old_listed and not new_listed:
+            found.append("approvers emptied, so everyone may decide")
+        elif old_listed and new_listed - old_listed:
+            found.append("approvers widened by " + ", ".join(sorted(new_listed - old_listed)))
+        if new.allow_self_approval and not self.allow_self_approval:
+            found.append("allow_self_approval turned on")
+        if new.allow_agent_accept and not self.allow_agent_accept:
+            found.append("allow_agent_accept turned on")
+        if self.verify_approvals and not new.verify_approvals:
+            found.append("verify_approvals turned off")
+        return found
 
     @classmethod
     def load(cls, base_dir: Path) -> "DecisionPolicy":
