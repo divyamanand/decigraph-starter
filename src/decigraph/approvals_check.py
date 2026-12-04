@@ -11,14 +11,16 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Iterable
+from typing import Iterable, Mapping
 
 from decigraph import codeowners as codeowners_module
 from decigraph import gitio
 from decigraph.codeowners import CodeOwners
-from decigraph.platform_github import DEFAULT_API_URL, ApproverReport, PlatformError, fetch_approvers
+from decigraph.platform_github import (DEFAULT_API_URL, ApproverReport, PlatformError, fetch_approvers,
+                                       fetch_team_members)
 from decigraph.review import Finding
 from decigraph.service.journal import JournalEvent
+from decigraph.schema import Scope
 from decigraph.service.policy import DecisionPolicy
 
 SIGN_OFF_ACTIONS = ("approve", "accept")
@@ -42,6 +44,7 @@ class ApprovalClaim:
     email: str                 # the git identity of the person who signed off
     proposed_by: str = ""      # "human:x@y" or "agent:z"
     proposed_for: str = ""     # the person the proposal was made for
+    scope: Scope | None = None  # the decision's scope, to see whether path_approvers govern it
 
 
 def codeowners_at(root: str | Path, ref: str) -> CodeOwners:
@@ -73,7 +76,8 @@ def claims_from_events(events: Iterable[JournalEvent], decisions: dict) -> list[
             decision = decisions.get(decision_id)
             claims.append(ApprovalClaim(
                 decision_id, decision.title if decision else decision_id, event.actor.id,
-                (decision.proposed_by or "") if decision else "", (decision.proposed_for or "") if decision else ""))
+                (decision.proposed_by or "") if decision else "", (decision.proposed_for or "") if decision else "",
+                decision.scope if decision else None))
     return claims
 
 
@@ -85,17 +89,44 @@ def _is_proposer(claim: ApprovalClaim) -> bool:
     return proposer == f"human:{claim.email}" or (bool(principal) and principal == claim.email)
 
 
-def _owner_match(owners: list[str], login: str, email: str) -> bool:
+def _owner_match(owners: list[str], login: str, email: str,
+                 team_members: Mapping[str, Iterable[str]] | None = None) -> bool:
     wanted = {f"@{login}".lower(), email.lower()}
-    return any(owner.lower() in wanted for owner in owners)
+    teams = team_members or {}
+    return any(owner.lower() in wanted or login.lower() in {m.lower() for m in teams.get(owner.lower(), ())}
+               for owner in owners)
+
+
+def team_owners(owners: Iterable[str]) -> list[tuple[str, str, str]]:
+    """(owner as written, lowercased; org; team) for each ``@org/team`` entry."""
+    found = []
+    for owner in owners:
+        if owner.startswith("@") and "/" in owner:
+            org, _, team = owner[1:].partition("/")
+            found.append((owner.lower(), org, team))
+    return found
+
+
+def _path_governed(claim: "ApprovalClaim", policy: DecisionPolicy) -> bool:
+    """True when path_approvers cover the decision and the claimant is listed for every rule that does.
+
+    Then the person's GitHub approval, tied to them through identities, replaces the whole-directory
+    CODEOWNERS requirement: ownership is judged per path, not per folder of records.
+    """
+    if claim.scope is None:
+        return False
+    required = policy.required_lists(claim.scope)
+    return bool(required) and all(claim.email.lower() in entries for _, entries in required)
 
 
 def check_approvals(journal_approvals: Iterable[ApprovalClaim], policy: DecisionPolicy,
                     platform_report: ApproverReport, codeowners: CodeOwners | None, *,
                     prior_approvals: dict[str, int] | None = None,
-                    newly_accepted: Iterable[str] = (), directory: str = ".decisions") -> list[Finding]:
+                    newly_accepted: Iterable[str] = (), directory: str = ".decisions",
+                    team_members: Mapping[str, Iterable[str]] | None = None) -> list[Finding]:
     """Errors for every journal approval the platform does not confirm, and for unmet quorums.
 
+    team_members: ``@org/team`` (lowercased) -> member logins, for the teams that could be resolved.
     prior_approvals: decision id -> approvals the base already had (trusted, not re-checked).
     newly_accepted: ids of decisions this change moves to accepted by people.
     """
@@ -127,10 +158,12 @@ def check_approvals(journal_approvals: Iterable[ApprovalClaim], policy: Decision
                    if login.lower() in stale else f"GitHub does not show a current approval by {login}")
             error("approval_unverified", claim, f"{claim.email} approved, but {why}")
             continue
-        if owners and not _owner_match(owners, login, claim.email):
+        if owners and not _path_governed(claim, policy) and not _owner_match(owners, login, claim.email, team_members):
+            unresolved = [o for o, _, _ in team_owners(owners) if o not in (team_members or {})]
+            hint = (f" (team owner(s) {', '.join(unresolved)} could not be resolved, so list people in CODEOWNERS or "
+                    "give the Action a token that can read the organisation's teams)" if unresolved else "")
             error("approver_not_code_owner", claim,
-                  f"{claim.email} ({login}) approved, but is not a CODEOWNER of {directory}/ "
-                  "(team owners cannot be expanded, so list people there)")
+                  f"{claim.email} ({login}) approved, but is not a CODEOWNER of {directory}/{hint}")
             continue
         verified.setdefault(claim.decision_id, set()).add(login.lower())
 
@@ -149,6 +182,11 @@ def check_approvals(journal_approvals: Iterable[ApprovalClaim], policy: Decision
 def verify_change(root: str | Path, base_commit: str, policy: DecisionPolicy, new_events: list[JournalEvent],
                   before, after, platform: PlatformInfo, directory: str = ".decisions") -> list[Finding]:
     """Everything review needs: fetch the approvers (failing closed) and run check_approvals."""
+    if not platform.token:
+        return [Finding("platform_unavailable", "error",
+                        "Approvals could not be verified: no GitHub token was given (the GITHUB_TOKEN environment "
+                        "variable is empty). In the Action, check the github-token input and the job's permissions. "
+                        "The check fails closed.")]
     claims = claims_from_events(new_events, after.decisions)
     if not claims:
         return []
@@ -159,6 +197,19 @@ def verify_change(root: str | Path, base_commit: str, policy: DecisionPolicy, ne
         return [Finding("platform_unavailable", "error",
                         f"Approvals could not be verified against GitHub: {error}. "
                         "The check fails closed until GitHub answers.")]
+    owners_file = codeowners_at(root, base_commit)
+    members: dict[str, frozenset[str]] = {}
+    unresolved: list[Finding] = []
+    if owners_file.status == "present":
+        for owner, org, team in team_owners(owners_file.owners_for(directory + "/")):
+            try:
+                members[owner] = fetch_team_members(org, team, platform.token, platform.api_url)
+            except PlatformError as error:
+                unresolved.append(Finding(
+                    "team_unresolved", "error",
+                    f"CODEOWNERS lists the team {owner} for {directory}/, but its members could not be read: {error}. "
+                    "Approvals by team members cannot be verified (fails closed). Use a token that may read the "
+                    "organisation's teams, or list people in CODEOWNERS."))
     touched = {claim.decision_id for claim in claims}
     prior = {identifier: len(before.decisions[identifier].approvals)
              for identifier in touched if identifier in before.decisions}
@@ -167,9 +218,9 @@ def verify_change(root: str | Path, base_commit: str, policy: DecisionPolicy, ne
                       and (identifier not in before.decisions or before.decisions[identifier].status != "accepted")
                       and after.decisions[identifier].approval is not None
                       and after.decisions[identifier].approval.mode == "human"]
-    findings = check_approvals(claims, policy, report, codeowners_at(root, base_commit),
-                               prior_approvals=prior, newly_accepted=newly_accepted, directory=directory)
-    return findings
+    findings = check_approvals(claims, policy, report, owners_file, prior_approvals=prior,
+                               newly_accepted=newly_accepted, directory=directory, team_members=members)
+    return unresolved + findings
 
 
 def dedupe_self_approval(findings: list[Finding]) -> list[Finding]:

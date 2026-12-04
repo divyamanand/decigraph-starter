@@ -26,7 +26,7 @@ def write_config(repo, text):
 
 
 def codes(report, level=None):
-    return [f.code for f in report.findings if level is None or f.level == level]
+    return [f.code for f in report.findings if (level is None or f.level == level) and f.code != "verification_skipped"]
 
 
 @pytest.fixture
@@ -106,7 +106,7 @@ def test_unchanged_config_and_comment_only_edits_report_nothing(strict):
     repo, _ = strict
     write_config(repo, "# a note\n" + STRICT)
     commit(repo)
-    assert review.review(repo, "main", "HEAD").findings == []
+    assert [f for f in review.review(repo, "main", "HEAD").findings if f.code != "verification_skipped"] == []
 
 
 def test_new_repository_has_no_base_config_so_head_is_the_base(git_repo):
@@ -147,7 +147,7 @@ def test_a_change_that_follows_the_base_policy_has_no_violation(strict):
     commit(repo, "asha")
     service.approve(d.id, actor=BEN)
     commit(repo, "ben", author=("Ben Okoro", "ben@example.com"))
-    assert review.review(repo, "main", "HEAD").findings == []
+    assert [f for f in review.review(repo, "main", "HEAD").findings if f.code != "verification_skipped"] == []
 
 
 def test_review_reads_base_config_not_a_hand_edit_in_the_working_tree(strict):

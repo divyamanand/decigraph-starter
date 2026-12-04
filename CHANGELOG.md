@@ -9,6 +9,13 @@ change is defined in [docs/semver-policy.md](docs/semver-policy.md).
 ## [Unreleased]
 
 ### Changed
+- `decigraph review` now replays every deciding event (and the re-scoping of accepted decisions) against the base
+  `path_approvers`, with normalised paths, glob overlap, and new `component_paths` / `lead_approvers` settings.
+  With `verify_approvals` on and no pull-request information it fails with `verification_skipped`; a deleted
+  `.decisions/` is a `decisions_removed` error; `@org/team` CODEOWNERS owners are resolved (fail closed) and a
+  path owner's verified approval replaces the folder-wide CODEOWNERS check. `doctor`, `validate` and `review`
+  warn about CODEOWNERS gaps for `.github/`, unbounded or unpinned workflows, and `approvers: []` with
+  `required_approvals` above 1. The Action no longer passes early when `.decisions` is missing.
 - Decision schema is now 1.4. Version 1.3 added the optional `proposed_for` field without a version bump, so
   older tools rejected such records with an unhelpful error. Files are now always written as 1.4; 1.1, 1.2 and
   1.3 files are still read and upgraded in memory, and `decigraph migrate` rewrites them to 1.4 (only

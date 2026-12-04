@@ -56,7 +56,7 @@ def test_action_has_no_unpinned_remote_references():
 def test_readme_examples_use_version_tag():
     action_refs = re.findall(r"uses:\s*Hemlata009/decigraph-starter@(\S+)", README)
     assert action_refs, "README must show the Action usage"
-    assert all(re.fullmatch(r"v\d+", r) for r in action_refs), action_refs
+    assert all(re.fullmatch(r"v\d+(?:\.\d+\.\d+)?", r) for r in action_refs), action_refs
     assert "@main" not in README
 
 

@@ -20,6 +20,7 @@ def review(login, state, commit=HEAD, rid=1):
 class Stub:
     def __init__(self):
         self.pages = {}      # page number -> (status, body bytes/obj, headers)
+        self.routes = {}     # request path (no query) -> (status, body, headers); wins over pages
         self.requests = []
         stub = self
 
@@ -31,7 +32,7 @@ class Stub:
                 parsed = urlparse(self.path)
                 page = int(parse_qs(parsed.query).get("page", ["1"])[0])
                 stub.requests.append((self.path, self.headers.get("Authorization")))
-                status, body, headers = stub.pages.get(page, (200, [], {}))
+                status, body, headers = stub.routes.get(parsed.path) or stub.pages.get(page, (200, [], {}))
                 raw = body if isinstance(body, bytes) else json.dumps(body).encode()
                 self.send_response(status)
                 for k, v in headers.items():

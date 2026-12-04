@@ -35,7 +35,7 @@ outputs:
 runs:
   using: composite
   steps:
-    - uses: actions/setup-python@v5
+    - uses: actions/setup-python@v5.6.0
       with:
         python-version: ${{ inputs.python-version }}
 
@@ -59,11 +59,9 @@ runs:
         PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
       run: |
         base="${INPUT_BASE:-${PR_BASE:-$DEFAULT_BRANCH}}"
-        if [ ! -d .decisions ]; then
-          echo "No .decisions folder in this repository; nothing to review."
-          echo "result=passed" >> "$GITHUB_OUTPUT"
-          exit 0
-        fi
+        # There is deliberately no early pass when .decisions is missing here: a pull request that deletes the
+        # folder must still be reviewed against the base, where its removal is an error. A repository that
+        # never used DeciGraph has nothing on the base or the head, and the review passes by itself.
         # Checkouts are shallow by default. The review needs the common ancestor of the two
         # branches, so fetch full history; fall back to the base tip if that is not possible.
         if [ "$(git rev-parse --is-shallow-repository)" = "true" ]; then
@@ -86,7 +84,7 @@ runs:
         echo "status=$status" >> "$GITHUB_OUTPUT"
 
     - name: Comment on the pull request
-      if: ${{ inputs.comment == 'true' && github.event_name == 'pull_request' && hashFiles('.decisions/**') != '' }}
+      if: ${{ always() && inputs.comment == 'true' && github.event_name == 'pull_request' }}
       shell: bash
       env:
         GH_TOKEN: ${{ inputs.github-token }}
