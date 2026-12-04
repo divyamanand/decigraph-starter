@@ -341,7 +341,8 @@ def _pair_key(finding_ids: tuple[str, ...]) -> tuple[str, ...]:
     return tuple(sorted(finding_ids))
 
 
-def review(root: str | Path, base: str, head: str | None = None, *, directory: str = ".decisions") -> ReviewReport:
+def review(root: str | Path, base: str, head: str | None = None, *, directory: str = ".decisions",
+           platform=None) -> ReviewReport:
     """Compare the decision graph at "base" with "head" (the working tree when head is None)."""
     root = Path(root)
     check_ref(base)
@@ -385,6 +386,10 @@ def review(root: str | Path, base: str, head: str | None = None, *, directory: s
     report.findings.extend(policy_findings)
     report.findings.extend(_journal_findings(root, base_commit, head, directory))
     report.findings.extend(_policy_violations(policy, new_events, after, before))
+    if policy.verify_approvals and platform is not None:
+        from decigraph import approvals_check
+        report.findings.extend(approvals_check.verify_change(
+            root, base_commit, policy, new_events, before, after, platform, directory))
 
     touched: set[str] = set()
     for identifier, decision in sorted(after.decisions.items(), key=lambda item: item[1].created_at):

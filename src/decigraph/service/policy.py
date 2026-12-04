@@ -8,6 +8,7 @@ from typing import Annotated
 import yaml
 from pydantic import Field, StrictBool, StrictInt, StrictStr, ValidationError, field_validator
 
+from decigraph import paths as scope_paths
 from decigraph.schema import StrictModel
 from decigraph.service.actors import Actor, ActorKind
 from decigraph.service.errors import InvalidConfig, PolicyViolation
@@ -25,6 +26,58 @@ _HUMAN_ONLY = frozenset({"approve", "reject", "deprecate", "confirm", "rescope",
 _AGENT_IF_ALLOWED = frozenset({"accept", "supersede"})
 
 
+# Deciding actions that a path_approvers rule governs.
+_PATH_GOVERNED = frozenset({"accept", "approve", "reject", "deprecate", "supersede", "confirm"})
+
+
+class PathApprovers(StrictModel):
+    """Who may decide on decisions whose scope touches "path" (a file, folder or glob)."""
+    path: StrictStr
+    approvers: list[StrictStr]
+
+    @field_validator("path")
+    @classmethod
+    def _check_path(cls, value: str) -> str:
+        if scope_paths.normalize(value) in ("", "."):
+            raise ValueError("path_approvers: path must not be empty")
+        if not scope_paths.is_inside_repository(value):
+            raise ValueError(f"path_approvers: {value!r} must be a path inside the repository")
+        return value
+
+    @field_validator("approvers")
+    @classmethod
+    def _check_approvers(cls, value: list[str]) -> list[str]:
+        if not value:
+            raise ValueError("path_approvers: approvers must list at least one e-mail address")
+        result: list[str] = []
+        for entry in value:
+            key = entry.strip().lower()
+            if not _EMAIL.match(key):
+                raise ValueError(f"path_approvers: {entry!r} is not an e-mail address")
+            if key not in result:
+                result.append(key)
+        return result
+
+
+def _literal_head(pattern: str) -> str:
+    """The leading path segments of a pattern that contain no glob characters."""
+    head = []
+    for segment in scope_paths.normalize(pattern).split("/"):
+        if scope_paths.is_glob(segment):
+            break
+        head.append(segment)
+    return "/".join(head)
+
+
+def _touches(rule_path: str, pattern: str) -> bool:
+    """Could a decision scoped to "pattern" govern files that the rule's path covers?"""
+    if scope_paths.covers(rule_path, pattern) or scope_paths.covers(pattern, rule_path):
+        return True
+    rule_head, scope_head = _literal_head(rule_path), _literal_head(pattern)
+    return ((bool(scope_head) and scope_paths.covers(rule_path, scope_head))
+            or (bool(rule_head) and scope_paths.covers(pattern, rule_head)))
+
+
 class DecisionPolicy(StrictModel):
     allow_agent_accept: StrictBool = True
     required_approvals: Annotated[StrictInt, Field(ge=1, le=20)] = 1
@@ -33,6 +86,19 @@ class DecisionPolicy(StrictModel):
     # Count an approval only when the platform confirms it (enforced by the pull-request check).
     verify_approvals: StrictBool = False
     identities: dict[StrictStr, StrictStr] = Field(default_factory=dict)
+    # To decide on a decision whose scope touches a rule's path, the actor must be listed for every such rule.
+    path_approvers: list[PathApprovers] = Field(default_factory=list)
+
+    @field_validator("path_approvers")
+    @classmethod
+    def _unique_paths(cls, value: list[PathApprovers]) -> list[PathApprovers]:
+        seen: set[str] = set()
+        for rule in value:
+            key = scope_paths.normalize(rule.path)
+            if key in seen:
+                raise ValueError(f"path_approvers: {rule.path!r} is listed more than once")
+            seen.add(key)
+        return value
 
     @field_validator("identities", mode="before")
     @classmethod
@@ -91,6 +157,14 @@ class DecisionPolicy(StrictModel):
             found.append("allow_agent_accept turned on")
         if self.verify_approvals and not new.verify_approvals:
             found.append("verify_approvals turned off")
+        new_rules = {scope_paths.normalize(rule.path): rule for rule in new.path_approvers}
+        for rule in self.path_approvers:
+            kept = new_rules.get(scope_paths.normalize(rule.path))
+            if kept is None:
+                found.append(f"path_approvers rule for {rule.path} removed")
+            elif set(kept.approvers) - set(rule.approvers):
+                found.append(f"path_approvers for {rule.path} widened by "
+                             + ", ".join(sorted(set(kept.approvers) - set(rule.approvers))))
         return found
 
     @classmethod
@@ -147,3 +221,14 @@ class DecisionPolicy(StrictModel):
             raise PolicyViolation(
                 f"Only the approvers listed in {CONFIG_FILENAME} may {action} decisions, "
                 f"and {actor.label()} is not acting for one of them")
+
+    def check_paths(self, action: str, actor: Actor, decision_paths: list[str]) -> None:
+        """Raise PolicyViolation unless "actor" is listed for every path_approvers rule the scope touches."""
+        if action not in _PATH_GOVERNED or not self.path_approvers or not decision_paths:
+            return
+        identifier = (actor.id if actor.kind == ActorKind.HUMAN.value else actor.on_behalf_of or "").lower()
+        for rule in self.path_approvers:
+            if identifier not in rule.approvers and any(_touches(rule.path, p) for p in decision_paths):
+                raise PolicyViolation(
+                    f"{identifier or actor.label()} is not listed under path_approvers for {rule.path} in "
+                    f"{CONFIG_FILENAME}, so cannot {action} a decision whose scope touches it")
