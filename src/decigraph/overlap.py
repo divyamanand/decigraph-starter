@@ -17,8 +17,10 @@ segment are nested) or when they share a component name (case-insensitive).
 """
 from __future__ import annotations
 
+import math
 import re
 from dataclasses import dataclass, field
+from functools import lru_cache
 from typing import Iterable
 
 from decigraph import paths as scope_paths
@@ -30,11 +32,18 @@ LIVE_STATUSES = ("accepted", "proposed")
 _WORD = re.compile(r"[a-z0-9]+")
 
 
+@lru_cache(maxsize=65536)
 def title_tokens(title: str) -> tuple[str, ...]:
     from decigraph import contradiction
     return tuple(_WORD.findall(contradiction.strip_title_prefix(title).lower()))
 
 
+@lru_cache(maxsize=65536)
+def _token_set(title: str) -> frozenset[str]:
+    return frozenset(title_tokens(title))
+
+
+@lru_cache(maxsize=65536)
 def normalise_title(title: str) -> str:
     """Case, whitespace and punctuation-insensitive form of a title."""
     return " ".join(title_tokens(title))
@@ -128,6 +137,73 @@ def lost_paths(old: Iterable[str], new: Iterable[str]) -> list[str]:
     return [pattern for pattern in old if not any(scope_paths.covers(candidate, pattern) for candidate in kept)]
 
 
+def _prefix_parts(pattern: str) -> list[str]:
+    """Literal leading segments of a scope pattern; a whole-repository pattern has none."""
+    wanted = scope_paths.normalize(pattern)
+    if wanted in scope_paths._WHOLE_REPOSITORY:
+        return []
+    return _literal_prefix(pattern)
+
+
+class OverlapIndex:
+    """Candidate lookup for ``find_overlaps`` over a fixed list of decisions (scales a bulk check from O(n^2) to O(n)).
+
+    The pool it returns is always a SUPERSET of what the exact checks would accept, and ``find_overlaps`` still
+    runs the exact checks on it, so results are identical to scanning everything:
+
+    * scope: two path patterns can overlap only when their literal leading folders are in a prefix relation
+      (one is the start of the other); a shared component name is a direct hit;
+    * titles: Jaccard >= t between sets A and B needs |A and B| >= ceil(t*|A|), so one of any
+      |A|-ceil(t*|A|)+1 tokens of A must be in B (pigeonhole): the rarest ones are looked up.
+    """
+
+    def __init__(self, decisions: Iterable[Decision]) -> None:
+        self.items: dict[str, Decision] = {}
+        self._superseded: list[Decision] = []
+        self._exact: dict[str, set[str]] = {}       # literal prefix -> ids whose pattern has exactly that prefix
+        self._under: dict[str, set[str]] = {}       # every prefix of a pattern's literal prefix -> ids
+        self._components: dict[str, set[str]] = {}
+        self._postings: dict[str, set[str]] = {}
+        for item in decisions:
+            if item.id in self.items:
+                continue
+            self.items[item.id] = item
+            if item.status == "superseded":
+                self._superseded.append(item)
+                continue
+            if item.status not in LIVE_STATUSES:
+                continue
+            for pattern in item.scope.paths:
+                parts = _prefix_parts(pattern)
+                self._exact.setdefault("/".join(parts), set()).add(item.id)
+                for depth in range(len(parts) + 1):
+                    self._under.setdefault("/".join(parts[:depth]), set()).add(item.id)
+            for component in item.scope.components:
+                self._components.setdefault(component.lower(), set()).add(item.id)
+            for token in _token_set(item.title):
+                self._postings.setdefault(token, set()).add(item.id)
+
+    def pool(self, paths: Iterable[str], components: Iterable[str], tokens: tuple[str, ...],
+             threshold: float) -> tuple[list[Decision], set[str]]:
+        """(decisions worth examining, ids among them whose scope might overlap)."""
+        ids: set[str] = set()
+        for pattern in paths:
+            parts = _prefix_parts(pattern)
+            for depth in range(len(parts) + 1):
+                ids |= self._exact.get("/".join(parts[:depth]), set())
+            ids |= self._under.get("/".join(parts), set())
+        for component in components:
+            ids |= self._components.get(component.lower(), set())
+        near = set(ids)
+        unique = set(tokens)
+        if unique:
+            need = max(1, math.ceil(threshold * len(unique) - 1e-9))
+            ranked = sorted(unique, key=lambda word: (len(self._postings.get(word, ())), word))
+            for word in ranked[:len(unique) - need + 1]:
+                ids |= self._postings.get(word, set())
+        return [self.items[i] for i in ids] + self._superseded, near
+
+
 @dataclass(frozen=True)
 class Overlap:
     decision: Decision
@@ -154,7 +230,7 @@ class OverlapReport:
 def find_overlaps(decisions: Iterable[Decision], scope_paths_: Iterable[str], title: str, *,
                   components: Iterable[str] = (), exclude_id: str | None = None,
                   threshold: float = NEAR_DUPLICATE_THRESHOLD, new: Decision | None = None,
-                  limit: int | None = None) -> OverlapReport:
+                  limit: int | None = None, index: "OverlapIndex | None" = None) -> OverlapReport:
     """Accepted and proposed decisions whose scope overlaps, and those whose title duplicates ``title``.
 
     Overlaps are listed accepted first, then proposed, each by id. Duplicates are exact first, then
@@ -164,9 +240,15 @@ def find_overlaps(decisions: Iterable[Decision], scope_paths_: Iterable[str], ti
     wording contradicts or repeats ``new`` first, then accepted before proposed, then by shared title
     words; ``limit`` caps the list (``total_overlaps`` keeps the uncapped count). Superseded decisions
     whose title ``new`` repeats are reported in ``superseded``.
+
+    ``index`` (an ``OverlapIndex`` built over the same ``decisions``) only narrows which decisions are examined; the
+    answer is the same as without it.
     """
     wanted_paths, wanted_components = list(scope_paths_), list(components)
     tokens, normal = title_tokens(title), normalise_title(title)
+    near: set[str] | None = None
+    if index is not None:
+        decisions, near = index.pool(wanted_paths, wanted_components, tokens, threshold)
     overlaps: list[Overlap] = []
     duplicates: list[Duplicate] = []
     superseded: list[Duplicate] = []
@@ -183,7 +265,8 @@ def find_overlaps(decisions: Iterable[Decision], scope_paths_: Iterable[str], ti
             continue
         if item.status not in LIVE_STATUSES:
             continue
-        reason = scopes_overlap(wanted_paths, wanted_components, item.scope.paths, item.scope.components)
+        reason = (scopes_overlap(wanted_paths, wanted_components, item.scope.paths, item.scope.components)
+                  if near is None or item.id in near else None)
         if reason:
             overlaps.append(Overlap(item, reason))
         if tokens:

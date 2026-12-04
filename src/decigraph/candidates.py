@@ -241,10 +241,11 @@ def heuristic_checker(to_check: list[Decision], accepted: list[Decision],
     findings: list[CandidateFinding] = []
     seen: set[frozenset[str]] = set()
     topics = _TopicIndex([item for item in accepted if item.status == "accepted"])
+    pool = overlap.OverlapIndex(accepted) if len(accepted) >= 30 else None     # bulk checks: not all-pairs
     # Newest first, so that a pair of two new decisions is reported from the newer one.
     for new in sorted(to_check, key=lambda item: (item.created_at, item.id), reverse=True):
         report = overlap.find_overlaps(accepted, new.scope.paths, new.title, components=new.scope.components,
-                                       exclude_id=new.id)
+                                       exclude_id=new.id, index=pool)
         duplicates = {found.decision.id: found for found in report.duplicates}
         text = _decision_text(new)
         overlapping = {found.decision.id for found in report.overlaps}

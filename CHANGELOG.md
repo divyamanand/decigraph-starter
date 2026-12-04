@@ -15,6 +15,17 @@ change is defined in [docs/semver-policy.md](docs/semver-policy.md).
   one-line hint from write commands in a clone without the driver; the driver leaves real conflict markers when it cannot
   merge and `verify`/`review` report `conflict_markers` (error) for any record still holding them; `log`/`show` list a
   merge's two events as one line; README and pm-guide document that GitHub's merge button cannot run the driver.
+- Bulk accept/approve and ADR import ergonomics (H50, H51). `decigraph accept|approve ID [ID ...]` and `--all-ready`,
+  `--query TEXT`, `--tag T`, `--from-import BATCH` sign off many proposals in one lock and one unit of work (one journal
+  event per decision; 700 accepts take a few seconds, was 3m25s serial). Each decision is judged on its own
+  (`approvers`, `path_approvers`, self-approval, repeat approval, state); skipped ones are reported with the reason and
+  never block the rest. People only. Import keeps a legacy status as a `legacy-status:<value>` tag (`list --tag
+  legacy-status:rejected`), bulk accept skips Rejected/Deprecated/Superseded legacy ADRs unless `--include-legacy`,
+  `supersedes` and `deciders` are accepted (supersedes becomes a journaled edge), and readable ids (`ADR-7`,
+  `adr-0007`) resolve everywhere through an `id:` tag, ambiguity reported. `decigraph import` reads Markdown ADRs
+  (MADR 2/3, Nygard / adr-tools; a file or a folder) into the same records. `triage waive` for 1,200 proposals and ~2,000
+  pairs takes about 3s (was ~20s): candidate checks use an index instead of all pairs, the journal is read once, files
+  are written in one bulk unit of work. It is still one edge file per pair.
 - Contradiction detection (H40): about 35 new lexicon categories and rule-based negation handling (TLS library, libc, argument parser, async runtime, tuner, markup, docs generator, error format, snapshot semantics, region, CI service, purpose clauses, "without", "remove retries", counts and schedules as numbers), ADR boilerplate ignored, three round-5 false positives fixed. On the author-written corpus (290 contradicting, 408 consistent pairs) 264 of 290 are flagged with 0 false positives; the one never-tuned batch scores 75%, so expect 50-75% on real decisions.
 - `decigraph commit [--final-message MSG] [--dry-run]` (H47): commits uncommitted journal events one commit per person
   (author set from the event's person via `GIT_AUTHOR_NAME`/`GIT_AUTHOR_EMAIL`, committer stays you), refusing when a
