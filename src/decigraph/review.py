@@ -10,7 +10,8 @@ import json
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from decigraph import gitio
+from decigraph import gitio, verify
+from decigraph.integrity import content_hash
 from decigraph.diagnose import unreadable_reason
 from decigraph import paths as scope_paths
 from decigraph.graph.merge import MergeAnalyzer
@@ -39,6 +40,12 @@ class State:
     events: list[JournalEvent] = field(default_factory=list)
     unreadable: list[str] = field(default_factory=list)
     unreadable_reasons: dict[str, str] = field(default_factory=dict)
+    # Canonical content hashes of the record files as read: decision id and event id -> hash.
+    decision_hashes: dict[str, str] = field(default_factory=dict)
+    event_hashes: dict[str, str] = field(default_factory=dict)
+
+    def hashed_events(self) -> list[verify.HashedEvent]:
+        return [verify.HashedEvent(event, self.event_hashes[event.event_id]) for event in self.events]
 
 
 @dataclass(frozen=True)
@@ -103,13 +110,16 @@ def _absorb(state: State, kind: str, shown_path: str, text: str) -> None:
             if decision.id != stem:
                 raise ValueError("file name does not match the decision ID")
             state.decisions[decision.id] = decision
+            state.decision_hashes[decision.id] = content_hash(text)
         elif kind == "edge":
             edge = Edge.model_validate(json.loads(text))
             if edge.edge_id != stem:
                 raise ValueError("file name does not match the edge ID")
             state.edges[edge.edge_id] = edge
         else:
-            state.events.append(JournalEvent.model_validate(json.loads(text)))
+            event = JournalEvent.model_validate(json.loads(text))
+            state.events.append(event)
+            state.event_hashes[event.event_id] = content_hash(text)
     except Exception:
         state.unreadable.append(shown_path)
         state.unreadable_reasons[shown_path] = unreadable_reason(text, kind)
@@ -341,6 +351,26 @@ def _pair_key(finding_ids: tuple[str, ...]) -> tuple[str, ...]:
     return tuple(sorted(finding_ids))
 
 
+def _record_findings(identifier: str, decision: Decision, previous: Decision | None,
+                     new_events: list[verify.HashedEvent], current_hash: str | None, directory: str) -> list[Finding]:
+    """A decision file changed in this review: the newest new event that wrote it must vouch for these exact bytes."""
+    path = f"{directory}/decisions/{identifier}.md"
+    status = verify.check_record(new_events, identifier, current_hash)
+    if status == "unjournaled":
+        strict = decision.status == "accepted" or (previous is not None and previous.status == "accepted")
+        return [Finding(
+            "unjournaled_change", "error" if strict else "warning",
+            f"'{decision.title}' was changed without a journal entry, so there is no record of who did it. "
+            "Change decisions through decigraph, not by editing the files.", (identifier,), path)]
+    if status == "mismatch":
+        return [Finding(
+            "hash_mismatch", "error",
+            f"'{decision.title}' does not match the journal: the file differs from what the newest journal event "
+            "recorded for it, so it was edited by hand or the event was written by hand. "
+            "Change decisions through decigraph, not by editing the files.", (identifier,), path)]
+    return []
+
+
 def review(root: str | Path, base: str, head: str | None = None, *, directory: str = ".decisions") -> ReviewReport:
     """Compare the decision graph at "base" with "head" (the working tree when head is None)."""
     root = Path(root)
@@ -372,8 +402,7 @@ def review(root: str | Path, base: str, head: str | None = None, *, directory: s
     # Who made each change: the newest journal event added by this change.
     old_event_ids = {event.event_id for event in before.events}
     new_events = [event for event in after.events if event.event_id not in old_event_ids]
-    journaled = {(change.record_id, change.after_revision)
-                 for event in new_events for change in event.changes if change.kind == "decision"}
+    new_hashed = [item for item in after.hashed_events() if item.event.event_id not in old_event_ids]
 
     def last_actor(decision_id: str) -> str:
         for event in reversed(new_events):
@@ -397,12 +426,13 @@ def review(root: str | Path, base: str, head: str | None = None, *, directory: s
         else:
             continue
         touched.add(identifier)
-        if (identifier, decision.revision) not in journaled:
-            report.findings.append(Finding(
-                "unjournaled_change", "warning",
-                f"'{decision.title}' was changed without a journal entry, so there is no record of who did it. "
-                "Change decisions through decigraph, not by editing the files.",
-                (identifier,), f"{directory}/decisions/{identifier}.md"))
+    for identifier in sorted(after.decisions):
+        previous_hash = before.decision_hashes.get(identifier)
+        if previous_hash == after.decision_hashes.get(identifier):
+            continue
+        report.findings.extend(_record_findings(
+            identifier, after.decisions[identifier], before.decisions.get(identifier), new_hashed,
+            after.decision_hashes.get(identifier), directory))
     for identifier, decision in before.decisions.items():
         if identifier not in after.decisions:
             report.changes.append(DecisionChange(decision, "removed", decision.status, None, "unknown"))

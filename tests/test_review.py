@@ -110,7 +110,7 @@ def test_hand_edits_deletions_and_conflict_markers_are_reported(project):
     pg_file.write_text(pg_file.read_text(encoding="utf-8").replace("title: Use PostgreSQL", "title: Use Postgres 17"), encoding="utf-8")
     service.decisions.path_for(rest.id).unlink()
     report = review.review(repo, "main")
-    assert codes(report, "warning") == ["decision_removed", "unjournaled_change"]
+    assert codes(report, "warning") == ["decision_removed"] and codes(report, "error") == ["unjournaled_change"]
     assert {c.change for c in report.changes} == {"changed", "removed"}
     assert next(f for f in report.findings if f.code == "unjournaled_change").path.endswith(pg.id + ".md")
 
