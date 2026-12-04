@@ -50,7 +50,10 @@ ABSOLUTE_TYPO_CHARS = 3
 _WORD = re.compile(r"[A-Za-z0-9_']+|[^\sA-Za-z0-9_']")
 # H42: words that carry no decision content; adding or removing them (or changing case, punctuation, whitespace)
 # is typo-class.
-_STOPWORDS = frozenset({"the", "a", "an", "is", "are", "was", "were", "be", "been", "of"})
+# H54: prepositions and conjunctions count too (in, on, at, to, for, with, by, from, and, or, but, as, that, this, it).
+_STOPWORDS = frozenset({"the", "a", "an", "is", "are", "was", "were", "be", "been", "of",
+                        "in", "on", "at", "to", "for", "with", "by", "from", "and", "or", "but", "as",
+                        "that", "this", "it"})
 _CORE = re.compile(r"[A-Za-z0-9_']+")
 _NEGATIONS = frozenset({"not", "no", "never", "without", "cannot", "dont", "doesnt", "wont", "isnt", "arent",
                         "nor", "neither", "none", "nothing", "nobody", "forbid", "forbidden", "disallow"})

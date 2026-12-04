@@ -24,13 +24,17 @@ def _pool(policy: DecisionPolicy, listed: list[str]) -> set[str]:
     return members
 
 
-def _shortfall(policy: DecisionPolicy, members: set[str]) -> str | None:
-    """Why "members" cannot reach the quorum, or None when they can."""
+def _shortfall(policy: DecisionPolicy, members: set[str], *, exact_is_ok: bool = False) -> str | None:
+    """Why "members" cannot reach the quorum, or None when they can.
+
+    ``exact_is_ok``: a pool of exactly ``required_approvals`` people is enough for a decision proposed by someone
+    outside it (H54); it only fails for decisions a member proposed, which ``decision_problems`` reports.
+    """
     need = policy.required_approvals
     if len(members) < need:
         return (f"{len(members)} eligible approver{'s' * (len(members) != 1)} but {need} approval"
                 f"{'s' * (need != 1)} required")
-    if not policy.allow_self_approval and len(members) == need:
+    if not policy.allow_self_approval and len(members) == need and not exact_is_ok:
         return (f"exactly {need} eligible approver{'s' * (need != 1)} and allow_self_approval is false, so a "
                 "decision proposed by one of them can never gather enough approvals")
     return None
@@ -44,7 +48,7 @@ def policy_problems(policy: DecisionPolicy) -> list[str]:
         if why:
             found.append(f"quorum_unreachable: approvers lists {why}. " + FIX.format(where="approvers"))
     for rule in policy.path_approvers:
-        why = _shortfall(policy, _pool(policy, rule.approvers))
+        why = _shortfall(policy, _pool(policy, rule.approvers), exact_is_ok=True)
         if why:
             found.append(f"quorum_unreachable: the path_approvers rule for {rule.path} has {why}. "
                          + FIX.format(where=f"the approvers of {rule.path}"))
@@ -55,8 +59,23 @@ def policy_problems(policy: DecisionPolicy) -> list[str]:
     return found
 
 
+def _proposer(decision: Decision) -> str:
+    """The person the proposal is attributed to (the person an agent acts for), lower case."""
+    principal = (decision.proposed_for or "").strip().lower()
+    if principal:
+        return principal.partition(":")[2] if principal.startswith(("human:", "agent:")) else principal
+    label = (decision.proposed_by or "").strip().lower()
+    return label[len("human:"):] if label.startswith("human:") else label
+
+
 def decision_problems(policy: DecisionPolicy, decisions: list[Decision]) -> list[tuple[Decision, str]]:
-    """Decisions (proposed or accepted) whose scope touches several rules that share too few approvers."""
+    """Decisions that are actually stuck.
+
+    * proposed or accepted decisions whose scope touches several rules that share too few approvers;
+    * proposed decisions that a member of an exactly-big-enough pool proposed (``allow_self_approval: false``): the
+      other members are too few for the quorum. Decisions proposed by anyone else are fine, so a two-person path rule
+      with ``required_approvals: 2`` is only a problem for what its own two people propose.
+    """
     found: list[tuple[Decision, str]] = []
     if not policy.path_approvers:
         return found
@@ -64,15 +83,26 @@ def decision_problems(policy: DecisionPolicy, decisions: list[Decision]) -> list
         if decision.status not in ("proposed", "accepted"):
             continue
         lists = policy.required_lists(decision.scope)
-        if len(lists) < 2:
-            continue                      # a single rule is covered by policy_problems
+        if not lists:
+            continue
         common = _pool(policy, lists[0][1])
         for _, entries in lists[1:]:
             common &= {entry.strip().lower() for entry in entries}
-        why = _shortfall(policy, common)
-        if why:
-            rules = ", ".join(label for label, _ in lists)
+        rules = ", ".join(label for label, _ in lists)
+        if len(lists) >= 2:
+            why = _shortfall(policy, common, exact_is_ok=True)
+            if why:
+                found.append((decision, (
+                    f"'{decision.title}' touches the rules for {rules}, which share {why}, so nobody can decide on it. "
+                    "Narrow its scope to one area, or " + FIX.format(where="the rules involved").replace("Add", "add", 1))))
+                continue
+        if (decision.status == "proposed" and not policy.allow_self_approval
+                and len(common) == policy.required_approvals and _proposer(decision) in common):
+            members = ", ".join(sorted(common))
             found.append((decision, (
-                f"'{decision.title}' touches the rules for {rules}, which share {why}, so nobody can decide on it. "
-                "Narrow its scope to one area, or " + FIX.format(where="the rules involved").replace("Add", "add", 1))))
+                f"'{decision.title}' was proposed by {_proposer(decision)}, one of the only {len(common)} people who may "
+                f"decide on {rules} ({members}), and allow_self_approval is false, so it can never gather "
+                f"{policy.required_approvals} approvals. Who can still propose such a decision: anyone other than "
+                f"{members} (another team member, or an agent acting for someone else), then {members} approve it. Or "
+                + FIX.format(where="the rules involved").replace("Add", "add", 1))))
     return found

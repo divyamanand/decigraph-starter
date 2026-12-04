@@ -1,4 +1,4 @@
-"""`decigraph doctor`: an informational look at how much of the gate is switched on. Never fails."""
+"""`decigraph doctor`: an informational look at how much of the gate is switched on. Fails only with --strict."""
 from __future__ import annotations
 
 import json
@@ -180,6 +180,26 @@ def inspect(root: Path, verify_approvals: bool, policy=None, decisions=None) -> 
     }
 
 
+def strict_failures(data: dict) -> list[str]:
+    """H55: the machine-checkable rollout items that are missing (empty when the repository is ready).
+
+    ``doctor --strict`` exits non-zero when this is not empty; plain ``doctor`` ignores it.
+    """
+    missing = []
+    if not data.get("verify_approvals"):
+        missing.append("verify_approvals is off: approvals are not checked against GitHub reviews "
+                       "(set verify_approvals: true and map identities in .decisions/config.yaml)")
+    if not (data.get("signing") or {}).get("require_signed_commits"):
+        missing.append("require_signed_commits is off: commit authorship is advisory "
+                       "(set require_signed_commits: true and signing_keys; see docs/ci-signing.md)")
+    if data.get("codeowners") != "present":
+        missing.append("CODEOWNERS does not cover .decisions/: add '/.decisions/ @your-org/decision-owners' to "
+                       ".github/CODEOWNERS and require Code Owner review in branch protection")
+    if data.get("merge_driver") != "installed":
+        missing.append("the Git merge driver is not installed in this clone: run `decigraph doctor --fix`")
+    return missing
+
+
 def to_text(data: dict) -> str:
     lines = [
         f"CODEOWNERS covers .decisions/: {data['codeowners']}"
@@ -202,4 +222,9 @@ def to_text(data: dict) -> str:
         lines += ["", "Warnings:"] + [f"  - {warning}" for warning in data["warnings"]]
     if data["codeowners"] == "absent":
         lines += ["", CODEOWNERS_ADVICE]
+    if data.get("strict") is not None:
+        failures = data.get("strict_failures") or []
+        lines += ["", "Strict check: " + ("ready (all machine-checkable rollout items are in place)" if not failures
+                                           else f"NOT ready, {len(failures)} item(s) missing:")]
+        lines += [f"  - {item}" for item in failures]
     return "\n".join(lines)

@@ -94,7 +94,7 @@ def plan(root: str | Path, directory: str = ".decisions", *, acknowledge: bool =
                 and note.get("result") == current and len(_note_parents(note, leaves)) >= 2:
             parents = tuple((hash_, leaf_events[hash_]) for hash_ in _note_parents(note, leaves))
             items.append(RepairItem(decision_id, title, "merge",
-                                    "the Git merge driver combined the implementation records of both branches; "
+                                    f"the Git merge driver combined the {_combined_text(note)} of both branches; "
                                     "record the merge in the journal",
                                     kept_status=decision.status, current_hash=current, revision=decision.revision,
                                     parents=parents))
@@ -112,6 +112,12 @@ def plan(root: str | Path, directory: str = ".decisions", *, acknowledge: bool =
                                     dropped_refs=tuple(verify.dropped_ref(item) for item in
                                                        verify.dropped_changes(group, decision_id, current))))
     return items
+
+
+def _combined_text(note: dict) -> str:
+    """What the driver merged, from its note ("approvals", "implementation records", or both)."""
+    kinds = [kind for kind in note.get("combined") or () if kind in ("approvals", "implementation records")]
+    return " and ".join(kinds) if kinds else "changes"
 
 
 def _note_parents(note: dict, leaves: dict) -> list[str]:

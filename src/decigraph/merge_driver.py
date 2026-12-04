@@ -139,6 +139,20 @@ def merge_decisions(ours: str, theirs: str, base: str | None = None, required: i
     return render_markdown(bumped)
 
 
+def combined_kinds(ours: str, theirs: str) -> list[str]:
+    """What a decision merge combined: "approvals" and/or "implementation records" (for the repair message)."""
+    try:
+        left, right = parse_markdown(ours), parse_markdown(theirs)
+    except Exception:
+        return []
+    kinds = []
+    if any(getattr(left, name) != getattr(right, name) for name in _APPROVAL_FIELDS):
+        kinds.append("approvals")
+    if left.implementation != right.implementation:
+        kinds.append("implementation records")
+    return kinds
+
+
 def merge_text(path: str, ours: str, theirs: str, base: str | None = None, required: int | None = None) -> str | None:
     name = path.replace("\\", "/")
     if "/graph/edges/" in "/" + name and name.endswith(".json"):
@@ -162,7 +176,8 @@ def run(base_file: str, ours_file: str, theirs_file: str, path: str, cwd: Path |
         return 1
     Path(ours_file).write_text(merged, encoding="utf-8", newline="\n")
     if merged != ours and merged != theirs and is_decision:
-        _leave_note(Path(path), content_hash(merged), [content_hash(ours), content_hash(theirs)], cwd)
+        _leave_note(Path(path), content_hash(merged), [content_hash(ours), content_hash(theirs)], cwd,
+                    combined_kinds(ours, theirs))
     return 0
 
 
@@ -174,7 +189,7 @@ def _required_approvals(path: str, cwd: Path | None) -> int | None:
         return None
 
 
-def _leave_note(path: Path, result: str, parents: list[str], cwd: Path | None) -> None:
+def _leave_note(path: Path, result: str, parents: list[str], cwd: Path | None, combined: list[str] | None = None) -> None:
     """Local (git-ignored) evidence for ``decigraph repair``: which file versions this result was merged from.
 
     Merging a third branch into a merge nobody has repaired yet extends the earlier note: the parents are the
@@ -191,8 +206,9 @@ def _leave_note(path: Path, result: str, parents: list[str], cwd: Path | None) -
             else:
                 flattened.add(parent)
         stages = [parent for parent in parents if earlier.get("result") == parent and earlier.get("parents")]
+        kinds = sorted({*(combined or ()), *(earlier.get("combined") or ())}) if stages or combined else []
         (base_dir / NOTES_DIR / f"{path.stem}.json").write_text(
-            json.dumps({"result": result, "parents": sorted(flattened),
+            json.dumps({"result": result, "parents": sorted(flattened), "combined": kinds,
                         "earlier": sorted({*stages, *(earlier.get("earlier") or ())} if stages else ())},
                        indent=2) + "\n", encoding="utf-8")
     except OSError:

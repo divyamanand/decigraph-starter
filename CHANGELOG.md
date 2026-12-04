@@ -8,6 +8,27 @@ change is defined in [docs/semver-policy.md](docs/semver-policy.md).
 
 ## [Unreleased]
 
+### Changed (H54, AB7)
+- CI detection: `decigraph review` counts as CI when any of `CI`, `GITHUB_ACTIONS`, `GITLAB_CI`, `BUILDKITE`, `CIRCLECI`,
+  `JENKINS_URL`, `TF_BUILD` is set; without pull-request information `verification_skipped` is then an error on any CI
+  system (it was only GITHUB_ACTIONS). Outside CI the run stays a local preflight; `--local` now really forces it.
+- `decigraph link A supersedes B` is allowed for a PROPOSED replacement onto an ACCEPTED decision (records the intent; review
+  asks no triage for the pair). Accepting the replacement prints `decigraph supersede B --with A`, which retires B.
+- `decigraph init` writes `approvers`, `allow_self_approval` and `candidate_check` commented out (same behaviour), so adding
+  them later no longer makes a duplicate key.
+- `correct` also ignores added or removed in/on/at/to/for/with/by/from/and/or/but/as/that/this/it.
+- `quorum_unreachable` for a path rule with exactly `required_approvals` approvers (and `allow_self_approval: false`) now warns
+  only for proposed decisions one of those people proposed, and names who can still propose.
+- `accepted_scope_overlap` info lines collapse beyond 10 per folder ("and N more"); `approvers_empty` is "Introduced here:
+  no" when the base has the same config.
+- Messages: `repair` names what the merge combined (approvals, implementation records, or both) and prints no "Recorded 0"
+  after a refusal; the case-mismatch error names the full tracked path; a missing `--reason` is `--reason "why" is
+  required`; the triage text says the pair blocks the merge (no "ignore this"); an unparsable accepted decision file is
+  reported as unreadable with the parse error (code `decision_removed`), not "deleted"; `chain_forked` shows once per
+  decision and says how to settle it; a no-op `link` says who made the link and whether it counts.
+- Docs: pm-guide `correct` example is a true typo (tested by running it), scope laundering documented as undetected (claim
+  `scope-laundering`), supersede-through-review flow.
+
 ### Added
 - Contradiction detection (H40): about 35 new lexicon categories and rule-based negation handling (TLS library, libc, argument parser, async runtime, tuner, markup, docs generator, error format, snapshot semantics, region, CI service, purpose clauses, "without", "remove retries", counts and schedules as numbers), ADR boilerplate ignored, three round-5 false positives fixed. On the author-written corpus (290 contradicting, 408 consistent pairs) 264 of 290 are flagged with 0 false positives; the one never-tuned batch scores 75%, so expect 50-75% on real decisions.
 - `decigraph commit [--final-message MSG] [--dry-run]` (H47): commits uncommitted journal events one commit per person

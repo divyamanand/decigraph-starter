@@ -72,7 +72,8 @@ def git(root, *args, author=None):
 def git_repo(tmp_path, monkeypatch):
     """An empty Git repository owned by Asha, with no agent or identity overrides in the environment."""
     for name in ("DECIGRAPH_ACTOR", "DECIGRAPH_ACTOR_NAME", "DECIGRAPH_AGENT", "DECIGRAPH_ROOT",
-                 "CLAUDE_PROJECT_DIR", "CLAUDECODE", "CURSOR_AGENT", "GITHUB_STEP_SUMMARY"):
+                 "CLAUDE_PROJECT_DIR", "CLAUDECODE", "CURSOR_AGENT", "GITHUB_STEP_SUMMARY",
+                 "CI", "GITHUB_ACTIONS", "GITLAB_CI", "BUILDKITE", "CIRCLECI", "JENKINS_URL", "TF_BUILD"):
         monkeypatch.delenv(name, raising=False)
     git(tmp_path, "init", "-q", "-b", "main")
     git(tmp_path, "config", "user.email", "asha@example.com")

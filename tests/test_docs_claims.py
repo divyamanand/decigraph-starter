@@ -504,7 +504,19 @@ def path_case_escape(repo):
     return observe(repo)
 
 
+def scope_laundering(repo):
+    """A payments decision scoped only to docs/ is never judged by the services/payments path rule."""
+    rules = "path_approvers:\n  - path: services/payments/**\n    approvers: [cara@example.com]\n"
+    service, _, _ = start(repo, config=rules)
+    laundered = service.propose(Decision(title="Retry card charges three times with backoff", summary="Payments retries",
+                                         scope=Scope(paths=["docs/"])), actor=ASHA).decisions[0]
+    service.accept(laundered.id, actor=ASHA)
+    commit(repo)
+    return observe(repo)
+
+
 SCENARIOS = {
+    "scope-laundering": scope_laundering,
     "correct-wording-only": correct_wording_only,
     "triage-bulk-waiver": triage_bulk_waiver,
     "hand-edit": hand_edit,
