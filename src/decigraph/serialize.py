@@ -17,6 +17,7 @@ def brief(decision: Decision) -> dict[str, Any]:
         "short_id": decision.short_id,
         "title": decision.title,
         "status": decision.status,
+        "revision": decision.revision,
         "summary": decision.summary,
         "paths": list(decision.scope.paths),
         "components": list(decision.scope.components),
