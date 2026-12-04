@@ -242,8 +242,42 @@ def _parse_policy(text: str | None) -> DecisionPolicy | None:
         return None
 
 
-def _policy_findings(root: Path, base_commit: str, head: str | None, directory: str) -> tuple[DecisionPolicy, list[Finding]]:
-    """The policy to judge this change by (the base's), plus findings about changes to the policy itself."""
+ONBOARDING_HELP = (
+    "To add an approver or an identity: open a pull request that changes only the policy, and have a CODEOWNER of "
+    f"{CONFIG_FILENAME} approve it on the platform (run the check with --github-repo, --pr and a token). "
+    "To make that possible first, turn verify_approvals on in an earlier change (tightening is always allowed)."
+)
+
+
+def _owner_approval(root: Path, base_commit: str, directory: str, platform) -> str | None:
+    """The login of a CODEOWNER of the policy file who currently approves the pull request, or None.
+
+    Fails closed: no platform, no CODEOWNERS entry, a team owner (cannot be expanded) or a platform error all give None.
+    """
+    if platform is None:
+        return None
+    from decigraph import approvals_check
+    from decigraph.platform_github import PlatformError, fetch_approvers
+    owners = approvals_check.codeowners_at(root, base_commit)
+    if owners.status != "present":
+        return None
+    listed = {owner.lower() for owner in owners.owners_for(f"{directory}/{CONFIG_FILENAME}")}
+    try:
+        report = fetch_approvers(platform.repo, platform.pr_number, platform.token, platform.head_sha,
+                                 api_url=platform.api_url)
+    except PlatformError:
+        return None
+    return next((login for login in report.approvers if f"@{login}".lower() in listed), None)
+
+
+def _policy_findings(root: Path, base_commit: str, head: str | None, directory: str,
+                     platform=None) -> tuple[DecisionPolicy, list[Finding]]:
+    """The policy to judge this change by (the base's), plus findings about changes to the policy itself.
+
+    Tightening is info. Hard loosenings are errors. Widenings that are normal onboarding (more approvers, more
+    identities, aliases, trusted committers) are errors or warnings until a CODEOWNER of the policy file verifiably
+    approves the pull request; then they are info.
+    """
     path = f"{directory}/{CONFIG_FILENAME}"
     base_text = _config_text(root, base_commit, directory)
     head_text = _config_text(root, head, directory)
@@ -263,19 +297,38 @@ def _policy_findings(root: Path, base_commit: str, head: str | None, directory: 
     if head_policy is None:
         return base_policy, findings
     weaker = base_policy.weakened_by(head_policy)
-    if weaker:
+    hard = base_policy.hard_weakenings(head_policy)
+    onboarding = base_policy.onboarding_changes(head_policy)
+    old, new = base_policy.model_dump(), head_policy.model_dump()
+    changed = sorted(key for key in old if old[key] != new[key])
+    if hard:
         findings.append(Finding(
             "policy_weakened", "error",
             f"This change weakens the approval rules in {path}: " + "; ".join(weaker)
             + ". It was reviewed against the base branch's rules. Weaken them in a separate, "
               "reviewed change that does not also record decisions.", path=path))
-    else:
-        old, new = base_policy.model_dump(), head_policy.model_dump()
-        changed = sorted(key for key in old if old[key] != new[key])
-        if changed:
-            findings.append(Finding("policy_changed", "warning",
-                                    f"{path} changed ({', '.join(changed)}); the new rules apply once this is merged.",
-                                    path=path))
+    elif onboarding:
+        approver = _owner_approval(root, base_commit, directory, platform)
+        if approver is not None:
+            findings.append(Finding(
+                "policy_change_approved", "info",
+                f"{path} was widened ({'; '.join(onboarding)}) and CODEOWNER @{approver} approved this pull request.",
+                path=path))
+        elif weaker:
+            findings.append(Finding(
+                "policy_weakened", "error",
+                f"This change widens who may decide in {path}: " + "; ".join(weaker)
+                + ". It was reviewed against the base branch's rules and no CODEOWNER approval was verified. "
+                + ONBOARDING_HELP, path=path))
+        else:
+            findings.append(Finding(
+                "policy_changed", "warning",
+                f"{path} changed ({', '.join(changed)}): " + "; ".join(onboarding)
+                + ". A CODEOWNER of the policy file should approve it. " + ONBOARDING_HELP, path=path))
+    elif changed:
+        findings.append(Finding(
+            "policy_strengthened", "info",
+            f"{path} changed ({', '.join(changed)}); the stricter rules apply once this is merged.", path=path))
     return base_policy, findings
 
 
@@ -456,7 +509,7 @@ def review(root: str | Path, base: str, head: str | None = None, *, directory: s
                 return event.actor.display()
         return "unknown"
 
-    policy, policy_findings = _policy_findings(root, base_commit, head, directory)
+    policy, policy_findings = _policy_findings(root, base_commit, head, directory, platform)
     report.findings.extend(policy_findings)
     report.findings.extend(_journal_findings(root, base_commit, head, directory))
     for issue in verify.check_chain(before.hashed_events(), new_hashed):
