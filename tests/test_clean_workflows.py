@@ -32,9 +32,12 @@ def new_id(out):
     return re.search(r"dec_[0-9a-f]{8}", out).group(0)
 
 
-def commit(repo, message):
+def commit(repo, message, author=None):
     git(repo, "add", "-A")
-    git(repo, "commit", "-q", "--allow-empty", "-m", message)
+    git(repo, "commit", "-q", "--allow-empty", "-m", message, author=author)
+
+
+BEN_GIT = ("Ben Okoro", "ben@example.com")     # events by Ben must be committed by Ben (A7)
 
 
 def build_feature_branch(cli):
@@ -50,7 +53,9 @@ def build_feature_branch(cli):
     one = new_id(cli("propose", "--title", "Use REST", "--summary", "S", "--path", "src/api"))
     two = new_id(cli("propose", "--title", "Use queues", "--summary", "S", "--path", "src/jobs"))
     cli("amend", one, "--summary", "Public APIs use REST")
+    commit(repo, "asha")
     cli("approve", one, env=BEN)
+    commit(repo, "ben approves", author=BEN_GIT)
     cli("accept", two)
     cli("amend", base, "--add-path", "src/store")
     cli("comment", one, "-m", "a note")
@@ -68,8 +73,9 @@ def build_feature_branch(cli):
     bot2 = new_id(cli("propose", "--title", "Retry on 503", "--summary", "S", env=AGENT))
     cli("amend", bot2, "--summary", "Retry with backoff", env=AGENT)
     cli("comment", bot2, "-m", "agent note", env=AGENT)
+    commit(repo, "asha again")
     cli("confirm", bot, env=BEN)
-    commit(repo, "feature")
+    commit(repo, "ben confirms", author=BEN_GIT)
     return repo
 
 

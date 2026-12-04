@@ -260,3 +260,29 @@ def test_cli_repo_without_pr_is_a_usage_error(git_repo, monkeypatch, capsys):
     monkeypatch.chdir(git_repo)
     assert main(["review", "--base", "main", "--github-repo", "o/r"]) == 1
     assert "--pr" in capsys.readouterr().err
+
+
+def test_self_approval_is_reported_once_keeping_the_specific_finding():
+    from decigraph.approvals_check import dedupe_self_approval
+    from decigraph.review import Finding
+    findings = [
+        Finding("policy_violation", "error", "'T': Asha Rao approved their own proposal (rules ...)", ("dec_1",)),
+        Finding("policy_violation", "error", "'T': accepted with 0 of 2 approvals the project requires", ("dec_1",)),
+        Finding("self_approval", "error", "'T': asha@example.com approved their own proposal", ("dec_1",)),
+        Finding("policy_violation", "error", "'U': Ben approved their own proposal (rules ...)", ("dec_2",)),
+    ]
+    kept = [(f.code, f.decision_ids) for f in dedupe_self_approval(findings)]
+    assert kept == [("policy_violation", ("dec_1",)), ("self_approval", ("dec_1",)), ("policy_violation", ("dec_2",))]
+    assert "own proposal" not in dedupe_self_approval(findings)[0].message
+
+
+def test_review_reports_one_self_approval_not_two(git_repo, stub):
+    start(git_repo, config(self_approval="false"))
+    write_config(git_repo, config(self_approval="true"))      # forge: relax while acting
+    accepted_by(git_repo, ASHA, proposer=ASHA)
+    write_config(git_repo, config(self_approval="false"))
+    commit(git_repo, "restore")
+    report = check(git_repo, stub, [gh_review("asha-gh", "APPROVED")])
+    own = [f for f in report.findings if f.code == "self_approval"
+           or (f.code == "policy_violation" and "own proposal" in f.message)]
+    assert [f.code for f in own] == ["self_approval"]

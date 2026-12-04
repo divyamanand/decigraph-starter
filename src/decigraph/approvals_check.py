@@ -170,3 +170,17 @@ def verify_change(root: str | Path, base_commit: str, policy: DecisionPolicy, ne
     findings = check_approvals(claims, policy, report, codeowners_at(root, base_commit),
                                prior_approvals=prior, newly_accepted=newly_accepted, directory=directory)
     return findings
+
+
+def dedupe_self_approval(findings: list[Finding]) -> list[Finding]:
+    """Report a self-approval once: drop the generic policy_violation when ``self_approval`` names the decision.
+
+    The policy check (A10) and this module both notice a proposer approving their own proposal. The
+    ``self_approval`` finding is the more specific one (it says a platform approval does not change it), so it
+    stays. Other policy violations on the same decision (quorum, role) are kept.
+    """
+    flagged = {decision_id for finding in findings if finding.code == "self_approval"
+               for decision_id in finding.decision_ids}
+    return [finding for finding in findings
+            if not (finding.code == "policy_violation" and "approved their own proposal" in finding.message
+                    and flagged.intersection(finding.decision_ids))]
