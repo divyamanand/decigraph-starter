@@ -25,6 +25,25 @@ change is defined in [docs/semver-policy.md](docs/semver-policy.md).
   report `unjournaled_edge`, `edge_hash_mismatch` and `edge_actor_mismatch` as errors, and such an edge never settles
   triage.
 
+### Fixed
+- Silent surfaces (H44, H45): `review` reports `decision_meta_file_changed` (error) when `.decisions/.gitignore` or
+  `.gitattributes` no longer holds the rules `decigraph init` writes; `verify` and `doctor` report ignore rules that
+  would hide journal, decision or edge files. A key written twice in `config.yaml` is a config error
+  (`policy_invalid`, "cannot be used"), no longer last-wins; `verify` now reports an unusable config instead of
+  silently using defaults. Editing the newest journal event of a decision in place is caught by `verify` on the clone
+  that wrote it (`journal_event_edited`, a local witness of event hashes; a fresh clone relies on review and
+  `anchor`). `path_approvers`, `component_paths` and component names match regardless of letter case, and `propose`
+  / `amend` refuse a scope path that differs only in case from a tracked path.
+- Review judged an old approve event against the decision's final scope, so widening the scope after a valid
+  approval turned the pull request permanently red (H46). An approval is now judged by the scope it saw; the widening
+  itself is a `rescope` judged against the wider scope, and approvals dropped by amending a proposal are not replayed.
+- Two commits of `config.yaml` in the same second no longer resolve to the older `required_approvals`.
+- `correct` refusals (not accepted, agent, not an approver, self-approval, missing reason) name the fix.
+- The local review comment starts with "Not checked here" when `verify_approvals` could not be checked.
+- docs/security-model.md says what real-key signing is tested (GnuPG) and what is not (SSH, web-flow); docs/pm-guide.md
+  corrected on CODEOWNER need under `verify_approvals`, the agent-accept default without `config.yaml`, batch accept
+  and the same-second `required_approvals` raise.
+
 ### Added
 - Born-accepted forgery (H23): `review` and `verify` now run the quorum cross-check that only `validate` used to run. A
   decision file written already `accepted` with forged approvals and a hand-edited propose event (correct hashes) is

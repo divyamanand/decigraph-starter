@@ -15,6 +15,33 @@ from decigraph.service.errors import InvalidConfig, PolicyViolation
 
 CONFIG_FILENAME = "config.yaml"
 
+
+class _StrictLoader(yaml.SafeLoader):
+    """SafeLoader that refuses a mapping key written twice (YAML itself lets the last one win silently)."""
+
+
+def _no_duplicate_keys(loader: yaml.SafeLoader, node: yaml.MappingNode, deep: bool = False):
+    seen: set = set()
+    for key_node, _ in node.value:
+        key = loader.construct_object(key_node, deep=True)
+        try:
+            if key in seen:
+                raise yaml.constructor.ConstructorError(
+                    None, None, f"duplicate key {key!r} (a key may appear once; the last one would silently win)",
+                    key_node.start_mark)
+            seen.add(key)
+        except TypeError:
+            pass
+    return yaml.SafeLoader.construct_mapping(loader, node, deep)
+
+
+_StrictLoader.add_constructor(yaml.resolver.BaseResolver.DEFAULT_MAPPING_TAG, _no_duplicate_keys)
+
+
+def load_yaml(text: str):
+    """yaml.safe_load that raises on duplicate keys (they are a config error, never last-wins)."""
+    return yaml.load(text, Loader=_StrictLoader)  # noqa: S506 - a SafeLoader subclass
+
 # GitHub logins: 1-39 letters, digits or single hyphens, not starting or ending with a hyphen.
 _GITHUB_LOGIN = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9]|-(?=[A-Za-z0-9])){0,38}$")
 _EMAIL = re.compile(r"^[^@\s]+@[^@\s]+$")
@@ -69,7 +96,7 @@ def union_scope(first: Scope, second: Scope) -> Scope:
 
 def _touches(rule_path: str, pattern: str) -> bool:
     """Could a decision scoped to "pattern" govern files that the rule's path covers?"""
-    return scope_paths.may_overlap(rule_path, pattern)
+    return scope_paths.may_overlap(rule_path.lower(), pattern.lower())   # case-insensitive: macOS/Windows checkouts
 
 
 class DecisionPolicy(StrictModel):
@@ -224,7 +251,7 @@ class DecisionPolicy(StrictModel):
     def _unique_paths(cls, value: list[PathApprovers]) -> list[PathApprovers]:
         seen: set[str] = set()
         for rule in value:
-            key = scope_paths.normalize(rule.path)
+            key = scope_paths.normalize(rule.path).lower()
             if key in seen:
                 raise ValueError(f"path_approvers: {rule.path!r} is listed more than once")
             seen.add(key)
@@ -261,7 +288,7 @@ class DecisionPolicy(StrictModel):
     def parse(cls, text: str) -> "DecisionPolicy":
         """Settings from the text of a config.yaml; raises InvalidConfig when they cannot be used."""
         try:
-            payload = yaml.safe_load(text)
+            payload = load_yaml(text)
             if payload is None:
                 return cls()
             if not isinstance(payload, dict):
@@ -383,7 +410,7 @@ class DecisionPolicy(StrictModel):
         if not path.exists():
             return cls()
         try:
-            payload = yaml.safe_load(path.read_text(encoding="utf-8"))
+            payload = load_yaml(path.read_text(encoding="utf-8"))
             if payload is None:
                 return cls()
             if not isinstance(payload, dict):
@@ -413,7 +440,10 @@ class DecisionPolicy(StrictModel):
         if actor.kind == ActorKind.HUMAN.value:
             if not self.is_approver(actor):
                 raise PolicyViolation(
-                    f"{actor.id} is not listed under approvers in {CONFIG_FILENAME}, so cannot {verb} decisions")
+                    f"{actor.id} is not listed under approvers in {CONFIG_FILENAME}, so cannot {verb} decisions"
+                    + (f". Fix: ask one of the approvers to run it, or add {actor.id} to approvers in an onboarding "
+                       "pull request that a CODEOWNER approves (docs/pm-guide.md, 'When approvals are stuck')"
+                       if action == "correct" else ""))
             return
         if action in _HUMAN_ONLY:
             raise PolicyViolation(f"Only a human may {verb} an accepted decision; {actor.label()} is an agent"
@@ -421,7 +451,9 @@ class DecisionPolicy(StrictModel):
                                   f"Only a human may {verb} an accepted decision (conflicts_with links on accepted "
                                   f"decisions are protected); {actor.label()} is an agent"
                                   if action == "unlink_conflict" else
-                                  f"Only a human may {action} a decision; {actor.label()} is an agent")
+                                  f"Only a human may {action} a decision; {actor.label()} is an agent"
+                                  + (". Fix: ask a person listed under approvers to run `decigraph correct`"
+                                     if action == "correct" else ""))
         if not self.allow_agent_accept:
             raise PolicyViolation(f"Agents may not {action} decisions in this project (allow_agent_accept is false)")
         if self.required_approvals > 1:
@@ -432,11 +464,19 @@ class DecisionPolicy(StrictModel):
                 f"Only the approvers listed in {CONFIG_FILENAME} may {action} decisions, "
                 f"and {actor.label()} is not acting for one of them")
 
+    def _mapped(self, component: str) -> list[str]:
+        """The paths a component lives in; component names match regardless of letter case."""
+        found = self.component_paths.get(component)
+        if found is None:
+            wanted = component.lower()
+            found = next((places for name, places in self.component_paths.items() if name.lower() == wanted), None)
+        return list(found or [])
+
     def _placed(self, scope: Scope) -> list[str]:
         """The repository paths a scope can be placed at (its own paths plus those of its mapped components)."""
         locations = list(scope.paths)
         for component in scope.components:
-            locations.extend(self.component_paths.get(component) or [])
+            locations.extend(self._mapped(component))
         return locations
 
     def required_lists(self, scope: Scope) -> list[tuple[str, list[str]]]:
@@ -446,7 +486,7 @@ class DecisionPolicy(StrictModel):
         locations = list(scope.paths)
         unplaced = False
         for component in scope.components:
-            mapped = self.component_paths.get(component)
+            mapped = self._mapped(component)
             if mapped:
                 locations.extend(mapped)
             else:
@@ -482,7 +522,7 @@ class DecisionPolicy(StrictModel):
                         f"so only the lead approvers may {action} it. Fix: map the component under component_paths, "
                         f"scope the decision to a path, or add {who} to lead_approvers in an onboarding pull "
                         "request that a CODEOWNER approves (docs/pm-guide.md, 'When approvals are stuck')")
-                unmapped = [c for c in scope.components if not self.component_paths.get(c)]
+                unmapped = [c for c in scope.components if not self._mapped(c)]
                 if unmapped and not any(_touches(label, place) for place in self._placed(scope)):
                     # The rule is on the list only because the scope cannot be placed, not because it touches it.
                     raise PolicyViolation(

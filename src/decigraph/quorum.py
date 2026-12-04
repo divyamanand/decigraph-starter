@@ -114,6 +114,9 @@ def required_history(root: str | Path, directory: str = ".decisions", ref: str =
             versions.append((when if when.tzinfo else when.replace(tzinfo=timezone.utc), found))
     except gitio.GitError:
         versions = []
+    # `git log` lists newest first and commit dates have one-second precision: put equal dates oldest first so the
+    # newest version in a second wins (the stricter number is never skipped when two commits share a second).
+    versions.reverse()
     versions.sort(key=lambda item: item[0])
 
     def required_at(moment: datetime) -> int:
