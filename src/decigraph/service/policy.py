@@ -9,7 +9,7 @@ import yaml
 from pydantic import Field, StrictBool, StrictInt, StrictStr, ValidationError, field_validator
 
 from decigraph import paths as scope_paths
-from decigraph.schema import StrictModel
+from decigraph.schema import Scope, StrictModel
 from decigraph.service.actors import Actor, ActorKind
 from decigraph.service.errors import InvalidConfig, PolicyViolation
 
@@ -59,23 +59,17 @@ class PathApprovers(StrictModel):
         return result
 
 
-def _literal_head(pattern: str) -> str:
-    """The leading path segments of a pattern that contain no glob characters."""
-    head = []
-    for segment in scope_paths.normalize(pattern).split("/"):
-        if scope_paths.is_glob(segment):
-            break
-        head.append(segment)
-    return "/".join(head)
+def union_scope(first: Scope, second: Scope) -> Scope:
+    """A scope covering everything either scope covers (used to judge a re-scoping by both ends)."""
+    def merged(a: list[str], b: list[str]) -> list[str]:
+        return list(dict.fromkeys([*a, *b]))
+    return Scope(paths=merged(first.paths, second.paths), components=merged(first.components, second.components),
+                 tags=merged(first.tags, second.tags))
 
 
 def _touches(rule_path: str, pattern: str) -> bool:
     """Could a decision scoped to "pattern" govern files that the rule's path covers?"""
-    if scope_paths.covers(rule_path, pattern) or scope_paths.covers(pattern, rule_path):
-        return True
-    rule_head, scope_head = _literal_head(rule_path), _literal_head(pattern)
-    return ((bool(scope_head) and scope_paths.covers(rule_path, scope_head))
-            or (bool(rule_head) and scope_paths.covers(pattern, rule_head)))
+    return scope_paths.may_overlap(rule_path, pattern)
 
 
 class DecisionPolicy(StrictModel):
@@ -90,6 +84,34 @@ class DecisionPolicy(StrictModel):
     identities: dict[StrictStr, StrictStr] = Field(default_factory=dict)
     # To decide on a decision whose scope touches a rule's path, the actor must be listed for every such rule.
     path_approvers: list[PathApprovers] = Field(default_factory=list)
+    # Component name -> repository paths it lives in, so a decision scoped only by component is judged by the
+    # path rules of those paths.
+    component_paths: dict[StrictStr, list[StrictStr]] = Field(default_factory=dict)
+    # Who may decide on a decision whose scope cannot be placed under any path (tags only, or an unmapped
+    # component) while path_approvers are in force. Empty: the actor must be listed for every rule.
+    lead_approvers: list[StrictStr] = Field(default_factory=list)
+
+    @field_validator("component_paths")
+    @classmethod
+    def _check_component_paths(cls, value: dict[str, list[str]]) -> dict[str, list[str]]:
+        for component, locations in value.items():
+            for location in locations:
+                if scope_paths.normalize(location) in ("", ".") or not scope_paths.is_inside_repository(location):
+                    raise ValueError(
+                        f"component_paths: {location!r} (for {component}) must be a path inside the repository")
+        return value
+
+    @field_validator("lead_approvers")
+    @classmethod
+    def _check_leads(cls, value: list[str]) -> list[str]:
+        result: list[str] = []
+        for entry in value:
+            key = entry.strip().lower()
+            if not _EMAIL.match(key):
+                raise ValueError(f"lead_approvers: {entry!r} is not an e-mail address")
+            if key not in result:
+                result.append(key)
+        return result
 
     @field_validator("candidate_check", mode="before")
     @classmethod
@@ -175,6 +197,29 @@ class DecisionPolicy(StrictModel):
             elif set(kept.approvers) - set(rule.approvers):
                 found.append(f"path_approvers for {rule.path} widened by "
                              + ", ".join(sorted(set(kept.approvers) - set(rule.approvers))))
+        old_map = {key: {scope_paths.normalize(x) for x in places} for key, places in self.component_paths.items()}
+        new_map = {key: {scope_paths.normalize(x) for x in places} for key, places in new.component_paths.items()}
+        for key, places in old_map.items():
+            if key not in new_map:
+                found.append(f"component_paths entry for {key} removed")
+            elif new_map[key] != places:
+                found.append(f"component_paths for {key} changed")
+        if self.lead_approvers:
+            if not new.lead_approvers:
+                found.append("lead_approvers emptied")
+            elif set(new.lead_approvers) - set(self.lead_approvers):
+                found.append("lead_approvers widened by "
+                             + ", ".join(sorted(set(new.lead_approvers) - set(self.lead_approvers))))
+        return found
+
+    def config_warnings(self) -> list[str]:
+        """Settings that are legal but weaken the rules in a way people tend to miss."""
+        found = []
+        if not self.approvers and self.required_approvals > 1:
+            found.append(
+                f"approvers is empty but required_approvals is {self.required_approvals}: anyone can approve, so one "
+                "person using two e-mail addresses satisfies the quorum. List the approvers (and set "
+                "verify_approvals with identities).")
         return found
 
     @classmethod
@@ -232,13 +277,45 @@ class DecisionPolicy(StrictModel):
                 f"Only the approvers listed in {CONFIG_FILENAME} may {action} decisions, "
                 f"and {actor.label()} is not acting for one of them")
 
-    def check_paths(self, action: str, actor: Actor, decision_paths: list[str]) -> None:
-        """Raise PolicyViolation unless "actor" is listed for every path_approvers rule the scope touches."""
-        if action not in _PATH_GOVERNED or not self.path_approvers or not decision_paths:
+    def required_lists(self, scope: Scope) -> list[tuple[str, list[str]]]:
+        """(label, approvers) pairs the actor must appear in to decide on "scope"; empty when no path rule applies."""
+        if not self.path_approvers:
+            return []
+        locations = list(scope.paths)
+        unplaced = False
+        for component in scope.components:
+            mapped = self.component_paths.get(component)
+            if mapped:
+                locations.extend(mapped)
+            else:
+                unplaced = True
+        if not scope.paths and not scope.components and scope.tags:
+            unplaced = True
+        found = [(rule.path, rule.approvers) for rule in self.path_approvers
+                 if any(_touches(rule.path, place) for place in locations)]
+        if unplaced:
+            if self.lead_approvers:
+                found.append(("lead_approvers", self.lead_approvers))
+            else:
+                found.extend((rule.path, rule.approvers) for rule in self.path_approvers
+                             if (rule.path, rule.approvers) not in found)
+        return found
+
+    def check_scope(self, action: str, actor: Actor, scope: Scope) -> None:
+        """Raise PolicyViolation unless "actor" is listed for every path rule the scope reaches.
+
+        Paths are normalised and matched as patterns; a component-only scope goes through component_paths;
+        a scope that cannot be placed (tags only, unmapped component) needs lead_approvers.
+        """
+        if action not in _PATH_GOVERNED | {"rescope"}:
             return
         identifier = (actor.id if actor.kind == ActorKind.HUMAN.value else actor.on_behalf_of or "").lower()
-        for rule in self.path_approvers:
-            if identifier not in rule.approvers and any(_touches(rule.path, p) for p in decision_paths):
+        for label, entries in self.required_lists(scope):
+            if identifier not in entries:
                 raise PolicyViolation(
-                    f"{identifier or actor.label()} is not listed under path_approvers for {rule.path} in "
+                    f"{identifier or actor.label()} is not listed under path_approvers for {label} in "
                     f"{CONFIG_FILENAME}, so cannot {action} a decision whose scope touches it")
+
+    def check_paths(self, action: str, actor: Actor, decision_paths: list[str]) -> None:
+        """Raise PolicyViolation unless "actor" is listed for every path_approvers rule the paths touch."""
+        self.check_scope(action, actor, Scope(paths=list(decision_paths)))

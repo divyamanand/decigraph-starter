@@ -46,9 +46,18 @@ allow_self_approval: true
 # and a GitHub repository and pull request given to `decigraph review` (the Action does this).
 # verify_approvals: false
 
-# Not used yet. Map each Git e-mail address to a GitHub login.
+# Map each Git e-mail address to a GitHub login (needed by verify_approvals).
 # identities:
 #   dev@example.com: octocat
+
+# Per-path ownership: who may decide on decisions whose scope touches a path. `decigraph review`
+# replays every approve/accept/reject/deprecate/supersede/confirm and re-scope against these rules.
+# path_approvers:
+#   - path: services/billing/**
+#     approvers: [bill@example.com]
+# component_paths:             # lets a component-only scope be judged by path
+#   billing: [services/billing]
+# lead_approvers: [lead@example.com]   # for scopes that cannot be placed under a path
 """
 _IGNORE = "graph/index/\n.lock\n*.tmp\n"
 # Records are compared byte for byte across machines; keep Git from rewriting their line endings.
@@ -183,7 +192,8 @@ def cmd_init(args: argparse.Namespace) -> None:
 
 def cmd_doctor(args: argparse.Namespace) -> None:
     service = open_service(args)
-    data = doctor_module.inspect(service.repository_root, service.policy().verify_approvals)
+    policy = service.policy()
+    data = doctor_module.inspect(service.repository_root, policy.verify_approvals, policy)
     emit(args, data, doctor_module.to_text(data))
 
 
@@ -408,7 +418,10 @@ def cmd_validate(args: argparse.Namespace) -> None:
     findings = MergeAnalyzer().analyze(*service._load()).findings
     conflicts = [item for item in findings if item.code == "accepted_decisions_conflict"]
     overlaps = [item for item in findings if item.code == "accepted_scope_overlap"]
-    shown = [*report.issues, *conflicts, *(overlaps if args.overlaps else [])]
+    from decigraph.graph.validation import ValidationIssue
+    config_warnings = [ValidationIssue("approvers_empty", "warning", text)
+                       for text in service.policy().config_warnings()]
+    shown = [*report.issues, *conflicts, *config_warnings, *(overlaps if args.overlaps else [])]
     tally = {level: sum(1 for item in shown if item.severity == level) for level in ("error", "warning", "info")}
     counts = {"errors": tally["error"], "warnings": tally["warning"], "notes": tally["info"]}
     state = review_module.worktree_state(service.repository_root, DIRECTORY)

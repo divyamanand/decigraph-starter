@@ -184,12 +184,17 @@ on: pull_request
 permissions:
   contents: read
   pull-requests: write   # post the comment; pull-requests: read is enough for verify_approvals alone
+concurrency:
+  group: decision-review-${{ github.ref }}
+  cancel-in-progress: true
 jobs:
   review:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
-      - uses: Hemlata009/decigraph-starter@v1
+      # Pin to an exact release (or, better, a full commit SHA) so a moved tag cannot change your gate.
+      - uses: actions/checkout@v4.2.2
+      - uses: Hemlata009/decigraph-starter@v1.0.0
         # with:
         #   fail-on: tamper   # the default; see "Making it a real gate"
 ```
@@ -216,13 +221,34 @@ The check is a gate only for what it verifies, and only when the platform enforc
 
 It does **not** stop: a repository admin who disables or bypasses branch protection, a determined author with admin rights (they can edit the policy, the workflow and the protection rules), or edits that never reach a pull request (local-only edits on a clone are simply not checked until pushed). Detecting is not preventing; the merge is blocked only by the settings below.
 
-1. **CODEOWNERS for `.decisions/`.** Add `/.decisions/ @your-org/decision-owners` to `.github/CODEOWNERS` (`decigraph init` and `decigraph doctor` print this line).
-2. **Branch protection** on the default branch: require pull requests, require review from Code Owners, require the DeciGraph check to pass, and include administrators.
+1. **CODEOWNERS for `.decisions/` and for `.github/`.** Add both lines to `.github/CODEOWNERS`:
+   `/.decisions/ @your-org/decision-owners` and `/.github/ @your-org/decision-owners` (the second covers the workflow file itself).
+   A pull request runs the workflow from its own branch, so anyone who can change `.github/workflows/decisions.yml` in a pull request can switch the gate off for that pull request; only a Code Owner review of `.github/` stops that.
+2. **Branch protection** on the default branch: require pull requests, require review from Code Owners (this is what makes the `.github/` line bite), require the DeciGraph check to pass, and include administrators.
 3. **Signed commits** recommended (require signed commits in branch protection), so authorship of a record is harder to forge.
 4. **`verify_approvals: true`** in `.decisions/config.yaml`, with an `identities` map from Git e-mail to GitHub login. Because the policy is read from the base branch, turning it on takes effect after that change merges.
 5. **`fail-on: tamper`** (the Action default). Do not set `never` on a protected branch.
 
-`decigraph doctor` reports which of these are in place (informational; it always exits 0).
+`decigraph doctor` reports which of these are in place and warns when CODEOWNERS does not cover `.github/`, when the workflow has no `timeout-minutes` or `concurrency`, or when actions are not pinned (informational; it always exits 0).
+
+**The Action never passes silently.** It runs `decigraph review` whenever the base branch has `.decisions/`; a pull request that deletes the folder fails with `decisions_removed`. With `verify_approvals: true`, a review that is not given the pull request and token fails with `verification_skipped` (run it on `pull_request`, as the sample does).
+
+**Per-path ownership.** `path_approvers` limits who may accept, approve, reject, deprecate, supersede or confirm a decision whose scope touches a path, and who may re-scope an accepted one. `review` replays every such event in the pull request against the **base** `path_approvers`. Scope paths are normalised (`a//b`, `./`) and globs count if they can reach a governed path. A decision scoped only by component is mapped through `component_paths` (component to paths); one that cannot be placed (tags only, an unmapped component) needs a `lead_approvers` person, or, when none is configured, someone listed for every rule:
+
+```yaml
+path_approvers:
+  - path: services/billing/**
+    approvers: [bill@example.com]
+component_paths:
+  billing: [services/billing]
+lead_approvers: [lead@example.com]
+```
+
+With `verify_approvals`, a person listed in `path_approvers` for a decision's paths who approved the pull request on GitHub (via `identities`) counts as verified for that decision; the whole-folder CODEOWNERS check for `.decisions/` then does not apply to it.
+
+**Teams in CODEOWNERS.** An `@org/team` owner of `.decisions/` is resolved through the GitHub teams API, which needs a token that can read the organisation's teams (the default `GITHUB_TOKEN` cannot; pass a fine-grained token or app token as `github-token`). If the team cannot be read, the check fails closed with `team_unresolved`. The simple recipe that needs no extra token is to list people in CODEOWNERS instead of a team, or to use `path_approvers` with `identities`.
+
+**Empty `approvers`.** With `approvers: []` and `required_approvals` above 1, anyone can approve, so one person with two e-mail addresses meets the quorum. `decigraph validate`, `doctor` and `review` warn (`approvers_empty`); list the approvers.
 
 **Cross-clone caveat.** The write lock (`.decisions/.lock`) is a local file, so it serialises writers on one machine only. Two clones are not coordinated while they work. Merges are still safe: every record is its own file with a unique ID, so independent actions do not touch the same file, and the review checks the merged result.
 

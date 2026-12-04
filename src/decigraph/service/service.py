@@ -27,7 +27,7 @@ from decigraph.service.errors import (
 )
 from decigraph.service.journal import JournalEvent, JournalRepository, RecordChange, serialize_event
 from decigraph.service.lock import ActionLock
-from decigraph.service.policy import DecisionPolicy
+from decigraph.service.policy import DecisionPolicy, union_scope
 from decigraph.service.results import ActionResult, ApplicableDecision, Participant, RelatedDecision
 from decigraph.service.unit_of_work import UnitOfWork
 
@@ -162,7 +162,7 @@ class DecisionService:
         with self._lock:
             before = self._begin("supersede", actor, old_id)
             old = self._require(before[0], old_id)
-            self._policy.check_paths("supersede", actor, old.scope.paths)
+            self._policy.check_scope("supersede", actor, old.scope)
             self._require_status("supersede", old, {"accepted"})
             now = self._clock()
             if isinstance(new, Decision):
@@ -174,7 +174,7 @@ class DecisionService:
                     raise PolicyViolation(
                         "This project does not let anyone approve their own proposals: propose the replacement, "
                         "have someone else accept it, then supersede with its ID")
-                self._policy.check_paths("supersede", actor, new.scope.paths)
+                self._policy.check_scope("supersede", actor, new.scope)
                 if any(existing.id == new.id for existing in before[0]):
                     raise DecisionAlreadyExists(f"Decision {new.id} already exists")
                 approvals = []
@@ -192,7 +192,7 @@ class DecisionService:
                 written = [replacement]
             else:
                 replacement = self._require(before[0], new)
-                self._policy.check_paths("supersede", actor, replacement.scope.paths)
+                self._policy.check_scope("supersede", actor, replacement.scope)
                 if replacement.id == old.id:
                     raise InvalidAction("A decision cannot supersede itself")
                 self._require_status("supersede with", replacement, {"accepted"})
@@ -228,6 +228,8 @@ class DecisionService:
                         "Use supersede to replace what was decided")
                 # Narrowing a scope can switch a decision off, so it is a deciding action.
                 self._policy.check("rescope", actor)
+                if isinstance(fields.get("scope"), Scope):
+                    self._policy.check_scope("rescope", actor, union_scope(current.scope, fields["scope"]))
             update = {key: (value.model_dump(mode="python") if isinstance(value, Scope) else value)
                       for key, value in fields.items()}
             if current.status == "proposed" and set(fields) - {"review_by"}:
@@ -683,7 +685,7 @@ class DecisionService:
         with self._lock:
             before = self._begin(action, actor, decision_id)
             current = self._require(before[0], decision_id)
-            self._policy.check_paths(action, actor, current.scope.paths)
+            self._policy.check_scope(action, actor, current.scope)
             if expected_revision is not None and current.revision != expected_revision:
                 raise RevisionConflict(
                     f"Decision {current.short_id} changed since revision {expected_revision} (now {current.revision}); "

@@ -21,7 +21,7 @@ from decigraph.repositories.markdown import parse_markdown
 from decigraph.schema import Decision
 from decigraph.service.errors import InvalidConfig, PolicyViolation
 from decigraph.service.journal import JournalEvent
-from decigraph.service.policy import CONFIG_FILENAME, DecisionPolicy
+from decigraph.service.policy import CONFIG_FILENAME, DecisionPolicy, union_scope
 
 FAIL_LEVELS = {
     "never": (),
@@ -317,6 +317,55 @@ def _policy_violations(policy: DecisionPolicy, events: list[JournalEvent], after
     return list(found.values())
 
 
+def _path_violations(policy: DecisionPolicy, events: list[JournalEvent], after: State, before: State) -> list[Finding]:
+    """Replay every deciding event of this change against the BASE path_approvers (and component mapping).
+
+    A decision is judged by the union of its scope on the base and at the head, so moving it out of a governed
+    path does not hide it. Re-scoping an accepted decision (amend) is a deciding action too.
+    """
+    if not policy.path_approvers:
+        return []
+    found: dict[tuple[str, str, str], Finding] = {}
+
+    def scope_of(decision_id: str):
+        scopes = [state.decisions[decision_id].scope for state in (before, after) if decision_id in state.decisions]
+        if not scopes:
+            return None
+        merged = scopes[0]
+        for other in scopes[1:]:
+            merged = union_scope(merged, other)
+        return merged
+
+    for event in events:
+        action = event.action
+        for decision_id in event.decision_ids:
+            scope = scope_of(decision_id)
+            if scope is None:
+                continue
+            if action == "amend":
+                previous = before.decisions.get(decision_id)
+                current = after.decisions.get(decision_id)
+                if previous is None or previous.status != "accepted" or current is None \
+                        or previous.scope == current.scope:
+                    continue
+                action_name = "rescope"
+            elif action in _CHECKED_ACTIONS:
+                action_name = action
+            else:
+                continue
+            try:
+                if action_name == "rescope":
+                    policy.check("rescope", event.actor)
+                policy.check_scope(action_name, event.actor, scope)
+            except PolicyViolation as error:
+                title = after.decisions[decision_id].title if decision_id in after.decisions else decision_id
+                reason = f"{action_name} by {event.actor.display()} is not allowed: {error}"
+                found.setdefault((decision_id, action_name, event.actor.label()), Finding(
+                    "policy_violation", "error",
+                    f"'{title}': {reason} (rules from the base branch's {CONFIG_FILENAME})", (decision_id,)))
+    return list(found.values())
+
+
 def _journal_findings(root: Path, base_commit: str, head: str | None, directory: str) -> list[Finding]:
     """The journal only grows: an event file that exists on the base must be unchanged and present."""
     prefix = directory.strip("/") + "/journal/"
@@ -589,6 +638,21 @@ def review(root: str | Path, base: str, head: str | None = None, *, directory: s
         title = report.titles.get(issue.decision_ids[0], issue.decision_ids[0])
         report.findings.append(Finding(issue.code, issue.level, f"'{title}': {issue.message}", issue.decision_ids))
     report.findings.extend(_policy_violations(policy, new_events, after, before))
+    report.findings.extend(_path_violations(policy, new_events, after, before))
+    for warning in policy.config_warnings():
+        report.findings.append(Finding("approvers_empty", "warning", warning, path=f"{directory}/{CONFIG_FILENAME}"))
+    if (before.decisions or before.events) and not after.decisions and not after.events:
+        report.findings.append(Finding(
+            "decisions_removed", "error",
+            f"Every decision record and journal event under {directory}/ was removed. The base has "
+            f"{len(before.decisions)} decisions; deleting the folder is not a way to retire them. Deprecate or "
+            "supersede decisions instead.", path=directory))
+    if policy.verify_approvals and platform is None:
+        report.findings.append(Finding(
+            "verification_skipped", "error",
+            "The base policy sets verify_approvals, but this review was given no GitHub repository, pull request "
+            "or token, so approvals were not checked against GitHub. Run it on a pull_request event (the Action "
+            "does) or pass --github-repo, --pr and GITHUB_TOKEN. Approvals are not trusted until they are verified."))
     report.findings.extend(authorship.findings_for(
         root, base_commit, head, directory, policy, before.hashed_events(), new_hashed))
     if policy.verify_approvals and platform is not None:

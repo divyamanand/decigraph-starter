@@ -127,16 +127,44 @@ def fetch_approvers(repo: str, pr_number: int, token: str, head_sha: str,
     if not head_sha:
         raise PlatformError("head_sha is required to judge whether approvals are stale")
     base = api_url.rstrip("/")
-    url: str | None = f"{base}/repos/{repo}/pulls/{pr_number}/reviews?per_page=100"
-    reviews: list = []
+    reviews = _get_all(f"{base}/repos/{repo}/pulls/{pr_number}/reviews?per_page=100", base, token, timeout)
+    return _parse(reviews, head_sha)
+
+
+def _get_all(first_url: str, base: str, token: str, timeout: float) -> list:
+    """Every item of a paginated list endpoint; never follows a link to another host."""
+    url: str | None = first_url
+    items: list = []
     for _ in range(MAX_PAGES):
         if _origin(url) != _origin(base):
             raise PlatformError("GitHub pagination pointed at a different host; refusing to send the token there")
         page, link = _get(url, token, timeout)
         if not isinstance(page, list):
             raise PlatformError("GitHub API returned an unexpected response shape")
-        reviews.extend(page)
+        items.extend(page)
         url = _next_link(link)
         if url is None:
-            return _parse(reviews, head_sha)
-    raise PlatformError(f"GitHub reviews exceeded {MAX_PAGES} pages; refusing to guess")
+            return items
+    raise PlatformError(f"GitHub list exceeded {MAX_PAGES} pages; refusing to guess")
+
+
+def fetch_team_members(org: str, team: str, token: str, api_url: str = DEFAULT_API_URL,
+                       timeout: float = 30) -> frozenset[str]:
+    """Lowercased logins of the members of `org`/`team`. Raises PlatformError on any doubt (fails closed).
+
+    Needs a token that may read the organisation's teams; the default Actions token cannot, so a team owner
+    in CODEOWNERS only verifies when the workflow supplies such a token (see the README).
+    """
+    if not re.fullmatch(r"[\w.-]+", org or "") or not re.fullmatch(r"[\w.-]+", team or ""):
+        raise PlatformError("team must look like '@org/team'")
+    if not token:
+        raise PlatformError("a GitHub token is required")
+    base = api_url.rstrip("/")
+    members = _get_all(f"{base}/orgs/{org}/teams/{team}/members?per_page=100", base, token, timeout)
+    logins = set()
+    for member in members:
+        login = member.get("login") if isinstance(member, dict) else None
+        if not isinstance(login, str) or not login:
+            raise PlatformError("GitHub API returned a team member without a login")
+        logins.add(login.lower())
+    return frozenset(logins)

@@ -14,10 +14,16 @@ _WHOLE_REPOSITORY = frozenset({"", ".", "*", "**"})
 
 
 def normalize(path: str) -> str:
-    cleaned = path.replace("\\", "/").strip()
-    while cleaned.startswith("./"):
-        cleaned = cleaned[2:]
-    return cleaned.strip("/")
+    """Forward slashes, no empty or "." segments, ".." folded into the segment before it."""
+    parts: list[str] = []
+    for segment in path.replace("\\", "/").strip().split("/"):
+        if segment in ("", "."):
+            continue
+        if segment == ".." and parts and parts[-1] != "..":
+            parts.pop()
+        else:
+            parts.append(segment)
+    return "/".join(parts)
 
 
 def is_glob(pattern: str) -> bool:
@@ -77,3 +83,31 @@ def best_match(patterns: list[str], path: str) -> str | None:
     """The most specific pattern covering "path", or None."""
     matching = [pattern for pattern in patterns if covers(pattern, path)]
     return max(matching, key=specificity) if matching else None
+
+
+@lru_cache(maxsize=4096)
+def _overlap(a: tuple[str, ...], b: tuple[str, ...]) -> bool:
+    if not a or not b:
+        return True                      # one pattern is a folder above the other
+    if a[0] == "**":
+        return _overlap(a[1:], b) or _overlap(a, b[1:])
+    if b[0] == "**":
+        return _overlap(a, b[1:]) or _overlap(a[1:], b)
+    x, y = a[0], b[0]
+    if is_glob(x) and is_glob(y):
+        same = True
+    elif is_glob(x):
+        same = fnmatchcase(y, x)
+    elif is_glob(y):
+        same = fnmatchcase(x, y)
+    else:
+        same = x == y
+    return same and _overlap(a[1:], b[1:])
+
+
+def may_overlap(a: str, b: str) -> bool:
+    """Could some file be covered by both patterns? Errs towards True for two globs."""
+    left, right = normalize(a), normalize(b)
+    if left in _WHOLE_REPOSITORY or right in _WHOLE_REPOSITORY:
+        return True
+    return covers(a, b) or covers(b, a) or _overlap(tuple(left.split("/")), tuple(right.split("/")))
