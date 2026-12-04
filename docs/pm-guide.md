@@ -69,6 +69,8 @@ Who may run it: a **person** (never an agent, and there is no MCP tool for it) w
 | `policy_weakened`, `policy_changed` | The pull request loosens `config.yaml` | Split it out and have a CODEOWNER approve it |
 | `conflict_link_removed` (error) | A conflict link was deleted by hand | Use `decigraph unlink A conflicts_with B --reason "..."`, or supersede one decision |
 | `verification_skipped` | `verify_approvals` is on but no pull request was given (CI only) | Run on `pull_request`; locally use `decigraph review --local` |
+| `candidate_conflict` (warning), `triage_required` (error with `required_triage`) | A new decision may contradict or repeat an accepted one on an overlapping path, or it proposes something an accepted decision recorded as a rejected alternative | If they conflict: `decigraph link A conflicts_with B` or supersede; if independent: `decigraph link A related_to B -m "independent: why"` (a person, not an agent) |
+| `cross_path_candidate` (warning, never an error) | Same topic on a non-overlapping path with the opposite choice (titles share two topic words) | Same as above; ignoring it is fine if the two areas really differ |
 | `quorum_unreachable` (warning) | The rules can never gather enough approvals | See "When approvals are stuck" below |
 
 Run the same check before you push: `decigraph review --base main --head HEAD` (locally, approvals that need GitHub are reported as info). `decigraph validate` checks the working tree.

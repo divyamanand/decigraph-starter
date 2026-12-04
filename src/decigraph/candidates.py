@@ -28,9 +28,19 @@ same-slot  both titles read "<choice verb> X for Y" (use, adopt, choose, select,
 contradiction  see ``decigraph.contradiction``: negation/polarity, antonym pairs (sync/async, enable/disable,
            keep/replace, true/false ...), different members of one technology category, different numbers for one
            subject, near-duplicate wording. Recall on the author-written fixtures is 12 of 13 (tests/
-           test_contradiction_fixture.py) and 32 of 33 (tests/test_contradiction_h9.py) with 3 false positives in
-           1,824 unrelated pairs; the fixtures were written by the same author as the lexicon, so expect lower
-           recall in the wild. What is still missed is listed in the contradiction module docstring.
+           test_contradiction_fixture.py), 31 of 33 (tests/test_contradiction_h9.py, 2 false positives in 1,824
+           unrelated pairs) and 68 of 75 with 0 false positives in 300 consistent pairs
+           (tests/test_contradiction_recall.py, held-out half 33 of 37); the fixtures were written by the same author
+           as the lexicon, so expect lower recall in the wild. What is still missed is listed in the contradiction module docstring.
+
+rejected alternative  the new decision's title or summary picks (not negated, not "instead of") something that the
+           accepted decision recorded under its ``alternatives``. Message: "it proposes 'X', which accepted 'Y' recorded as a
+           rejected alternative (reason)". Known noise: the alternative was rejected for another layer.
+
+``cross_path_candidate`` (warning, never ``triage_required``): the scopes do NOT overlap, but the titles of a new and an
+    accepted decision share at least two strong topic words (not technology names, not generic words) and the pair
+    fires a category, antonym, value or rejected-alternative signal. Found through an index of title words, so it costs
+    little at thousands of decisions; at most five per decision. Polarity and duplicate signals are not used across paths.
 
 ``superseded_repeat`` (warning): a new decision repeats the title of a SUPERSEDED decision.
 ``triage_required`` (error): with ``required_triage: true`` in config.yaml every ``candidate_conflict`` becomes
@@ -88,6 +98,17 @@ CONFLICT_CODE = "candidate_conflict"
 DUPLICATE_CODE = "duplicate_decision"
 TRIAGE_CODE = "triage_required"
 SUPERSEDED_CODE = "superseded_repeat"
+CROSS_PATH_CODE = "cross_path_candidate"
+# Different paths (the scopes do not overlap), but the TITLES share this many strong words: a restated choice in a
+# sibling folder is still the same topic ("Use gRPC for the control plane" in swarm/api, "REST endpoints for the control
+# plane" in swarm/ops). Warning only, never triage_required: the scopes say they are separate.
+CROSS_PATH_MIN_SHARED = 2
+CROSS_PATH_MAX_PER_DECISION = 5
+_CROSS_PATH_MAX_POSTINGS = 40          # a title word used by more accepted decisions than this is not a topic
+_CROSS_PATH_SIGNALS = ("different ", "opposite choices", "it proposes")   # not polarity or duplicates: too noisy across paths
+_WEAK_TITLE_WORDS = frozenset("""service services api apis data model models system systems app application layer module
+component components feature features support handle manage management process processing default global shared common
+internal external public private core base main general new old""".split())
 
 _WORD = re.compile(r"[a-z0-9]+")
 _SENTENCE_END = re.compile(r"[.;!?\n]+")
@@ -163,16 +184,53 @@ def _pair(left: Decision, right: Decision) -> frozenset[str]:
     return frozenset((left.id, right.id))
 
 
+def _strong_title_words(title: str) -> frozenset[str]:
+    """Title words that name a topic: no filler, no technology choice, no side of an opposite pair, nothing generic."""
+    weak = contradiction.CHOICE_STEMS | {contradiction.title_stem(w) for w in _WEAK_TITLE_WORDS}
+    return frozenset(word for word in contradiction.title_stems(title) if word not in weak and len(word) > 2)
+
+
+class _TopicIndex:
+    """Accepted decisions by strong title word, so a new decision finds topic neighbours without scanning them all."""
+
+    def __init__(self, accepted: list[Decision]) -> None:
+        self.words: dict[str, list[Decision]] = {}
+        self.strong: dict[str, frozenset[str]] = {}
+        for item in accepted:
+            strong = _strong_title_words(item.title)
+            self.strong[item.id] = strong
+            for word in strong:
+                self.words.setdefault(word, []).append(item)
+
+    def neighbours(self, new: Decision, skip: set[str]) -> list[tuple[Decision, list[str]]]:
+        mine = _strong_title_words(new.title)
+        counts: dict[str, int] = {}
+        found: dict[str, Decision] = {}
+        for word in mine:
+            postings = self.words.get(word, ())
+            if len(postings) > _CROSS_PATH_MAX_POSTINGS:
+                continue
+            for item in postings:
+                if item.id != new.id and item.id not in skip:
+                    counts[item.id] = counts.get(item.id, 0) + 1
+                    found[item.id] = item
+        ranked = sorted((identifier for identifier, count in counts.items() if count >= CROSS_PATH_MIN_SHARED),
+                        key=lambda identifier: (-counts[identifier], identifier))
+        return [(found[i], sorted(mine & self.strong[i])) for i in ranked[:CROSS_PATH_MAX_PER_DECISION * 3]]
+
+
 def heuristic_checker(to_check: list[Decision], accepted: list[Decision],
                       linked: set[frozenset[str]]) -> list[CandidateFinding]:
     findings: list[CandidateFinding] = []
     seen: set[frozenset[str]] = set()
+    topics = _TopicIndex([item for item in accepted if item.status == "accepted"])
     # Newest first, so that a pair of two new decisions is reported from the newer one.
     for new in sorted(to_check, key=lambda item: (item.created_at, item.id), reverse=True):
         report = overlap.find_overlaps(accepted, new.scope.paths, new.title, components=new.scope.components,
                                        exclude_id=new.id)
         duplicates = {found.decision.id: found for found in report.duplicates}
         text = _decision_text(new)
+        overlapping = {found.decision.id for found in report.overlaps}
         for found in report.overlaps:
             other = found.decision
             key = _pair(new, other)
@@ -208,7 +266,36 @@ def heuristic_checker(to_check: list[Decision], accepted: list[Decision],
                 + "; ".join(reasons) + f"; scopes overlap ({found.reason}). If they conflict, run "
                 f"`decigraph link {new.short_id} conflicts_with {other.short_id}`; if one replaces the other, "
                 "supersede it. If they are unrelated, ignore this.", (new.id, other.id)))
+        findings.extend(_cross_path_findings(new, topics, overlapping, linked, seen))
     return findings
+
+
+def _cross_path_findings(new: Decision, topics: _TopicIndex, overlapping: set[str], linked: set[frozenset[str]],
+                         seen: set[frozenset[str]]) -> list[CandidateFinding]:
+    found: list[CandidateFinding] = []
+    for other, shared in topics.neighbours(new, overlapping):
+        key = _pair(new, other)
+        if key in linked or key in seen:
+            continue
+        reasons = [reason for reason in contradiction.contradiction_reasons(new, other)
+                   if reason.startswith(_CROSS_PATH_SIGNALS)]
+        if not reasons:
+            continue
+        seen.add(key)
+        found.append(CandidateFinding(
+            CROSS_PATH_CODE, "warning",
+            f"'{new.title}' ({_paths(new)}) may conflict with accepted '{other.title}' ({other.short_id}, {_paths(other)}): "
+            + "; ".join(reasons) + f". The scopes do not overlap, but the titles share {', '.join(shared)}. If they "
+            f"conflict, run `decigraph link {new.short_id} conflicts_with {other.short_id}` (or supersede); if they "
+            "govern different things, ignore this (it never blocks a merge).", (new.id, other.id)))
+        if len(found) >= CROSS_PATH_MAX_PER_DECISION:
+            break
+    return found
+
+
+def _paths(decision: Decision) -> str:
+    shown = list(decision.scope.paths[:2]) + list(decision.scope.components[:1])
+    return "paths " + ", ".join(shown) if shown else "no path"
 
 
 def _off_checker(to_check, accepted, linked) -> list[CandidateFinding]:

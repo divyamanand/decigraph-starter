@@ -1,0 +1,5062 @@
+{
+ "about": "Hand-written labelled corpus for contradiction/candidate recall and false positives (H29). contradicting: an accepted decision and a new proposal that disagrees (checked in the real direction, new vs accepted). consistent: pairs of decisions that may sit side by side, checked at the SAME path (worst case) in both directions. split=held items were written together with the dev items but were not used to tune the detector.",
+ "contradicting": [
+  {
+   "id": "retry-immediate",
+   "split": "dev",
+   "accepted": {
+    "title": "Retry with exponential backoff and jitter",
+    "summary": "Failed provider calls are retried with growing delays.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Retry failed calls immediately",
+    "summary": "Agents retry right away with a fixed zero delay.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "retry-never",
+   "split": "held",
+   "accepted": {
+    "title": "Retry with exponential backoff and jitter",
+    "summary": "Failed provider calls are retried with growing delays.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Fail fast, never retry",
+    "summary": "Provider errors surface to the caller; no second attempts.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "lease-memory",
+   "split": "dev",
+   "accepted": {
+    "title": "Use PostgreSQL for the lease store",
+    "summary": "Leases are rows in PostgreSQL.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Keep leases in process memory",
+    "summary": "Leases never touch a database; held in RAM.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "control-plane-sibling",
+   "split": "held",
+   "accepted": {
+    "title": "Use gRPC for the control plane",
+    "summary": "Operators steer the swarm through gRPC services.",
+    "paths": [
+     "swarm/api"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Use REST endpoints for the control plane",
+    "summary": "Operators call a REST API to steer the swarm.",
+    "paths": [
+     "swarm/ops"
+    ]
+   }
+  },
+  {
+   "id": "churn-weekly-daily",
+   "split": "dev",
+   "accepted": {
+    "title": "Retrain churn model weekly",
+    "summary": "The train_churn DAG runs once a week.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Retrain churn model daily",
+    "summary": "train_churn runs every day to retrain the churn model.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "orders-hourly-midnight",
+   "split": "held",
+   "accepted": {
+    "title": "Orders ingestion DAG runs hourly",
+    "summary": "ingest_orders is scheduled every hour.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Ingest orders once per day at midnight",
+    "summary": "Run ingest_orders at 00:00 UTC daily.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "decimal-vs-cents",
+   "split": "dev",
+   "accepted": {
+    "title": "Money stored as integer cents",
+    "summary": "Amounts are integers in minor units.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Money in marts is DECIMAL(18,2)",
+    "summary": "Use fixed precision decimals for money.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "gbdt-vs-nn-text",
+   "split": "held",
+   "accepted": {
+    "title": "Use XGBoost for churn model",
+    "summary": "Gradient boosted trees on tabular features.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Switch churn model to deep neural network",
+    "summary": "Train the churn classifier with a PyTorch neural network.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "neural-alt",
+   "split": "dev",
+   "accepted": {
+    "title": "Use XGBoost for the fraud model",
+    "summary": "Gradient boosted trees score each transaction.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": [
+     {
+      "name": "neural net",
+      "rejected_reason": "overfits on our volume"
+     }
+    ]
+   },
+   "new": {
+    "title": "Train the fraud scorer as a neural net",
+    "summary": "A small feed-forward network scores transactions.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "parquet-vs-delta",
+   "split": "held",
+   "accepted": {
+    "title": "Feature store is Parquet on S3",
+    "summary": "Features are Parquet files in S3.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Write features to Delta tables on GCS",
+    "summary": "Feature tables are Delta Lake on Google Cloud Storage.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "redis-online-alt",
+   "split": "dev",
+   "accepted": {
+    "title": "Feature store is Parquet on S3",
+    "summary": "Features are Parquet files in S3.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": [
+     {
+      "name": "Redis",
+      "rejected_reason": "operational cost"
+     }
+    ]
+   },
+   "new": {
+    "title": "Serve features from the Redis online store",
+    "summary": "Low latency reads come from a Redis cluster.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "incremental-vs-full",
+   "split": "held",
+   "accepted": {
+    "title": "Use incremental materialization for staging models",
+    "summary": "stg models only process new rows.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Full refresh staging models nightly",
+    "summary": "stg models are rebuilt from scratch each night.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "swr-vs-fetch",
+   "split": "dev",
+   "accepted": {
+    "title": "Use SWR for data fetching",
+    "summary": "Components read server state through SWR hooks.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Fetch data with the native fetch API in useEffect",
+    "summary": "Components call fetch directly and keep the result in local state.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "zod-vs-handwritten",
+   "split": "held",
+   "accepted": {
+    "title": "Validate API input with zod",
+    "summary": "All route bodies are parsed with zod schemas.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Write custom validation functions for request bodies",
+    "summary": "Handlers check fields with hand-written if statements.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "catchup",
+   "split": "dev",
+   "accepted": {
+    "title": "Airflow DAGs disable catchup",
+    "summary": "All DAGs set catchup=False.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Enable catchup on backfillable DAGs",
+    "summary": "DAGs set catchup=True so missed runs are filled in.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "ttl-5m-1h",
+   "split": "held",
+   "accepted": {
+    "title": "Cache product pages for 5 minutes",
+    "summary": "Edge TTL is 300 seconds.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Product pages are cached for 1 hour",
+    "summary": "CDN TTL is 3600 seconds.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "kafka-rabbit",
+   "split": "dev",
+   "accepted": {
+    "title": "Use Kafka for event streaming",
+    "summary": "Events flow through Kafka topics.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Move event streaming to RabbitMQ",
+    "summary": "Events are published to RabbitMQ queues.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "sunday-vs-daily",
+   "split": "held",
+   "accepted": {
+    "title": "Retrain churn model daily at 02:00",
+    "summary": "A cron job retrains the model each night.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Retrain churn model every Sunday",
+    "summary": "Weekly retraining on the Sunday batch.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "session-jwt-alt",
+   "split": "dev",
+   "accepted": {
+    "title": "Use server-side sessions for login",
+    "summary": "Session state lives in the session store.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": [
+     {
+      "name": "JWT",
+      "rejected_reason": "revocation is hard"
+     }
+    ]
+   },
+   "new": {
+    "title": "Issue JWT access tokens for login",
+    "summary": "Clients keep a signed JWT between requests.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "postgres-mongo-alt",
+   "split": "held",
+   "accepted": {
+    "title": "Use PostgreSQL for orders",
+    "summary": "Orders are relational rows.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": [
+     {
+      "name": "MongoDB",
+      "rejected_reason": "no transactions across documents at the time"
+     }
+    ]
+   },
+   "new": {
+    "title": "Store the order audit trail in MongoDB",
+    "summary": "Audit events are MongoDB documents.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "timeout-30-5",
+   "split": "dev",
+   "accepted": {
+    "title": "Outbound HTTP calls wait up to 30 seconds",
+    "summary": "Every outbound call uses a 30 second timeout.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Outbound HTTP calls time out after 5 seconds",
+    "summary": "Slow upstreams are cut off at 5 seconds.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "page-50-200",
+   "split": "held",
+   "accepted": {
+    "title": "List endpoints return 50 items per page",
+    "summary": "Default page size is 50 items.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "List endpoints return 200 items per page",
+    "summary": "Clients get 200 items per page.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "argon-vs-bcrypt",
+   "split": "dev",
+   "accepted": {
+    "title": "Hash passwords with argon2",
+    "summary": "Parameters are reviewed yearly.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Hash passwords with bcrypt",
+    "summary": "Use bcrypt with cost 12.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "bluegreen-canary",
+   "split": "held",
+   "accepted": {
+    "title": "Deploy with blue-green releases",
+    "summary": "Traffic switches between two identical stacks.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Roll out with canary releases",
+    "summary": "Send five percent of traffic to the new version first.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "monolith-micro",
+   "split": "dev",
+   "accepted": {
+    "title": "Keep a modular monolith",
+    "summary": "One deployable unit with strict module boundaries.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Split the backend into microservices",
+    "summary": "Each domain becomes its own service.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "log-json-text",
+   "split": "held",
+   "accepted": {
+    "title": "Emit logs as JSON",
+    "summary": "Log lines are JSON objects.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Write plain text log lines",
+    "summary": "Logs are human-readable text.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "tabs-spaces",
+   "split": "dev",
+   "accepted": {
+    "title": "Use tabs for indentation",
+    "summary": "All source files indent with tabs.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Indent code with spaces",
+    "summary": "Four spaces per indentation level.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "sync-async",
+   "split": "held",
+   "accepted": {
+    "title": "All request handlers are asynchronous",
+    "summary": "Handlers use async/await end to end.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Keep request handlers synchronous",
+    "summary": "Handlers block; we do not use async.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "sql-nosql",
+   "split": "dev",
+   "accepted": {
+    "title": "Use PostgreSQL for order storage",
+    "summary": "Orders are stored in PostgreSQL tables.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Orders go into DynamoDB items",
+    "summary": "Each order is one DynamoDB item.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "float-vs-cents",
+   "split": "held",
+   "accepted": {
+    "title": "Store money as integer cents",
+    "summary": "Never use floating point for prices.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Prices are stored as floats",
+    "summary": "Price columns use floating point numbers.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "retention-90d-2y",
+   "split": "dev",
+   "accepted": {
+    "title": "Data retention is 90 days for logs",
+    "summary": "Logs are deleted after 90 days.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Logs are kept for two years",
+    "summary": "Operational logs are kept for 730 days.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "cache-vs-nocache",
+   "split": "held",
+   "accepted": {
+    "title": "Do not cache user profiles",
+    "summary": "Profiles are always read from the database.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Cache user profiles in Redis",
+    "summary": "Profile reads hit Redis first.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "secrets-vault-config",
+   "split": "dev",
+   "accepted": {
+    "title": "Secrets live in HashiCorp Vault",
+    "summary": "Services fetch secrets at start-up.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Keep API secrets in config files checked into the repo",
+    "summary": "Each environment has a config file with its secrets.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "flags-always-never",
+   "split": "held",
+   "accepted": {
+    "title": "Gate every release behind feature flags",
+    "summary": "New features ship dark.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Ship without feature flags",
+    "summary": "Features go live on merge.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "real-vs-mock-db",
+   "split": "dev",
+   "accepted": {
+    "title": "Tests must hit a real database",
+    "summary": "No mocks for persistence in tests.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Mock the database in unit tests",
+    "summary": "Persistence is faked with in-memory stubs.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "strong-vs-eventual",
+   "split": "held",
+   "accepted": {
+    "title": "Reads must be strongly consistent",
+    "summary": "Always read from the primary.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Reads are eventually consistent",
+    "summary": "Replicas may lag; that is acceptable.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "pin-vs-caret",
+   "split": "dev",
+   "accepted": {
+    "title": "Pin all dependency versions",
+    "summary": "Every requirement is pinned to an exact version.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Allow caret ranges for dependencies",
+    "summary": "Dependencies pick up new minor releases.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "uuid-vs-int",
+   "split": "held",
+   "accepted": {
+    "title": "Use UUIDs as primary keys",
+    "summary": "Primary keys are UUIDv4.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Use auto-increment integer ids for primary keys",
+    "summary": "Tables use serial integer keys.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "cursor-vs-offset",
+   "split": "dev",
+   "accepted": {
+    "title": "Paginate list endpoints with cursors",
+    "summary": "Responses carry an opaque next cursor.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "List endpoints use offset and limit paging",
+    "summary": "Clients pass a page offset and a limit.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "ssr-vs-csr",
+   "split": "held",
+   "accepted": {
+    "title": "Render pages on the server",
+    "summary": "Pages are server-side rendered.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Render the app client-side only",
+    "summary": "The app is a single-page app rendered in the browser.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "trunk-vs-gitflow",
+   "split": "dev",
+   "accepted": {
+    "title": "Adopt trunk-based development",
+    "summary": "Short-lived branches merge to main daily.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Adopt GitFlow with long-lived release branches",
+    "summary": "Develop and release branches live for weeks.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "api-version-path-header",
+   "split": "held",
+   "accepted": {
+    "title": "Version the API in the URL path",
+    "summary": "Routes start with /v1.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Version the API with a request header",
+    "summary": "Clients send an API-Version header.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "utc-vs-local",
+   "split": "dev",
+   "accepted": {
+    "title": "Store timestamps in UTC",
+    "summary": "All timestamp columns are UTC.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Store timestamps in the local time zone of the user",
+    "summary": "Each row keeps local wall-clock time.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "soft-vs-hard-delete",
+   "split": "held",
+   "accepted": {
+    "title": "Soft delete user records",
+    "summary": "Rows get a deleted_at timestamp.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Hard delete user records",
+    "summary": "Rows are removed from the table.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "replicas-3-5",
+   "split": "dev",
+   "accepted": {
+    "title": "Run 3 replicas of the API",
+    "summary": "The deployment keeps three replicas.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Run 5 replicas of the API",
+    "summary": "The API deployment is scaled to five replicas.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "upload-10-100",
+   "split": "held",
+   "accepted": {
+    "title": "Upload limit is 10 MB",
+    "summary": "Larger files are rejected.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Upload limit is 100 MB",
+    "summary": "Files up to 100 MB are accepted.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "batch-500-5000",
+   "split": "dev",
+   "accepted": {
+    "title": "Batch inserts of 500 rows",
+    "summary": "Bulk loads write 500 rows per statement.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Batch inserts of 5000 rows",
+    "summary": "Loaders write 5000 rows per statement.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "approvals-2-1",
+   "split": "held",
+   "accepted": {
+    "title": "Require two approvals on every pull request",
+    "summary": "Merging needs two reviewers.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "One approval is enough to merge",
+    "summary": "A single reviewer may approve a pull request.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "coverage-80-95",
+   "split": "dev",
+   "accepted": {
+    "title": "Require 80 percent test coverage",
+    "summary": "CI fails below 80 percent.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Require 95 percent test coverage",
+    "summary": "CI fails below 95 percent.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "it-commit-nightly",
+   "split": "held",
+   "accepted": {
+    "title": "Run integration tests on every commit",
+    "summary": "Each push triggers the integration suite.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Run integration tests nightly only",
+    "summary": "The integration suite runs once a night.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "k8s-nomad",
+   "split": "dev",
+   "accepted": {
+    "title": "Run services on Kubernetes",
+    "summary": "All workloads are Kubernetes deployments.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Run services on Nomad",
+    "summary": "Workloads are Nomad jobs.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "aws-azure",
+   "split": "held",
+   "accepted": {
+    "title": "Host the platform on AWS",
+    "summary": "Everything runs in one AWS account.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Host the platform on Azure",
+    "summary": "Workloads run in an Azure subscription.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "go-rust",
+   "split": "dev",
+   "accepted": {
+    "title": "Write new services in Go",
+    "summary": "Go is the default service language.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Write new services in Rust",
+    "summary": "Rust is the default service language.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "redux-zustand",
+   "split": "held",
+   "accepted": {
+    "title": "Use Redux Toolkit for global state",
+    "summary": "State lives in one Redux store.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Use Zustand for global state",
+    "summary": "State lives in small Zustand stores.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "tailwind-modules",
+   "split": "dev",
+   "accepted": {
+    "title": "Use Tailwind for styling",
+    "summary": "Utility classes style every component.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Use CSS modules for component styling",
+    "summary": "Each component has a scoped stylesheet.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "orm-vs-raw",
+   "split": "held",
+   "accepted": {
+    "title": "Use SQLAlchemy for data access",
+    "summary": "Queries go through the ORM.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Write raw SQL for data access",
+    "summary": "Repositories run hand-written SQL.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "alert-1-5",
+   "split": "dev",
+   "accepted": {
+    "title": "Alert on error rate above 1 percent",
+    "summary": "Pager fires over 1 percent errors.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Alert on error rate above 5 percent",
+    "summary": "Pager fires when errors exceed 5 percent.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "backup-nightly-weekly",
+   "split": "held",
+   "accepted": {
+    "title": "Back up the database every night",
+    "summary": "Backups run at 01:00.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Back up the database weekly",
+    "summary": "A full backup runs on Sunday.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "session-15m-8h",
+   "split": "dev",
+   "accepted": {
+    "title": "Expire sessions after 15 minutes of inactivity",
+    "summary": "Idle users must log in again.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Sessions last 8 hours",
+    "summary": "Session lifetime is 8 hours.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "ratelimit-100-1000",
+   "split": "held",
+   "accepted": {
+    "title": "Limit each client to 100 requests per minute",
+    "summary": "Excess requests get 429.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Limit each client to 1000 requests per minute",
+    "summary": "Clients may send 1000 requests per minute.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "docstrings",
+   "split": "dev",
+   "accepted": {
+    "title": "Public functions must have docstrings",
+    "summary": "Every exported function is documented.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Do not write docstrings",
+    "summary": "Function names should be self-explanatory.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "dashboards-15m-daily",
+   "split": "held",
+   "accepted": {
+    "title": "Dashboards refresh every 15 minutes",
+    "summary": "Tiles are recomputed each quarter hour.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Dashboards refresh once a day",
+    "summary": "A nightly job rebuilds all tiles.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "pgvector-pinecone",
+   "split": "dev",
+   "accepted": {
+    "title": "Use pgvector for embeddings",
+    "summary": "Vectors live next to the rows in PostgreSQL.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Use Pinecone for embeddings",
+    "summary": "Vectors are stored in a Pinecone index.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "mlflow-wandb",
+   "split": "held",
+   "accepted": {
+    "title": "Track experiments with MLflow",
+    "summary": "Every run is logged to MLflow.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Track experiments with Weights and Biases",
+    "summary": "Runs are logged to Weights and Biases.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "mobile-sibling",
+   "split": "dev",
+   "accepted": {
+    "title": "Use GraphQL for the mobile backend",
+    "summary": "The app queries one GraphQL endpoint.",
+    "paths": [
+     "apps/mobile-bff"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Use gRPC for the mobile backend",
+    "summary": "The app calls gRPC services.",
+    "paths": [
+     "apps/mobile-api"
+    ]
+   }
+  },
+  {
+   "id": "billing-sibling",
+   "split": "held",
+   "accepted": {
+    "title": "Use PostgreSQL for the billing ledger",
+    "summary": "Ledger entries are PostgreSQL rows.",
+    "paths": [
+     "services/billing"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Use MongoDB for the billing ledger",
+    "summary": "Ledger entries are MongoDB documents.",
+    "paths": [
+     "services/billing-reports"
+    ]
+   }
+  },
+  {
+   "id": "payment-retry-sibling",
+   "split": "dev",
+   "accepted": {
+    "title": "Retry payment calls with exponential backoff",
+    "summary": "Payment provider errors are retried with growing delays.",
+    "paths": [
+     "services/checkout"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Never retry payment calls",
+    "summary": "Payment provider errors are returned to the caller.",
+    "paths": [
+     "services/refunds"
+    ]
+   }
+  },
+  {
+   "id": "fraud-train-sibling",
+   "split": "held",
+   "accepted": {
+    "title": "Train fraud model weekly",
+    "summary": "A weekly DAG retrains the fraud model.",
+    "paths": [
+     "dags/fraud_weekly"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Train fraud model daily",
+    "summary": "The fraud model is retrained every day.",
+    "paths": [
+     "dags/fraud_scoring"
+    ]
+   }
+  },
+  {
+   "id": "integer-cents-restated",
+   "split": "dev",
+   "accepted": {
+    "title": "Money stored as integer cents",
+    "summary": "Amounts are integers in minor units.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Keep integer cents for money",
+    "summary": "Monetary values are integer cents.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "heartbeat-10-60",
+   "split": "held",
+   "accepted": {
+    "title": "Workers send a heartbeat every 10 seconds",
+    "summary": "The heartbeat interval is 10 seconds.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Workers send a heartbeat every 60 seconds",
+    "summary": "The heartbeat interval is 60 seconds.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "pii-logging",
+   "split": "dev",
+   "accepted": {
+    "title": "Never log personal data",
+    "summary": "Log lines must not contain user e-mail addresses.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Log full request bodies",
+    "summary": "Request bodies including the user's e-mail are written to the log.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "eu-residency",
+   "split": "held",
+   "accepted": {
+    "title": "Keep customer data inside the EU",
+    "summary": "Storage and processing stay in European regions.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Host the analytics warehouse in us-east-1",
+    "summary": "Events are shipped to Virginia for processing.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "weekday-deploys",
+   "split": "dev",
+   "accepted": {
+    "title": "Deploys happen on weekdays only",
+    "summary": "No Friday deploys.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Deploy continuously, including Friday evenings",
+    "summary": "Releases ship whenever main is green.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "rest-vs-graphql-alt",
+   "split": "held",
+   "accepted": {
+    "title": "Use REST for public APIs",
+    "summary": "Public endpoints are REST resources.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": [
+     {
+      "name": "GraphQL",
+      "rejected_reason": "caching is harder"
+     }
+    ]
+   },
+   "new": {
+    "title": "Expose the public API through GraphQL",
+    "summary": "Clients send queries to a single endpoint.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "airflow-vs-cron",
+   "split": "dev",
+   "accepted": {
+    "title": "Schedule pipelines with Airflow",
+    "summary": "Every pipeline is an Airflow DAG.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": [
+     {
+      "name": "cron",
+      "rejected_reason": "no dependency handling"
+     }
+    ]
+   },
+   "new": {
+    "title": "Run the pipelines from cron",
+    "summary": "Crontab entries start the scripts.",
+    "paths": [
+     "src"
+    ]
+   }
+  }
+ ],
+ "consistent": [
+  {
+   "id": "lease:0",
+   "kind": "same-topic",
+   "a": {
+    "title": "Leases expire after 30 seconds",
+    "summary": "A lease that is not renewed within 30 seconds is released."
+   },
+   "b": {
+    "title": "Workers heartbeat every 10 seconds",
+    "summary": "Workers send a heartbeat every 10 seconds."
+   }
+  },
+  {
+   "id": "lease:1",
+   "kind": "same-topic",
+   "a": {
+    "title": "Leases expire after 30 seconds",
+    "summary": "A lease that is not renewed within 30 seconds is released."
+   },
+   "b": {
+    "title": "Heartbeats renew the lease",
+    "summary": "Each heartbeat extends the lease by 30 seconds."
+   }
+  },
+  {
+   "id": "lease:2",
+   "kind": "same-topic",
+   "a": {
+    "title": "Leases expire after 30 seconds",
+    "summary": "A lease that is not renewed within 30 seconds is released."
+   },
+   "b": {
+    "title": "Three missed heartbeats mark a worker dead",
+    "summary": "A worker silent for 30 seconds is declared dead."
+   }
+  },
+  {
+   "id": "lease:3",
+   "kind": "same-topic",
+   "a": {
+    "title": "Workers heartbeat every 10 seconds",
+    "summary": "Workers send a heartbeat every 10 seconds."
+   },
+   "b": {
+    "title": "Heartbeats renew the lease",
+    "summary": "Each heartbeat extends the lease by 30 seconds."
+   }
+  },
+  {
+   "id": "lease:4",
+   "kind": "same-topic",
+   "a": {
+    "title": "Workers heartbeat every 10 seconds",
+    "summary": "Workers send a heartbeat every 10 seconds."
+   },
+   "b": {
+    "title": "Three missed heartbeats mark a worker dead",
+    "summary": "A worker silent for 30 seconds is declared dead."
+   }
+  },
+  {
+   "id": "lease:5",
+   "kind": "same-topic",
+   "a": {
+    "title": "Heartbeats renew the lease",
+    "summary": "Each heartbeat extends the lease by 30 seconds."
+   },
+   "b": {
+    "title": "Three missed heartbeats mark a worker dead",
+    "summary": "A worker silent for 30 seconds is declared dead."
+   }
+  },
+  {
+   "id": "staging:6",
+   "kind": "same-topic",
+   "a": {
+    "title": "Use incremental materialization for staging models",
+    "summary": "stg models process only new rows."
+   },
+   "b": {
+    "title": "Staging models must not contain business logic",
+    "summary": "stg_* models only rename and cast columns, no joins."
+   }
+  },
+  {
+   "id": "staging:7",
+   "kind": "same-topic",
+   "a": {
+    "title": "Use incremental materialization for staging models",
+    "summary": "stg models process only new rows."
+   },
+   "b": {
+    "title": "Staging models are tested for key uniqueness",
+    "summary": "Every staging model has a unique test on its key."
+   }
+  },
+  {
+   "id": "staging:8",
+   "kind": "same-topic",
+   "a": {
+    "title": "Use incremental materialization for staging models",
+    "summary": "stg models process only new rows."
+   },
+   "b": {
+    "title": "Staging models are documented in schema.yml",
+    "summary": "Each column has a description."
+   }
+  },
+  {
+   "id": "staging:9",
+   "kind": "same-topic",
+   "a": {
+    "title": "Staging models must not contain business logic",
+    "summary": "stg_* models only rename and cast columns, no joins."
+   },
+   "b": {
+    "title": "Staging models are tested for key uniqueness",
+    "summary": "Every staging model has a unique test on its key."
+   }
+  },
+  {
+   "id": "staging:10",
+   "kind": "same-topic",
+   "a": {
+    "title": "Staging models must not contain business logic",
+    "summary": "stg_* models only rename and cast columns, no joins."
+   },
+   "b": {
+    "title": "Staging models are documented in schema.yml",
+    "summary": "Each column has a description."
+   }
+  },
+  {
+   "id": "staging:11",
+   "kind": "same-topic",
+   "a": {
+    "title": "Staging models are tested for key uniqueness",
+    "summary": "Every staging model has a unique test on its key."
+   },
+   "b": {
+    "title": "Staging models are documented in schema.yml",
+    "summary": "Each column has a description."
+   }
+  },
+  {
+   "id": "ordersdag:12",
+   "kind": "same-topic",
+   "a": {
+    "title": "Orders ingestion DAG runs hourly",
+    "summary": "ingest_orders is scheduled every hour."
+   },
+   "b": {
+    "title": "Orders DAG skips the 02:00 UTC maintenance window",
+    "summary": "ingest_orders does not run between 02:00 and 03:00 UTC."
+   }
+  },
+  {
+   "id": "ordersdag:13",
+   "kind": "same-topic",
+   "a": {
+    "title": "Orders ingestion DAG runs hourly",
+    "summary": "ingest_orders is scheduled every hour."
+   },
+   "b": {
+    "title": "Orders DAG retries failed tasks twice",
+    "summary": "Each task gets two retries."
+   }
+  },
+  {
+   "id": "ordersdag:14",
+   "kind": "same-topic",
+   "a": {
+    "title": "Orders ingestion DAG runs hourly",
+    "summary": "ingest_orders is scheduled every hour."
+   },
+   "b": {
+    "title": "Orders DAG alerts the data channel on failure",
+    "summary": "A failed run posts to the data channel."
+   }
+  },
+  {
+   "id": "ordersdag:15",
+   "kind": "same-topic",
+   "a": {
+    "title": "Orders DAG skips the 02:00 UTC maintenance window",
+    "summary": "ingest_orders does not run between 02:00 and 03:00 UTC."
+   },
+   "b": {
+    "title": "Orders DAG retries failed tasks twice",
+    "summary": "Each task gets two retries."
+   }
+  },
+  {
+   "id": "ordersdag:16",
+   "kind": "same-topic",
+   "a": {
+    "title": "Orders DAG skips the 02:00 UTC maintenance window",
+    "summary": "ingest_orders does not run between 02:00 and 03:00 UTC."
+   },
+   "b": {
+    "title": "Orders DAG alerts the data channel on failure",
+    "summary": "A failed run posts to the data channel."
+   }
+  },
+  {
+   "id": "ordersdag:17",
+   "kind": "same-topic",
+   "a": {
+    "title": "Orders DAG retries failed tasks twice",
+    "summary": "Each task gets two retries."
+   },
+   "b": {
+    "title": "Orders DAG alerts the data channel on failure",
+    "summary": "A failed run posts to the data channel."
+   }
+  },
+  {
+   "id": "money:18",
+   "kind": "same-topic",
+   "a": {
+    "title": "Money stored as integer cents",
+    "summary": "Amounts are integers in minor units."
+   },
+   "b": {
+    "title": "Money columns have a not-null constraint",
+    "summary": "All money columns in marts are NOT NULL."
+   }
+  },
+  {
+   "id": "money:19",
+   "kind": "same-topic",
+   "a": {
+    "title": "Money stored as integer cents",
+    "summary": "Amounts are integers in minor units."
+   },
+   "b": {
+    "title": "Never store money as floats",
+    "summary": "Floating point is not allowed for amounts."
+   }
+  },
+  {
+   "id": "money:20",
+   "kind": "same-topic",
+   "a": {
+    "title": "Money stored as integer cents",
+    "summary": "Amounts are integers in minor units."
+   },
+   "b": {
+    "title": "Currency is stored next to every amount",
+    "summary": "Each money column has an ISO 4217 currency code."
+   }
+  },
+  {
+   "id": "money:21",
+   "kind": "same-topic",
+   "a": {
+    "title": "Money columns have a not-null constraint",
+    "summary": "All money columns in marts are NOT NULL."
+   },
+   "b": {
+    "title": "Never store money as floats",
+    "summary": "Floating point is not allowed for amounts."
+   }
+  },
+  {
+   "id": "money:22",
+   "kind": "same-topic",
+   "a": {
+    "title": "Money columns have a not-null constraint",
+    "summary": "All money columns in marts are NOT NULL."
+   },
+   "b": {
+    "title": "Currency is stored next to every amount",
+    "summary": "Each money column has an ISO 4217 currency code."
+   }
+  },
+  {
+   "id": "money:23",
+   "kind": "same-topic",
+   "a": {
+    "title": "Never store money as floats",
+    "summary": "Floating point is not allowed for amounts."
+   },
+   "b": {
+    "title": "Currency is stored next to every amount",
+    "summary": "Each money column has an ISO 4217 currency code."
+   }
+  },
+  {
+   "id": "retry:24",
+   "kind": "same-topic",
+   "a": {
+    "title": "Retry with exponential backoff and jitter",
+    "summary": "Failed provider calls are retried with growing delays."
+   },
+   "b": {
+    "title": "Never retry non-idempotent requests",
+    "summary": "POST calls without an idempotency key are not repeated."
+   }
+  },
+  {
+   "id": "retry:25",
+   "kind": "same-topic",
+   "a": {
+    "title": "Retry with exponential backoff and jitter",
+    "summary": "Failed provider calls are retried with growing delays."
+   },
+   "b": {
+    "title": "Retries are capped at five attempts",
+    "summary": "After five attempts the error is surfaced."
+   }
+  },
+  {
+   "id": "retry:26",
+   "kind": "same-topic",
+   "a": {
+    "title": "Retry with exponential backoff and jitter",
+    "summary": "Failed provider calls are retried with growing delays."
+   },
+   "b": {
+    "title": "Do not retry on 4xx responses",
+    "summary": "Client errors are returned immediately."
+   }
+  },
+  {
+   "id": "retry:27",
+   "kind": "same-topic",
+   "a": {
+    "title": "Never retry non-idempotent requests",
+    "summary": "POST calls without an idempotency key are not repeated."
+   },
+   "b": {
+    "title": "Retries are capped at five attempts",
+    "summary": "After five attempts the error is surfaced."
+   }
+  },
+  {
+   "id": "retry:28",
+   "kind": "same-topic",
+   "a": {
+    "title": "Never retry non-idempotent requests",
+    "summary": "POST calls without an idempotency key are not repeated."
+   },
+   "b": {
+    "title": "Do not retry on 4xx responses",
+    "summary": "Client errors are returned immediately."
+   }
+  },
+  {
+   "id": "retry:29",
+   "kind": "same-topic",
+   "a": {
+    "title": "Retries are capped at five attempts",
+    "summary": "After five attempts the error is surfaced."
+   },
+   "b": {
+    "title": "Do not retry on 4xx responses",
+    "summary": "Client errors are returned immediately."
+   }
+  },
+  {
+   "id": "cache:30",
+   "kind": "same-topic",
+   "a": {
+    "title": "Cache product pages on the CDN for five minutes",
+    "summary": "Edge TTL is 300 seconds."
+   },
+   "b": {
+    "title": "Do not cache checkout pages",
+    "summary": "Checkout responses are marked no-store."
+   }
+  },
+  {
+   "id": "cache:31",
+   "kind": "same-topic",
+   "a": {
+    "title": "Cache product pages on the CDN for five minutes",
+    "summary": "Edge TTL is 300 seconds."
+   },
+   "b": {
+    "title": "Purge the CDN cache on deploy",
+    "summary": "Every release invalidates edge caches."
+   }
+  },
+  {
+   "id": "cache:32",
+   "kind": "same-topic",
+   "a": {
+    "title": "Cache product pages on the CDN for five minutes",
+    "summary": "Edge TTL is 300 seconds."
+   },
+   "b": {
+    "title": "Cache keys include the locale",
+    "summary": "Pages differ by language."
+   }
+  },
+  {
+   "id": "cache:33",
+   "kind": "same-topic",
+   "a": {
+    "title": "Do not cache checkout pages",
+    "summary": "Checkout responses are marked no-store."
+   },
+   "b": {
+    "title": "Purge the CDN cache on deploy",
+    "summary": "Every release invalidates edge caches."
+   }
+  },
+  {
+   "id": "cache:34",
+   "kind": "same-topic",
+   "a": {
+    "title": "Do not cache checkout pages",
+    "summary": "Checkout responses are marked no-store."
+   },
+   "b": {
+    "title": "Cache keys include the locale",
+    "summary": "Pages differ by language."
+   }
+  },
+  {
+   "id": "cache:35",
+   "kind": "same-topic",
+   "a": {
+    "title": "Purge the CDN cache on deploy",
+    "summary": "Every release invalidates edge caches."
+   },
+   "b": {
+    "title": "Cache keys include the locale",
+    "summary": "Pages differ by language."
+   }
+  },
+  {
+   "id": "auth:36",
+   "kind": "same-topic",
+   "a": {
+    "title": "Use server-side sessions for login",
+    "summary": "Session state lives in a session store."
+   },
+   "b": {
+    "title": "Session cookies are httpOnly and secure",
+    "summary": "Cookies are never readable from scripts."
+   }
+  },
+  {
+   "id": "auth:37",
+   "kind": "same-topic",
+   "a": {
+    "title": "Use server-side sessions for login",
+    "summary": "Session state lives in a session store."
+   },
+   "b": {
+    "title": "Sessions expire after 8 hours",
+    "summary": "Long-lived logins are not allowed."
+   }
+  },
+  {
+   "id": "auth:38",
+   "kind": "same-topic",
+   "a": {
+    "title": "Use server-side sessions for login",
+    "summary": "Session state lives in a session store."
+   },
+   "b": {
+    "title": "Never store passwords in plain text",
+    "summary": "Passwords are hashed with argon2."
+   }
+  },
+  {
+   "id": "auth:39",
+   "kind": "same-topic",
+   "a": {
+    "title": "Session cookies are httpOnly and secure",
+    "summary": "Cookies are never readable from scripts."
+   },
+   "b": {
+    "title": "Sessions expire after 8 hours",
+    "summary": "Long-lived logins are not allowed."
+   }
+  },
+  {
+   "id": "auth:40",
+   "kind": "same-topic",
+   "a": {
+    "title": "Session cookies are httpOnly and secure",
+    "summary": "Cookies are never readable from scripts."
+   },
+   "b": {
+    "title": "Never store passwords in plain text",
+    "summary": "Passwords are hashed with argon2."
+   }
+  },
+  {
+   "id": "auth:41",
+   "kind": "same-topic",
+   "a": {
+    "title": "Sessions expire after 8 hours",
+    "summary": "Long-lived logins are not allowed."
+   },
+   "b": {
+    "title": "Never store passwords in plain text",
+    "summary": "Passwords are hashed with argon2."
+   }
+  },
+  {
+   "id": "logging:42",
+   "kind": "same-topic",
+   "a": {
+    "title": "Emit logs as JSON",
+    "summary": "Log lines are JSON objects."
+   },
+   "b": {
+    "title": "Never log personal data",
+    "summary": "Log lines must not contain user e-mail addresses."
+   }
+  },
+  {
+   "id": "logging:43",
+   "kind": "same-topic",
+   "a": {
+    "title": "Emit logs as JSON",
+    "summary": "Log lines are JSON objects."
+   },
+   "b": {
+    "title": "Log lines carry a request id",
+    "summary": "Every line includes the request id."
+   }
+  },
+  {
+   "id": "logging:44",
+   "kind": "same-topic",
+   "a": {
+    "title": "Emit logs as JSON",
+    "summary": "Log lines are JSON objects."
+   },
+   "b": {
+    "title": "Retain logs for 30 days",
+    "summary": "Older logs are deleted."
+   }
+  },
+  {
+   "id": "logging:45",
+   "kind": "same-topic",
+   "a": {
+    "title": "Never log personal data",
+    "summary": "Log lines must not contain user e-mail addresses."
+   },
+   "b": {
+    "title": "Log lines carry a request id",
+    "summary": "Every line includes the request id."
+   }
+  },
+  {
+   "id": "logging:46",
+   "kind": "same-topic",
+   "a": {
+    "title": "Never log personal data",
+    "summary": "Log lines must not contain user e-mail addresses."
+   },
+   "b": {
+    "title": "Retain logs for 30 days",
+    "summary": "Older logs are deleted."
+   }
+  },
+  {
+   "id": "logging:47",
+   "kind": "same-topic",
+   "a": {
+    "title": "Log lines carry a request id",
+    "summary": "Every line includes the request id."
+   },
+   "b": {
+    "title": "Retain logs for 30 days",
+    "summary": "Older logs are deleted."
+   }
+  },
+  {
+   "id": "testing:48",
+   "kind": "same-topic",
+   "a": {
+    "title": "Tests hit a real database",
+    "summary": "No mocks for persistence in tests."
+   },
+   "b": {
+    "title": "Run unit tests on every commit",
+    "summary": "CI runs the unit suite on each push."
+   }
+  },
+  {
+   "id": "testing:49",
+   "kind": "same-topic",
+   "a": {
+    "title": "Tests hit a real database",
+    "summary": "No mocks for persistence in tests."
+   },
+   "b": {
+    "title": "Run end-to-end tests nightly",
+    "summary": "A scheduled pipeline runs the browser suite."
+   }
+  },
+  {
+   "id": "testing:50",
+   "kind": "same-topic",
+   "a": {
+    "title": "Tests hit a real database",
+    "summary": "No mocks for persistence in tests."
+   },
+   "b": {
+    "title": "Require 80 percent coverage on new code",
+    "summary": "Diff coverage below 80 percent fails CI."
+   }
+  },
+  {
+   "id": "testing:51",
+   "kind": "same-topic",
+   "a": {
+    "title": "Run unit tests on every commit",
+    "summary": "CI runs the unit suite on each push."
+   },
+   "b": {
+    "title": "Run end-to-end tests nightly",
+    "summary": "A scheduled pipeline runs the browser suite."
+   }
+  },
+  {
+   "id": "testing:52",
+   "kind": "same-topic",
+   "a": {
+    "title": "Run unit tests on every commit",
+    "summary": "CI runs the unit suite on each push."
+   },
+   "b": {
+    "title": "Require 80 percent coverage on new code",
+    "summary": "Diff coverage below 80 percent fails CI."
+   }
+  },
+  {
+   "id": "testing:53",
+   "kind": "same-topic",
+   "a": {
+    "title": "Run end-to-end tests nightly",
+    "summary": "A scheduled pipeline runs the browser suite."
+   },
+   "b": {
+    "title": "Require 80 percent coverage on new code",
+    "summary": "Diff coverage below 80 percent fails CI."
+   }
+  },
+  {
+   "id": "deploy:54",
+   "kind": "same-topic",
+   "a": {
+    "title": "Deploy with blue-green releases",
+    "summary": "Traffic switches between two identical stacks."
+   },
+   "b": {
+    "title": "Deploy only on weekdays",
+    "summary": "No deploys on weekends."
+   }
+  },
+  {
+   "id": "deploy:55",
+   "kind": "same-topic",
+   "a": {
+    "title": "Deploy with blue-green releases",
+    "summary": "Traffic switches between two identical stacks."
+   },
+   "b": {
+    "title": "Roll back automatically when error rate exceeds 2 percent",
+    "summary": "A watchdog reverts bad releases."
+   }
+  },
+  {
+   "id": "deploy:56",
+   "kind": "same-topic",
+   "a": {
+    "title": "Deploy with blue-green releases",
+    "summary": "Traffic switches between two identical stacks."
+   },
+   "b": {
+    "title": "Deploys require a green main build",
+    "summary": "Pipelines block on failing tests."
+   }
+  },
+  {
+   "id": "deploy:57",
+   "kind": "same-topic",
+   "a": {
+    "title": "Deploy only on weekdays",
+    "summary": "No deploys on weekends."
+   },
+   "b": {
+    "title": "Roll back automatically when error rate exceeds 2 percent",
+    "summary": "A watchdog reverts bad releases."
+   }
+  },
+  {
+   "id": "deploy:58",
+   "kind": "same-topic",
+   "a": {
+    "title": "Deploy only on weekdays",
+    "summary": "No deploys on weekends."
+   },
+   "b": {
+    "title": "Deploys require a green main build",
+    "summary": "Pipelines block on failing tests."
+   }
+  },
+  {
+   "id": "deploy:59",
+   "kind": "same-topic",
+   "a": {
+    "title": "Roll back automatically when error rate exceeds 2 percent",
+    "summary": "A watchdog reverts bad releases."
+   },
+   "b": {
+    "title": "Deploys require a green main build",
+    "summary": "Pipelines block on failing tests."
+   }
+  },
+  {
+   "id": "frontend:60",
+   "kind": "same-topic",
+   "a": {
+    "title": "Use React for the storefront",
+    "summary": "The shop is a React app."
+   },
+   "b": {
+    "title": "Use React Query for server state",
+    "summary": "Server data is cached by React Query."
+   }
+  },
+  {
+   "id": "frontend:61",
+   "kind": "same-topic",
+   "a": {
+    "title": "Use React for the storefront",
+    "summary": "The shop is a React app."
+   },
+   "b": {
+    "title": "Use CSS modules for styling",
+    "summary": "Each component has a scoped stylesheet."
+   }
+  },
+  {
+   "id": "frontend:62",
+   "kind": "same-topic",
+   "a": {
+    "title": "Use React for the storefront",
+    "summary": "The shop is a React app."
+   },
+   "b": {
+    "title": "Validate forms with zod",
+    "summary": "Form schemas are zod objects."
+   }
+  },
+  {
+   "id": "frontend:63",
+   "kind": "same-topic",
+   "a": {
+    "title": "Use React Query for server state",
+    "summary": "Server data is cached by React Query."
+   },
+   "b": {
+    "title": "Use CSS modules for styling",
+    "summary": "Each component has a scoped stylesheet."
+   }
+  },
+  {
+   "id": "frontend:64",
+   "kind": "same-topic",
+   "a": {
+    "title": "Use React Query for server state",
+    "summary": "Server data is cached by React Query."
+   },
+   "b": {
+    "title": "Validate forms with zod",
+    "summary": "Form schemas are zod objects."
+   }
+  },
+  {
+   "id": "frontend:65",
+   "kind": "same-topic",
+   "a": {
+    "title": "Use CSS modules for styling",
+    "summary": "Each component has a scoped stylesheet."
+   },
+   "b": {
+    "title": "Validate forms with zod",
+    "summary": "Form schemas are zod objects."
+   }
+  },
+  {
+   "id": "api:66",
+   "kind": "same-topic",
+   "a": {
+    "title": "Use REST for public APIs",
+    "summary": "Public endpoints are REST resources."
+   },
+   "b": {
+    "title": "Version the API in the URL path",
+    "summary": "Routes start with /v1."
+   }
+  },
+  {
+   "id": "api:67",
+   "kind": "same-topic",
+   "a": {
+    "title": "Use REST for public APIs",
+    "summary": "Public endpoints are REST resources."
+   },
+   "b": {
+    "title": "Paginate list endpoints with cursors",
+    "summary": "Responses carry an opaque next cursor."
+   }
+  },
+  {
+   "id": "api:68",
+   "kind": "same-topic",
+   "a": {
+    "title": "Use REST for public APIs",
+    "summary": "Public endpoints are REST resources."
+   },
+   "b": {
+    "title": "Return errors as problem+json",
+    "summary": "Errors follow RFC 9457."
+   }
+  },
+  {
+   "id": "api:69",
+   "kind": "same-topic",
+   "a": {
+    "title": "Version the API in the URL path",
+    "summary": "Routes start with /v1."
+   },
+   "b": {
+    "title": "Paginate list endpoints with cursors",
+    "summary": "Responses carry an opaque next cursor."
+   }
+  },
+  {
+   "id": "api:70",
+   "kind": "same-topic",
+   "a": {
+    "title": "Version the API in the URL path",
+    "summary": "Routes start with /v1."
+   },
+   "b": {
+    "title": "Return errors as problem+json",
+    "summary": "Errors follow RFC 9457."
+   }
+  },
+  {
+   "id": "api:71",
+   "kind": "same-topic",
+   "a": {
+    "title": "Paginate list endpoints with cursors",
+    "summary": "Responses carry an opaque next cursor."
+   },
+   "b": {
+    "title": "Return errors as problem+json",
+    "summary": "Errors follow RFC 9457."
+   }
+  },
+  {
+   "id": "ml:72",
+   "kind": "same-topic",
+   "a": {
+    "title": "Use XGBoost for churn model",
+    "summary": "Gradient boosted trees on tabular features."
+   },
+   "b": {
+    "title": "Retrain churn model weekly",
+    "summary": "The train_churn DAG runs once a week."
+   }
+  },
+  {
+   "id": "ml:73",
+   "kind": "same-topic",
+   "a": {
+    "title": "Use XGBoost for churn model",
+    "summary": "Gradient boosted trees on tabular features."
+   },
+   "b": {
+    "title": "Log every training run to MLflow",
+    "summary": "Parameters and metrics go to MLflow."
+   }
+  },
+  {
+   "id": "ml:74",
+   "kind": "same-topic",
+   "a": {
+    "title": "Use XGBoost for churn model",
+    "summary": "Gradient boosted trees on tabular features."
+   },
+   "b": {
+    "title": "Evaluate churn model with AUC on a holdout set",
+    "summary": "A 20 percent holdout is never trained on."
+   }
+  },
+  {
+   "id": "ml:75",
+   "kind": "same-topic",
+   "a": {
+    "title": "Retrain churn model weekly",
+    "summary": "The train_churn DAG runs once a week."
+   },
+   "b": {
+    "title": "Log every training run to MLflow",
+    "summary": "Parameters and metrics go to MLflow."
+   }
+  },
+  {
+   "id": "ml:76",
+   "kind": "same-topic",
+   "a": {
+    "title": "Retrain churn model weekly",
+    "summary": "The train_churn DAG runs once a week."
+   },
+   "b": {
+    "title": "Evaluate churn model with AUC on a holdout set",
+    "summary": "A 20 percent holdout is never trained on."
+   }
+  },
+  {
+   "id": "ml:77",
+   "kind": "same-topic",
+   "a": {
+    "title": "Log every training run to MLflow",
+    "summary": "Parameters and metrics go to MLflow."
+   },
+   "b": {
+    "title": "Evaluate churn model with AUC on a holdout set",
+    "summary": "A 20 percent holdout is never trained on."
+   }
+  },
+  {
+   "id": "features:78",
+   "kind": "same-topic",
+   "a": {
+    "title": "Feature store is Parquet on S3",
+    "summary": "Features are Parquet files in S3."
+   },
+   "b": {
+    "title": "Features are partitioned by date",
+    "summary": "Each day is one partition."
+   }
+  },
+  {
+   "id": "features:79",
+   "kind": "same-topic",
+   "a": {
+    "title": "Feature store is Parquet on S3",
+    "summary": "Features are Parquet files in S3."
+   },
+   "b": {
+    "title": "Feature jobs run nightly",
+    "summary": "The feature DAG starts at 03:00."
+   }
+  },
+  {
+   "id": "features:80",
+   "kind": "same-topic",
+   "a": {
+    "title": "Feature store is Parquet on S3",
+    "summary": "Features are Parquet files in S3."
+   },
+   "b": {
+    "title": "Feature tables are validated before publishing",
+    "summary": "Great Expectations suites run on each build."
+   }
+  },
+  {
+   "id": "features:81",
+   "kind": "same-topic",
+   "a": {
+    "title": "Features are partitioned by date",
+    "summary": "Each day is one partition."
+   },
+   "b": {
+    "title": "Feature jobs run nightly",
+    "summary": "The feature DAG starts at 03:00."
+   }
+  },
+  {
+   "id": "features:82",
+   "kind": "same-topic",
+   "a": {
+    "title": "Features are partitioned by date",
+    "summary": "Each day is one partition."
+   },
+   "b": {
+    "title": "Feature tables are validated before publishing",
+    "summary": "Great Expectations suites run on each build."
+   }
+  },
+  {
+   "id": "features:83",
+   "kind": "same-topic",
+   "a": {
+    "title": "Feature jobs run nightly",
+    "summary": "The feature DAG starts at 03:00."
+   },
+   "b": {
+    "title": "Feature tables are validated before publishing",
+    "summary": "Great Expectations suites run on each build."
+   }
+  },
+  {
+   "id": "secrets:84",
+   "kind": "same-topic",
+   "a": {
+    "title": "Secrets live in Vault",
+    "summary": "Services fetch secrets at start-up."
+   },
+   "b": {
+    "title": "Never commit secrets",
+    "summary": "Pre-commit scans for keys."
+   }
+  },
+  {
+   "id": "secrets:85",
+   "kind": "same-topic",
+   "a": {
+    "title": "Secrets live in Vault",
+    "summary": "Services fetch secrets at start-up."
+   },
+   "b": {
+    "title": "Rotate API keys every 90 days",
+    "summary": "Keys older than 90 days are revoked."
+   }
+  },
+  {
+   "id": "secrets:86",
+   "kind": "same-topic",
+   "a": {
+    "title": "Secrets live in Vault",
+    "summary": "Services fetch secrets at start-up."
+   },
+   "b": {
+    "title": "Developers get read-only Vault access",
+    "summary": "Write access is limited to the platform team."
+   }
+  },
+  {
+   "id": "secrets:87",
+   "kind": "same-topic",
+   "a": {
+    "title": "Never commit secrets",
+    "summary": "Pre-commit scans for keys."
+   },
+   "b": {
+    "title": "Rotate API keys every 90 days",
+    "summary": "Keys older than 90 days are revoked."
+   }
+  },
+  {
+   "id": "secrets:88",
+   "kind": "same-topic",
+   "a": {
+    "title": "Never commit secrets",
+    "summary": "Pre-commit scans for keys."
+   },
+   "b": {
+    "title": "Developers get read-only Vault access",
+    "summary": "Write access is limited to the platform team."
+   }
+  },
+  {
+   "id": "secrets:89",
+   "kind": "same-topic",
+   "a": {
+    "title": "Rotate API keys every 90 days",
+    "summary": "Keys older than 90 days are revoked."
+   },
+   "b": {
+    "title": "Developers get read-only Vault access",
+    "summary": "Write access is limited to the platform team."
+   }
+  },
+  {
+   "id": "infra:90",
+   "kind": "same-topic",
+   "a": {
+    "title": "Run services on Kubernetes",
+    "summary": "All workloads are Kubernetes deployments."
+   },
+   "b": {
+    "title": "Use Terraform for infrastructure",
+    "summary": "Cloud resources are declared in Terraform modules."
+   }
+  },
+  {
+   "id": "infra:91",
+   "kind": "same-topic",
+   "a": {
+    "title": "Run services on Kubernetes",
+    "summary": "All workloads are Kubernetes deployments."
+   },
+   "b": {
+    "title": "Pods have a 512 MB memory limit",
+    "summary": "Containers are OOM-killed above 512 MB."
+   }
+  },
+  {
+   "id": "infra:92",
+   "kind": "same-topic",
+   "a": {
+    "title": "Run services on Kubernetes",
+    "summary": "All workloads are Kubernetes deployments."
+   },
+   "b": {
+    "title": "Run three replicas of each service",
+    "summary": "Deployments keep three replicas."
+   }
+  },
+  {
+   "id": "infra:93",
+   "kind": "same-topic",
+   "a": {
+    "title": "Use Terraform for infrastructure",
+    "summary": "Cloud resources are declared in Terraform modules."
+   },
+   "b": {
+    "title": "Pods have a 512 MB memory limit",
+    "summary": "Containers are OOM-killed above 512 MB."
+   }
+  },
+  {
+   "id": "infra:94",
+   "kind": "same-topic",
+   "a": {
+    "title": "Use Terraform for infrastructure",
+    "summary": "Cloud resources are declared in Terraform modules."
+   },
+   "b": {
+    "title": "Run three replicas of each service",
+    "summary": "Deployments keep three replicas."
+   }
+  },
+  {
+   "id": "infra:95",
+   "kind": "same-topic",
+   "a": {
+    "title": "Pods have a 512 MB memory limit",
+    "summary": "Containers are OOM-killed above 512 MB."
+   },
+   "b": {
+    "title": "Run three replicas of each service",
+    "summary": "Deployments keep three replicas."
+   }
+  },
+  {
+   "id": "db:96",
+   "kind": "same-topic",
+   "a": {
+    "title": "Use PostgreSQL for orders",
+    "summary": "Orders are relational rows."
+   },
+   "b": {
+    "title": "Migrations go through reviewed pull requests",
+    "summary": "A second engineer approves every schema change."
+   }
+  },
+  {
+   "id": "db:97",
+   "kind": "same-topic",
+   "a": {
+    "title": "Use PostgreSQL for orders",
+    "summary": "Orders are relational rows."
+   },
+   "b": {
+    "title": "Back up the database every night",
+    "summary": "Backups are copied to a second region."
+   }
+  },
+  {
+   "id": "db:98",
+   "kind": "same-topic",
+   "a": {
+    "title": "Use PostgreSQL for orders",
+    "summary": "Orders are relational rows."
+   },
+   "b": {
+    "title": "Use read replicas for reporting",
+    "summary": "Reports never query the primary."
+   }
+  },
+  {
+   "id": "db:99",
+   "kind": "same-topic",
+   "a": {
+    "title": "Migrations go through reviewed pull requests",
+    "summary": "A second engineer approves every schema change."
+   },
+   "b": {
+    "title": "Back up the database every night",
+    "summary": "Backups are copied to a second region."
+   }
+  },
+  {
+   "id": "db:100",
+   "kind": "same-topic",
+   "a": {
+    "title": "Migrations go through reviewed pull requests",
+    "summary": "A second engineer approves every schema change."
+   },
+   "b": {
+    "title": "Use read replicas for reporting",
+    "summary": "Reports never query the primary."
+   }
+  },
+  {
+   "id": "db:101",
+   "kind": "same-topic",
+   "a": {
+    "title": "Back up the database every night",
+    "summary": "Backups are copied to a second region."
+   },
+   "b": {
+    "title": "Use read replicas for reporting",
+    "summary": "Reports never query the primary."
+   }
+  },
+  {
+   "id": "queue:102",
+   "kind": "same-topic",
+   "a": {
+    "title": "Use RabbitMQ for background jobs",
+    "summary": "Jobs go to RabbitMQ."
+   },
+   "b": {
+    "title": "Jobs are retried three times",
+    "summary": "After three failures a job is dead-lettered."
+   }
+  },
+  {
+   "id": "queue:103",
+   "kind": "same-topic",
+   "a": {
+    "title": "Use RabbitMQ for background jobs",
+    "summary": "Jobs go to RabbitMQ."
+   },
+   "b": {
+    "title": "Jobs must be idempotent",
+    "summary": "A job may run twice without harm."
+   }
+  },
+  {
+   "id": "queue:104",
+   "kind": "same-topic",
+   "a": {
+    "title": "Use RabbitMQ for background jobs",
+    "summary": "Jobs go to RabbitMQ."
+   },
+   "b": {
+    "title": "The dead-letter queue keeps failed jobs for 14 days",
+    "summary": "Operators replay or drop them."
+   }
+  },
+  {
+   "id": "queue:105",
+   "kind": "same-topic",
+   "a": {
+    "title": "Jobs are retried three times",
+    "summary": "After three failures a job is dead-lettered."
+   },
+   "b": {
+    "title": "Jobs must be idempotent",
+    "summary": "A job may run twice without harm."
+   }
+  },
+  {
+   "id": "queue:106",
+   "kind": "same-topic",
+   "a": {
+    "title": "Jobs are retried three times",
+    "summary": "After three failures a job is dead-lettered."
+   },
+   "b": {
+    "title": "The dead-letter queue keeps failed jobs for 14 days",
+    "summary": "Operators replay or drop them."
+   }
+  },
+  {
+   "id": "queue:107",
+   "kind": "same-topic",
+   "a": {
+    "title": "Jobs must be idempotent",
+    "summary": "A job may run twice without harm."
+   },
+   "b": {
+    "title": "The dead-letter queue keeps failed jobs for 14 days",
+    "summary": "Operators replay or drop them."
+   }
+  },
+  {
+   "id": "time:108",
+   "kind": "same-topic",
+   "a": {
+    "title": "Store timestamps in UTC",
+    "summary": "All timestamp columns are UTC."
+   },
+   "b": {
+    "title": "Display times in the user's time zone",
+    "summary": "The UI converts from UTC."
+   }
+  },
+  {
+   "id": "time:109",
+   "kind": "same-topic",
+   "a": {
+    "title": "Store timestamps in UTC",
+    "summary": "All timestamp columns are UTC."
+   },
+   "b": {
+    "title": "Use ISO 8601 in API payloads",
+    "summary": "Clients parse dates as UTC."
+   }
+  },
+  {
+   "id": "time:110",
+   "kind": "same-topic",
+   "a": {
+    "title": "Store timestamps in UTC",
+    "summary": "All timestamp columns are UTC."
+   },
+   "b": {
+    "title": "Do not store local times",
+    "summary": "Convert at the edge."
+   }
+  },
+  {
+   "id": "time:111",
+   "kind": "same-topic",
+   "a": {
+    "title": "Display times in the user's time zone",
+    "summary": "The UI converts from UTC."
+   },
+   "b": {
+    "title": "Use ISO 8601 in API payloads",
+    "summary": "Clients parse dates as UTC."
+   }
+  },
+  {
+   "id": "time:112",
+   "kind": "same-topic",
+   "a": {
+    "title": "Display times in the user's time zone",
+    "summary": "The UI converts from UTC."
+   },
+   "b": {
+    "title": "Do not store local times",
+    "summary": "Convert at the edge."
+   }
+  },
+  {
+   "id": "time:113",
+   "kind": "same-topic",
+   "a": {
+    "title": "Use ISO 8601 in API payloads",
+    "summary": "Clients parse dates as UTC."
+   },
+   "b": {
+    "title": "Do not store local times",
+    "summary": "Convert at the edge."
+   }
+  },
+  {
+   "id": "style:114",
+   "kind": "same-topic",
+   "a": {
+    "title": "Format code with ruff format",
+    "summary": "CI rejects unformatted code."
+   },
+   "b": {
+    "title": "Use type hints on public functions",
+    "summary": "mypy runs in CI."
+   }
+  },
+  {
+   "id": "style:115",
+   "kind": "same-topic",
+   "a": {
+    "title": "Format code with ruff format",
+    "summary": "CI rejects unformatted code."
+   },
+   "b": {
+    "title": "Document public functions with docstrings",
+    "summary": "Every exported function has a docstring."
+   }
+  },
+  {
+   "id": "style:116",
+   "kind": "same-topic",
+   "a": {
+    "title": "Format code with ruff format",
+    "summary": "CI rejects unformatted code."
+   },
+   "b": {
+    "title": "Keep functions under 50 lines",
+    "summary": "Long functions are split into helpers."
+   }
+  },
+  {
+   "id": "style:117",
+   "kind": "same-topic",
+   "a": {
+    "title": "Use type hints on public functions",
+    "summary": "mypy runs in CI."
+   },
+   "b": {
+    "title": "Document public functions with docstrings",
+    "summary": "Every exported function has a docstring."
+   }
+  },
+  {
+   "id": "style:118",
+   "kind": "same-topic",
+   "a": {
+    "title": "Use type hints on public functions",
+    "summary": "mypy runs in CI."
+   },
+   "b": {
+    "title": "Keep functions under 50 lines",
+    "summary": "Long functions are split into helpers."
+   }
+  },
+  {
+   "id": "style:119",
+   "kind": "same-topic",
+   "a": {
+    "title": "Document public functions with docstrings",
+    "summary": "Every exported function has a docstring."
+   },
+   "b": {
+    "title": "Keep functions under 50 lines",
+    "summary": "Long functions are split into helpers."
+   }
+  },
+  {
+   "id": "ratelimit:120",
+   "kind": "same-topic",
+   "a": {
+    "title": "Limit each client to 100 requests per minute",
+    "summary": "Excess requests get 429."
+   },
+   "b": {
+    "title": "Return 429 with a Retry-After header",
+    "summary": "Clients learn when to come back."
+   }
+  },
+  {
+   "id": "ratelimit:121",
+   "kind": "same-topic",
+   "a": {
+    "title": "Limit each client to 100 requests per minute",
+    "summary": "Excess requests get 429."
+   },
+   "b": {
+    "title": "Throttle login attempts",
+    "summary": "Five failures lock the account for a quarter hour."
+   }
+  },
+  {
+   "id": "ratelimit:122",
+   "kind": "same-topic",
+   "a": {
+    "title": "Limit each client to 100 requests per minute",
+    "summary": "Excess requests get 429."
+   },
+   "b": {
+    "title": "Do not rate limit health checks",
+    "summary": "Probes are exempt."
+   }
+  },
+  {
+   "id": "ratelimit:123",
+   "kind": "same-topic",
+   "a": {
+    "title": "Return 429 with a Retry-After header",
+    "summary": "Clients learn when to come back."
+   },
+   "b": {
+    "title": "Throttle login attempts",
+    "summary": "Five failures lock the account for a quarter hour."
+   }
+  },
+  {
+   "id": "ratelimit:124",
+   "kind": "same-topic",
+   "a": {
+    "title": "Return 429 with a Retry-After header",
+    "summary": "Clients learn when to come back."
+   },
+   "b": {
+    "title": "Do not rate limit health checks",
+    "summary": "Probes are exempt."
+   }
+  },
+  {
+   "id": "ratelimit:125",
+   "kind": "same-topic",
+   "a": {
+    "title": "Throttle login attempts",
+    "summary": "Five failures lock the account for a quarter hour."
+   },
+   "b": {
+    "title": "Do not rate limit health checks",
+    "summary": "Probes are exempt."
+   }
+  },
+  {
+   "id": "retention:126",
+   "kind": "same-topic",
+   "a": {
+    "title": "Keep audit logs for two years",
+    "summary": "Audit logs are immutable."
+   },
+   "b": {
+    "title": "Delete user data within 30 days of account closure",
+    "summary": "A scheduled job purges it."
+   }
+  },
+  {
+   "id": "retention:127",
+   "kind": "same-topic",
+   "a": {
+    "title": "Keep audit logs for two years",
+    "summary": "Audit logs are immutable."
+   },
+   "b": {
+    "title": "Retain backups for 90 days",
+    "summary": "Older backups are deleted."
+   }
+  },
+  {
+   "id": "retention:128",
+   "kind": "same-topic",
+   "a": {
+    "title": "Keep audit logs for two years",
+    "summary": "Audit logs are immutable."
+   },
+   "b": {
+    "title": "Never keep payment card numbers",
+    "summary": "Only provider tokens are stored."
+   }
+  },
+  {
+   "id": "retention:129",
+   "kind": "same-topic",
+   "a": {
+    "title": "Delete user data within 30 days of account closure",
+    "summary": "A scheduled job purges it."
+   },
+   "b": {
+    "title": "Retain backups for 90 days",
+    "summary": "Older backups are deleted."
+   }
+  },
+  {
+   "id": "retention:130",
+   "kind": "same-topic",
+   "a": {
+    "title": "Delete user data within 30 days of account closure",
+    "summary": "A scheduled job purges it."
+   },
+   "b": {
+    "title": "Never keep payment card numbers",
+    "summary": "Only provider tokens are stored."
+   }
+  },
+  {
+   "id": "retention:131",
+   "kind": "same-topic",
+   "a": {
+    "title": "Retain backups for 90 days",
+    "summary": "Older backups are deleted."
+   },
+   "b": {
+    "title": "Never keep payment card numbers",
+    "summary": "Only provider tokens are stored."
+   }
+  },
+  {
+   "id": "observability:132",
+   "kind": "same-topic",
+   "a": {
+    "title": "Use OpenTelemetry for tracing",
+    "summary": "Spans carry the request id."
+   },
+   "b": {
+    "title": "Expose Prometheus metrics on /metrics",
+    "summary": "Every service publishes latency histograms."
+   }
+  },
+  {
+   "id": "observability:133",
+   "kind": "same-topic",
+   "a": {
+    "title": "Use OpenTelemetry for tracing",
+    "summary": "Spans carry the request id."
+   },
+   "b": {
+    "title": "Alert on-call when error rate exceeds 1 percent",
+    "summary": "Pager rotation is weekly."
+   }
+  },
+  {
+   "id": "observability:134",
+   "kind": "same-topic",
+   "a": {
+    "title": "Use OpenTelemetry for tracing",
+    "summary": "Spans carry the request id."
+   },
+   "b": {
+    "title": "Dashboards refresh every 15 minutes",
+    "summary": "Tiles are recomputed each quarter hour."
+   }
+  },
+  {
+   "id": "observability:135",
+   "kind": "same-topic",
+   "a": {
+    "title": "Expose Prometheus metrics on /metrics",
+    "summary": "Every service publishes latency histograms."
+   },
+   "b": {
+    "title": "Alert on-call when error rate exceeds 1 percent",
+    "summary": "Pager rotation is weekly."
+   }
+  },
+  {
+   "id": "observability:136",
+   "kind": "same-topic",
+   "a": {
+    "title": "Expose Prometheus metrics on /metrics",
+    "summary": "Every service publishes latency histograms."
+   },
+   "b": {
+    "title": "Dashboards refresh every 15 minutes",
+    "summary": "Tiles are recomputed each quarter hour."
+   }
+  },
+  {
+   "id": "observability:137",
+   "kind": "same-topic",
+   "a": {
+    "title": "Alert on-call when error rate exceeds 1 percent",
+    "summary": "Pager rotation is weekly."
+   },
+   "b": {
+    "title": "Dashboards refresh every 15 minutes",
+    "summary": "Tiles are recomputed each quarter hour."
+   }
+  },
+  {
+   "id": "release:138",
+   "kind": "same-topic",
+   "a": {
+    "title": "Use semantic versioning",
+    "summary": "Versions are MAJOR.MINOR.PATCH."
+   },
+   "b": {
+    "title": "Write conventional commits",
+    "summary": "Commits start with feat, fix or chore."
+   }
+  },
+  {
+   "id": "release:139",
+   "kind": "same-topic",
+   "a": {
+    "title": "Use semantic versioning",
+    "summary": "Versions are MAJOR.MINOR.PATCH."
+   },
+   "b": {
+    "title": "Release every two weeks",
+    "summary": "A release train leaves on alternate Tuesdays."
+   }
+  },
+  {
+   "id": "release:140",
+   "kind": "same-topic",
+   "a": {
+    "title": "Use semantic versioning",
+    "summary": "Versions are MAJOR.MINOR.PATCH."
+   },
+   "b": {
+    "title": "Update the changelog in each pull request",
+    "summary": "Reviewers reject changes without an entry."
+   }
+  },
+  {
+   "id": "release:141",
+   "kind": "same-topic",
+   "a": {
+    "title": "Write conventional commits",
+    "summary": "Commits start with feat, fix or chore."
+   },
+   "b": {
+    "title": "Release every two weeks",
+    "summary": "A release train leaves on alternate Tuesdays."
+   }
+  },
+  {
+   "id": "release:142",
+   "kind": "same-topic",
+   "a": {
+    "title": "Write conventional commits",
+    "summary": "Commits start with feat, fix or chore."
+   },
+   "b": {
+    "title": "Update the changelog in each pull request",
+    "summary": "Reviewers reject changes without an entry."
+   }
+  },
+  {
+   "id": "release:143",
+   "kind": "same-topic",
+   "a": {
+    "title": "Release every two weeks",
+    "summary": "A release train leaves on alternate Tuesdays."
+   },
+   "b": {
+    "title": "Update the changelog in each pull request",
+    "summary": "Reviewers reject changes without an entry."
+   }
+  },
+  {
+   "id": "concurrency:144",
+   "kind": "same-topic",
+   "a": {
+    "title": "Handle requests with asyncio",
+    "summary": "A single event loop serves requests."
+   },
+   "b": {
+    "title": "Run CPU-bound work in a process pool",
+    "summary": "The event loop is never blocked."
+   }
+  },
+  {
+   "id": "concurrency:145",
+   "kind": "same-topic",
+   "a": {
+    "title": "Handle requests with asyncio",
+    "summary": "A single event loop serves requests."
+   },
+   "b": {
+    "title": "Limit concurrent connections to 100",
+    "summary": "Excess connections queue."
+   }
+  },
+  {
+   "id": "concurrency:146",
+   "kind": "same-topic",
+   "a": {
+    "title": "Handle requests with asyncio",
+    "summary": "A single event loop serves requests."
+   },
+   "b": {
+    "title": "Set a 30 second timeout on outbound HTTP calls",
+    "summary": "Clients use a shared session."
+   }
+  },
+  {
+   "id": "concurrency:147",
+   "kind": "same-topic",
+   "a": {
+    "title": "Run CPU-bound work in a process pool",
+    "summary": "The event loop is never blocked."
+   },
+   "b": {
+    "title": "Limit concurrent connections to 100",
+    "summary": "Excess connections queue."
+   }
+  },
+  {
+   "id": "concurrency:148",
+   "kind": "same-topic",
+   "a": {
+    "title": "Run CPU-bound work in a process pool",
+    "summary": "The event loop is never blocked."
+   },
+   "b": {
+    "title": "Set a 30 second timeout on outbound HTTP calls",
+    "summary": "Clients use a shared session."
+   }
+  },
+  {
+   "id": "concurrency:149",
+   "kind": "same-topic",
+   "a": {
+    "title": "Limit concurrent connections to 100",
+    "summary": "Excess connections queue."
+   },
+   "b": {
+    "title": "Set a 30 second timeout on outbound HTTP calls",
+    "summary": "Clients use a shared session."
+   }
+  },
+  {
+   "id": "uploads:150",
+   "kind": "same-topic",
+   "a": {
+    "title": "Store uploads in S3",
+    "summary": "User files go to object storage."
+   },
+   "b": {
+    "title": "Uploads are limited to 10 MB",
+    "summary": "Larger files are rejected."
+   }
+  },
+  {
+   "id": "uploads:151",
+   "kind": "same-topic",
+   "a": {
+    "title": "Store uploads in S3",
+    "summary": "User files go to object storage."
+   },
+   "b": {
+    "title": "Scan uploads for malware",
+    "summary": "A job scans each file before it is served."
+   }
+  },
+  {
+   "id": "uploads:152",
+   "kind": "same-topic",
+   "a": {
+    "title": "Store uploads in S3",
+    "summary": "User files go to object storage."
+   },
+   "b": {
+    "title": "Serve uploads through signed URLs",
+    "summary": "URLs expire after 15 minutes."
+   }
+  },
+  {
+   "id": "uploads:153",
+   "kind": "same-topic",
+   "a": {
+    "title": "Uploads are limited to 10 MB",
+    "summary": "Larger files are rejected."
+   },
+   "b": {
+    "title": "Scan uploads for malware",
+    "summary": "A job scans each file before it is served."
+   }
+  },
+  {
+   "id": "uploads:154",
+   "kind": "same-topic",
+   "a": {
+    "title": "Uploads are limited to 10 MB",
+    "summary": "Larger files are rejected."
+   },
+   "b": {
+    "title": "Serve uploads through signed URLs",
+    "summary": "URLs expire after 15 minutes."
+   }
+  },
+  {
+   "id": "uploads:155",
+   "kind": "same-topic",
+   "a": {
+    "title": "Scan uploads for malware",
+    "summary": "A job scans each file before it is served."
+   },
+   "b": {
+    "title": "Serve uploads through signed URLs",
+    "summary": "URLs expire after 15 minutes."
+   }
+  },
+  {
+   "id": "search:156",
+   "kind": "same-topic",
+   "a": {
+    "title": "Use Elasticsearch for product search",
+    "summary": "Products are indexed in Elasticsearch."
+   },
+   "b": {
+    "title": "Reindex products nightly",
+    "summary": "A job rebuilds the index at 03:00."
+   }
+  },
+  {
+   "id": "search:157",
+   "kind": "same-topic",
+   "a": {
+    "title": "Use Elasticsearch for product search",
+    "summary": "Products are indexed in Elasticsearch."
+   },
+   "b": {
+    "title": "Search results are paginated with 20 items per page",
+    "summary": "Clients page through results."
+   }
+  },
+  {
+   "id": "search:158",
+   "kind": "same-topic",
+   "a": {
+    "title": "Use Elasticsearch for product search",
+    "summary": "Products are indexed in Elasticsearch."
+   },
+   "b": {
+    "title": "Never expose raw queries to users",
+    "summary": "Input is escaped before it reaches the engine."
+   }
+  },
+  {
+   "id": "search:159",
+   "kind": "same-topic",
+   "a": {
+    "title": "Reindex products nightly",
+    "summary": "A job rebuilds the index at 03:00."
+   },
+   "b": {
+    "title": "Search results are paginated with 20 items per page",
+    "summary": "Clients page through results."
+   }
+  },
+  {
+   "id": "search:160",
+   "kind": "same-topic",
+   "a": {
+    "title": "Reindex products nightly",
+    "summary": "A job rebuilds the index at 03:00."
+   },
+   "b": {
+    "title": "Never expose raw queries to users",
+    "summary": "Input is escaped before it reaches the engine."
+   }
+  },
+  {
+   "id": "search:161",
+   "kind": "same-topic",
+   "a": {
+    "title": "Search results are paginated with 20 items per page",
+    "summary": "Clients page through results."
+   },
+   "b": {
+    "title": "Never expose raw queries to users",
+    "summary": "Input is escaped before it reaches the engine."
+   }
+  },
+  {
+   "id": "email:162",
+   "kind": "same-topic",
+   "a": {
+    "title": "Send transactional email through a provider",
+    "summary": "Mail is queued and delivered by the provider."
+   },
+   "b": {
+    "title": "Emails are queued as jobs",
+    "summary": "Sending never blocks a request."
+   }
+  },
+  {
+   "id": "email:163",
+   "kind": "same-topic",
+   "a": {
+    "title": "Send transactional email through a provider",
+    "summary": "Mail is queued and delivered by the provider."
+   },
+   "b": {
+    "title": "Do not send marketing email without consent",
+    "summary": "Opt-in is recorded."
+   }
+  },
+  {
+   "id": "email:164",
+   "kind": "same-topic",
+   "a": {
+    "title": "Send transactional email through a provider",
+    "summary": "Mail is queued and delivered by the provider."
+   },
+   "b": {
+    "title": "Suppress bounced addresses for 30 days",
+    "summary": "Hard bounces stop retries."
+   }
+  },
+  {
+   "id": "email:165",
+   "kind": "same-topic",
+   "a": {
+    "title": "Emails are queued as jobs",
+    "summary": "Sending never blocks a request."
+   },
+   "b": {
+    "title": "Do not send marketing email without consent",
+    "summary": "Opt-in is recorded."
+   }
+  },
+  {
+   "id": "email:166",
+   "kind": "same-topic",
+   "a": {
+    "title": "Emails are queued as jobs",
+    "summary": "Sending never blocks a request."
+   },
+   "b": {
+    "title": "Suppress bounced addresses for 30 days",
+    "summary": "Hard bounces stop retries."
+   }
+  },
+  {
+   "id": "email:167",
+   "kind": "same-topic",
+   "a": {
+    "title": "Do not send marketing email without consent",
+    "summary": "Opt-in is recorded."
+   },
+   "b": {
+    "title": "Suppress bounced addresses for 30 days",
+    "summary": "Hard bounces stop retries."
+   }
+  },
+  {
+   "id": "graphql:168",
+   "kind": "same-topic",
+   "a": {
+    "title": "Use GraphQL for the public API",
+    "summary": "The public API is GraphQL."
+   },
+   "b": {
+    "title": "Cache GraphQL responses for one minute",
+    "summary": "Persisted queries are cacheable."
+   }
+  },
+  {
+   "id": "graphql:169",
+   "kind": "same-topic",
+   "a": {
+    "title": "Use GraphQL for the public API",
+    "summary": "The public API is GraphQL."
+   },
+   "b": {
+    "title": "Limit GraphQL query depth to 8",
+    "summary": "Deeper queries are rejected."
+   }
+  },
+  {
+   "id": "graphql:170",
+   "kind": "same-topic",
+   "a": {
+    "title": "Use GraphQL for the public API",
+    "summary": "The public API is GraphQL."
+   },
+   "b": {
+    "title": "Disable GraphQL introspection in production",
+    "summary": "Schema browsing is off."
+   }
+  },
+  {
+   "id": "graphql:171",
+   "kind": "same-topic",
+   "a": {
+    "title": "Cache GraphQL responses for one minute",
+    "summary": "Persisted queries are cacheable."
+   },
+   "b": {
+    "title": "Limit GraphQL query depth to 8",
+    "summary": "Deeper queries are rejected."
+   }
+  },
+  {
+   "id": "graphql:172",
+   "kind": "same-topic",
+   "a": {
+    "title": "Cache GraphQL responses for one minute",
+    "summary": "Persisted queries are cacheable."
+   },
+   "b": {
+    "title": "Disable GraphQL introspection in production",
+    "summary": "Schema browsing is off."
+   }
+  },
+  {
+   "id": "graphql:173",
+   "kind": "same-topic",
+   "a": {
+    "title": "Limit GraphQL query depth to 8",
+    "summary": "Deeper queries are rejected."
+   },
+   "b": {
+    "title": "Disable GraphQL introspection in production",
+    "summary": "Schema browsing is off."
+   }
+  },
+  {
+   "id": "mixed:174",
+   "kind": "same-topic",
+   "a": {
+    "title": "Use SQLite for unit tests",
+    "summary": "Each test gets a temporary database file."
+   },
+   "b": {
+    "title": "Use PostgreSQL for the analytics warehouse",
+    "summary": "Reporting queries run on a nightly copy."
+   }
+  },
+  {
+   "id": "mixed:175",
+   "kind": "same-topic",
+   "a": {
+    "title": "Use SQLite for unit tests",
+    "summary": "Each test gets a temporary database file."
+   },
+   "b": {
+    "title": "Use Redis for the session cache",
+    "summary": "Sessions are cached for fast lookups."
+   }
+  },
+  {
+   "id": "mixed:176",
+   "kind": "same-topic",
+   "a": {
+    "title": "Use SQLite for unit tests",
+    "summary": "Each test gets a temporary database file."
+   },
+   "b": {
+    "title": "Use RabbitMQ for background jobs",
+    "summary": "Jobs go to RabbitMQ."
+   }
+  },
+  {
+   "id": "mixed:177",
+   "kind": "same-topic",
+   "a": {
+    "title": "Use PostgreSQL for the analytics warehouse",
+    "summary": "Reporting queries run on a nightly copy."
+   },
+   "b": {
+    "title": "Use Redis for the session cache",
+    "summary": "Sessions are cached for fast lookups."
+   }
+  },
+  {
+   "id": "mixed:178",
+   "kind": "same-topic",
+   "a": {
+    "title": "Use PostgreSQL for the analytics warehouse",
+    "summary": "Reporting queries run on a nightly copy."
+   },
+   "b": {
+    "title": "Use RabbitMQ for background jobs",
+    "summary": "Jobs go to RabbitMQ."
+   }
+  },
+  {
+   "id": "mixed:179",
+   "kind": "same-topic",
+   "a": {
+    "title": "Use Redis for the session cache",
+    "summary": "Sessions are cached for fast lookups."
+   },
+   "b": {
+    "title": "Use RabbitMQ for background jobs",
+    "summary": "Jobs go to RabbitMQ."
+   }
+  },
+  {
+   "id": "hard:hb-vs-timeout",
+   "kind": "hard",
+   "a": {
+    "title": "Workers heartbeat every 10 seconds",
+    "summary": "Workers send a heartbeat every 10 seconds."
+   },
+   "b": {
+    "title": "Heartbeat timeout is 30 seconds",
+    "summary": "A worker silent for 30 seconds is dead."
+   }
+  },
+  {
+   "id": "hard:hb-vs-lease",
+   "kind": "hard",
+   "a": {
+    "title": "Workers heartbeat every 10 seconds",
+    "summary": "Workers send a heartbeat every 10 seconds."
+   },
+   "b": {
+    "title": "Leases expire after 30 seconds",
+    "summary": "A lease that is not renewed by a heartbeat expires after 30 seconds."
+   }
+  },
+  {
+   "id": "hard:poll-vs-visibility",
+   "kind": "hard",
+   "a": {
+    "title": "Poll the queue every 5 seconds",
+    "summary": "Consumers long-poll."
+   },
+   "b": {
+    "title": "Queue visibility timeout is 60 seconds",
+    "summary": "Unacked messages reappear after 60 seconds."
+   }
+  },
+  {
+   "id": "hard:ttl-two-subjects",
+   "kind": "hard",
+   "a": {
+    "title": "Cache TTL is 5 minutes for product pages",
+    "summary": "Dynamic pages are cached briefly."
+   },
+   "b": {
+    "title": "Cache TTL is 1 hour for static assets",
+    "summary": "Images and scripts change rarely."
+   }
+  },
+  {
+   "id": "hard:negated-skip",
+   "kind": "hard",
+   "a": {
+    "title": "Orders ingestion DAG runs hourly",
+    "summary": "ingest_orders is scheduled every hour."
+   },
+   "b": {
+    "title": "Orders DAG skips the 02:00 UTC maintenance window",
+    "summary": "ingest_orders does not run between 02:00 and 03:00 UTC."
+   }
+  },
+  {
+   "id": "hard:negated-no-logic",
+   "kind": "hard",
+   "a": {
+    "title": "Use incremental materialization for staging models",
+    "summary": "stg models process only new rows."
+   },
+   "b": {
+    "title": "Staging models must not contain business logic",
+    "summary": "stg_* models only rename and cast columns, no joins."
+   }
+  },
+  {
+   "id": "hard:notnull",
+   "kind": "hard",
+   "a": {
+    "title": "Money stored as integer cents",
+    "summary": "Amounts are integers in minor units."
+   },
+   "b": {
+    "title": "Money columns have a not-null constraint",
+    "summary": "All money columns in marts are NOT NULL."
+   }
+  },
+  {
+   "id": "hard:no-floats",
+   "kind": "hard",
+   "a": {
+    "title": "Money stored as integer cents",
+    "summary": "Amounts are integers in minor units."
+   },
+   "b": {
+    "title": "Never store money as floats",
+    "summary": "Floating point is not allowed for amounts."
+   }
+  },
+  {
+   "id": "hard:retry-nonidempotent",
+   "kind": "hard",
+   "a": {
+    "title": "Retry with exponential backoff and jitter",
+    "summary": "Failed provider calls are retried with growing delays."
+   },
+   "b": {
+    "title": "Never retry non-idempotent requests",
+    "summary": "POST calls without an idempotency key are not repeated."
+   }
+  },
+  {
+   "id": "hard:retry-cap",
+   "kind": "hard",
+   "a": {
+    "title": "Retry with exponential backoff and jitter",
+    "summary": "Failed calls are retried with growing delays."
+   },
+   "b": {
+    "title": "Do not retry on 4xx responses",
+    "summary": "Client errors are returned immediately."
+   }
+  },
+  {
+   "id": "hard:daily-two-jobs",
+   "kind": "hard",
+   "a": {
+    "title": "Retrain churn model weekly",
+    "summary": "The train_churn DAG runs once a week."
+   },
+   "b": {
+    "title": "Evaluate churn model daily on fresh labels",
+    "summary": "A daily DAG computes AUC."
+   }
+  },
+  {
+   "id": "hard:db-two-layers",
+   "kind": "hard",
+   "a": {
+    "title": "Use PostgreSQL for orders",
+    "summary": "Orders are relational rows."
+   },
+   "b": {
+    "title": "Use SQLite for unit tests",
+    "summary": "Each test gets a temporary database file."
+   }
+  },
+  {
+   "id": "hard:memory-vs-db-layers",
+   "kind": "hard",
+   "a": {
+    "title": "Use PostgreSQL for the lease store",
+    "summary": "Leases are rows in PostgreSQL."
+   },
+   "b": {
+    "title": "Keep the lease cache in process memory",
+    "summary": "A local LRU speeds up lease reads; PostgreSQL stays the source of truth."
+   }
+  },
+  {
+   "id": "hard:rest-vs-grpc-layers",
+   "kind": "hard",
+   "a": {
+    "title": "Use REST for public APIs",
+    "summary": "Public endpoints are REST resources."
+   },
+   "b": {
+    "title": "Use gRPC for internal service calls",
+    "summary": "Internal services share proto files."
+   }
+  },
+  {
+   "id": "hard:swr-and-fetch",
+   "kind": "hard",
+   "a": {
+    "title": "Use SWR for data fetching",
+    "summary": "Components read server state through SWR hooks."
+   },
+   "b": {
+    "title": "Use fetch inside SWR fetchers",
+    "summary": "SWR fetchers call the native fetch API."
+   }
+  },
+  {
+   "id": "hard:zod-plus-hand",
+   "kind": "hard",
+   "a": {
+    "title": "Validate API input with zod",
+    "summary": "All route bodies are parsed with zod schemas."
+   },
+   "b": {
+    "title": "Business rules are checked by hand in services",
+    "summary": "Cross-field rules are plain functions."
+   }
+  },
+  {
+   "id": "hard:decimal-reports",
+   "kind": "hard",
+   "a": {
+    "title": "Money stored as integer cents",
+    "summary": "Amounts are integers in minor units."
+   },
+   "b": {
+    "title": "Reports render money as decimal dollars",
+    "summary": "The UI divides cents by 100 for display."
+   }
+  },
+  {
+   "id": "hard:daily-vs-hourly-diff-subject",
+   "kind": "hard",
+   "a": {
+    "title": "Orders ingestion DAG runs hourly",
+    "summary": "ingest_orders is scheduled every hour."
+   },
+   "b": {
+    "title": "Refresh the revenue dashboard daily",
+    "summary": "A nightly job rebuilds revenue tiles."
+   }
+  },
+  {
+   "id": "hard:delta-silver",
+   "kind": "hard",
+   "a": {
+    "title": "Feature store is Parquet on S3",
+    "summary": "Features are Parquet files in S3."
+   },
+   "b": {
+    "title": "Dashboards read from the warehouse",
+    "summary": "BI tools never query the feature store."
+   }
+  },
+  {
+   "id": "hard:timeouts-different",
+   "kind": "hard",
+   "a": {
+    "title": "Outbound HTTP calls wait up to 30 seconds",
+    "summary": "Every outbound call uses a 30 second timeout."
+   },
+   "b": {
+    "title": "Database queries time out after 5 seconds",
+    "summary": "Slow queries are cancelled."
+   }
+  },
+  {
+   "id": "hard:page-sizes-different",
+   "kind": "hard",
+   "a": {
+    "title": "List endpoints return 50 items per page",
+    "summary": "Default page size is 50 items."
+   },
+   "b": {
+    "title": "Search results return 20 items per page",
+    "summary": "Relevance matters more than volume."
+   }
+  },
+  {
+   "id": "hard:replicas-different",
+   "kind": "hard",
+   "a": {
+    "title": "Run 3 replicas of the API",
+    "summary": "The deployment keeps three replicas."
+   },
+   "b": {
+    "title": "Run 2 replicas of the worker",
+    "summary": "Workers scale on queue depth."
+   }
+  },
+  {
+   "id": "hard:retention-different",
+   "kind": "hard",
+   "a": {
+    "title": "Keep audit logs for two years",
+    "summary": "Audit logs are immutable."
+   },
+   "b": {
+    "title": "Retain debug logs for 7 days",
+    "summary": "Debug logs are noisy."
+   }
+  },
+  {
+   "id": "hard:alert-different",
+   "kind": "hard",
+   "a": {
+    "title": "Alert on error rate above 1 percent",
+    "summary": "Pager fires over 1 percent errors."
+   },
+   "b": {
+    "title": "Alert on disk usage above 85 percent",
+    "summary": "Operators expand volumes."
+   }
+  },
+  {
+   "id": "hard:canary-and-bluegreen",
+   "kind": "hard",
+   "a": {
+    "title": "Deploy the API with blue-green releases",
+    "summary": "Traffic switches between stacks."
+   },
+   "b": {
+    "title": "Roll out the mobile app with staged rollouts",
+    "summary": "Stores release to 10 percent first."
+   }
+  },
+  {
+   "id": "hard:jwt-internal",
+   "kind": "hard",
+   "a": {
+    "title": "Use server-side sessions for the web app",
+    "summary": "Session state lives in the store."
+   },
+   "b": {
+    "title": "Service-to-service calls use short-lived JWTs",
+    "summary": "Tokens are minted by the gateway."
+   }
+  },
+  {
+   "id": "hard:never-vs-never",
+   "kind": "hard",
+   "a": {
+    "title": "Never commit secrets",
+    "summary": "Pre-commit scans for keys."
+   },
+   "b": {
+    "title": "Never force-push to main",
+    "summary": "Branch protection forbids it."
+   }
+  },
+  {
+   "id": "hard:avoid-vs-use",
+   "kind": "hard",
+   "a": {
+    "title": "Avoid long-lived feature branches",
+    "summary": "Branches merge within two days."
+   },
+   "b": {
+    "title": "Use feature flags for risky launches",
+    "summary": "Flags are removed after two releases."
+   }
+  },
+  {
+   "id": "hard:without-vs-with",
+   "kind": "hard",
+   "a": {
+    "title": "Deploy without downtime",
+    "summary": "Rolling updates keep capacity."
+   },
+   "b": {
+    "title": "Deploy with a canary stage",
+    "summary": "Five percent of traffic first."
+   }
+  },
+  {
+   "id": "hard:no-vs-yes",
+   "kind": "hard",
+   "a": {
+    "title": "No Friday deploys",
+    "summary": "Releases pause on Fridays."
+   },
+   "b": {
+    "title": "Hotfixes ship at any time",
+    "summary": "Incidents are exempt from the calendar."
+   }
+  },
+  {
+   "id": "cross:lease-logging:0",
+   "kind": "unrelated",
+   "a": {
+    "title": "Leases expire after 30 seconds",
+    "summary": "A lease that is not renewed within 30 seconds is released."
+   },
+   "b": {
+    "title": "Never log personal data",
+    "summary": "Log lines must not contain user e-mail addresses."
+   }
+  },
+  {
+   "id": "cross:lease-logging:1",
+   "kind": "unrelated",
+   "a": {
+    "title": "Workers heartbeat every 10 seconds",
+    "summary": "Workers send a heartbeat every 10 seconds."
+   },
+   "b": {
+    "title": "Log lines carry a request id",
+    "summary": "Every line includes the request id."
+   }
+  },
+  {
+   "id": "cross:lease-logging:2",
+   "kind": "unrelated",
+   "a": {
+    "title": "Heartbeats renew the lease",
+    "summary": "Each heartbeat extends the lease by 30 seconds."
+   },
+   "b": {
+    "title": "Retain logs for 30 days",
+    "summary": "Older logs are deleted."
+   }
+  },
+  {
+   "id": "cross:staging-testing:0",
+   "kind": "unrelated",
+   "a": {
+    "title": "Use incremental materialization for staging models",
+    "summary": "stg models process only new rows."
+   },
+   "b": {
+    "title": "Run unit tests on every commit",
+    "summary": "CI runs the unit suite on each push."
+   }
+  },
+  {
+   "id": "cross:staging-testing:1",
+   "kind": "unrelated",
+   "a": {
+    "title": "Staging models must not contain business logic",
+    "summary": "stg_* models only rename and cast columns, no joins."
+   },
+   "b": {
+    "title": "Run end-to-end tests nightly",
+    "summary": "A scheduled pipeline runs the browser suite."
+   }
+  },
+  {
+   "id": "cross:staging-testing:2",
+   "kind": "unrelated",
+   "a": {
+    "title": "Staging models are tested for key uniqueness",
+    "summary": "Every staging model has a unique test on its key."
+   },
+   "b": {
+    "title": "Require 80 percent coverage on new code",
+    "summary": "Diff coverage below 80 percent fails CI."
+   }
+  },
+  {
+   "id": "cross:ordersdag-deploy:0",
+   "kind": "unrelated",
+   "a": {
+    "title": "Orders ingestion DAG runs hourly",
+    "summary": "ingest_orders is scheduled every hour."
+   },
+   "b": {
+    "title": "Deploy only on weekdays",
+    "summary": "No deploys on weekends."
+   }
+  },
+  {
+   "id": "cross:ordersdag-deploy:1",
+   "kind": "unrelated",
+   "a": {
+    "title": "Orders DAG skips the 02:00 UTC maintenance window",
+    "summary": "ingest_orders does not run between 02:00 and 03:00 UTC."
+   },
+   "b": {
+    "title": "Roll back automatically when error rate exceeds 2 percent",
+    "summary": "A watchdog reverts bad releases."
+   }
+  },
+  {
+   "id": "cross:ordersdag-deploy:2",
+   "kind": "unrelated",
+   "a": {
+    "title": "Orders DAG retries failed tasks twice",
+    "summary": "Each task gets two retries."
+   },
+   "b": {
+    "title": "Deploys require a green main build",
+    "summary": "Pipelines block on failing tests."
+   }
+  },
+  {
+   "id": "cross:money-frontend:0",
+   "kind": "unrelated",
+   "a": {
+    "title": "Money stored as integer cents",
+    "summary": "Amounts are integers in minor units."
+   },
+   "b": {
+    "title": "Use React Query for server state",
+    "summary": "Server data is cached by React Query."
+   }
+  },
+  {
+   "id": "cross:money-frontend:1",
+   "kind": "unrelated",
+   "a": {
+    "title": "Money columns have a not-null constraint",
+    "summary": "All money columns in marts are NOT NULL."
+   },
+   "b": {
+    "title": "Use CSS modules for styling",
+    "summary": "Each component has a scoped stylesheet."
+   }
+  },
+  {
+   "id": "cross:money-frontend:2",
+   "kind": "unrelated",
+   "a": {
+    "title": "Never store money as floats",
+    "summary": "Floating point is not allowed for amounts."
+   },
+   "b": {
+    "title": "Validate forms with zod",
+    "summary": "Form schemas are zod objects."
+   }
+  },
+  {
+   "id": "cross:retry-api:0",
+   "kind": "unrelated",
+   "a": {
+    "title": "Retry with exponential backoff and jitter",
+    "summary": "Failed provider calls are retried with growing delays."
+   },
+   "b": {
+    "title": "Version the API in the URL path",
+    "summary": "Routes start with /v1."
+   }
+  },
+  {
+   "id": "cross:retry-api:1",
+   "kind": "unrelated",
+   "a": {
+    "title": "Never retry non-idempotent requests",
+    "summary": "POST calls without an idempotency key are not repeated."
+   },
+   "b": {
+    "title": "Paginate list endpoints with cursors",
+    "summary": "Responses carry an opaque next cursor."
+   }
+  },
+  {
+   "id": "cross:retry-api:2",
+   "kind": "unrelated",
+   "a": {
+    "title": "Retries are capped at five attempts",
+    "summary": "After five attempts the error is surfaced."
+   },
+   "b": {
+    "title": "Return errors as problem+json",
+    "summary": "Errors follow RFC 9457."
+   }
+  },
+  {
+   "id": "cross:cache-ml:0",
+   "kind": "unrelated",
+   "a": {
+    "title": "Cache product pages on the CDN for five minutes",
+    "summary": "Edge TTL is 300 seconds."
+   },
+   "b": {
+    "title": "Retrain churn model weekly",
+    "summary": "The train_churn DAG runs once a week."
+   }
+  },
+  {
+   "id": "cross:cache-ml:1",
+   "kind": "unrelated",
+   "a": {
+    "title": "Do not cache checkout pages",
+    "summary": "Checkout responses are marked no-store."
+   },
+   "b": {
+    "title": "Log every training run to MLflow",
+    "summary": "Parameters and metrics go to MLflow."
+   }
+  },
+  {
+   "id": "cross:cache-ml:2",
+   "kind": "unrelated",
+   "a": {
+    "title": "Purge the CDN cache on deploy",
+    "summary": "Every release invalidates edge caches."
+   },
+   "b": {
+    "title": "Evaluate churn model with AUC on a holdout set",
+    "summary": "A 20 percent holdout is never trained on."
+   }
+  },
+  {
+   "id": "cross:auth-features:0",
+   "kind": "unrelated",
+   "a": {
+    "title": "Use server-side sessions for login",
+    "summary": "Session state lives in a session store."
+   },
+   "b": {
+    "title": "Features are partitioned by date",
+    "summary": "Each day is one partition."
+   }
+  },
+  {
+   "id": "cross:auth-features:1",
+   "kind": "unrelated",
+   "a": {
+    "title": "Session cookies are httpOnly and secure",
+    "summary": "Cookies are never readable from scripts."
+   },
+   "b": {
+    "title": "Feature jobs run nightly",
+    "summary": "The feature DAG starts at 03:00."
+   }
+  },
+  {
+   "id": "cross:auth-features:2",
+   "kind": "unrelated",
+   "a": {
+    "title": "Sessions expire after 8 hours",
+    "summary": "Long-lived logins are not allowed."
+   },
+   "b": {
+    "title": "Feature tables are validated before publishing",
+    "summary": "Great Expectations suites run on each build."
+   }
+  },
+  {
+   "id": "cross:logging-secrets:0",
+   "kind": "unrelated",
+   "a": {
+    "title": "Emit logs as JSON",
+    "summary": "Log lines are JSON objects."
+   },
+   "b": {
+    "title": "Never commit secrets",
+    "summary": "Pre-commit scans for keys."
+   }
+  },
+  {
+   "id": "cross:logging-secrets:1",
+   "kind": "unrelated",
+   "a": {
+    "title": "Never log personal data",
+    "summary": "Log lines must not contain user e-mail addresses."
+   },
+   "b": {
+    "title": "Rotate API keys every 90 days",
+    "summary": "Keys older than 90 days are revoked."
+   }
+  },
+  {
+   "id": "cross:logging-secrets:2",
+   "kind": "unrelated",
+   "a": {
+    "title": "Log lines carry a request id",
+    "summary": "Every line includes the request id."
+   },
+   "b": {
+    "title": "Developers get read-only Vault access",
+    "summary": "Write access is limited to the platform team."
+   }
+  },
+  {
+   "id": "cross:testing-infra:0",
+   "kind": "unrelated",
+   "a": {
+    "title": "Tests hit a real database",
+    "summary": "No mocks for persistence in tests."
+   },
+   "b": {
+    "title": "Use Terraform for infrastructure",
+    "summary": "Cloud resources are declared in Terraform modules."
+   }
+  },
+  {
+   "id": "cross:testing-infra:1",
+   "kind": "unrelated",
+   "a": {
+    "title": "Run unit tests on every commit",
+    "summary": "CI runs the unit suite on each push."
+   },
+   "b": {
+    "title": "Pods have a 512 MB memory limit",
+    "summary": "Containers are OOM-killed above 512 MB."
+   }
+  },
+  {
+   "id": "cross:testing-infra:2",
+   "kind": "unrelated",
+   "a": {
+    "title": "Run end-to-end tests nightly",
+    "summary": "A scheduled pipeline runs the browser suite."
+   },
+   "b": {
+    "title": "Run three replicas of each service",
+    "summary": "Deployments keep three replicas."
+   }
+  },
+  {
+   "id": "cross:deploy-db:0",
+   "kind": "unrelated",
+   "a": {
+    "title": "Deploy with blue-green releases",
+    "summary": "Traffic switches between two identical stacks."
+   },
+   "b": {
+    "title": "Migrations go through reviewed pull requests",
+    "summary": "A second engineer approves every schema change."
+   }
+  },
+  {
+   "id": "cross:deploy-db:1",
+   "kind": "unrelated",
+   "a": {
+    "title": "Deploy only on weekdays",
+    "summary": "No deploys on weekends."
+   },
+   "b": {
+    "title": "Back up the database every night",
+    "summary": "Backups are copied to a second region."
+   }
+  },
+  {
+   "id": "cross:deploy-db:2",
+   "kind": "unrelated",
+   "a": {
+    "title": "Roll back automatically when error rate exceeds 2 percent",
+    "summary": "A watchdog reverts bad releases."
+   },
+   "b": {
+    "title": "Use read replicas for reporting",
+    "summary": "Reports never query the primary."
+   }
+  },
+  {
+   "id": "cross:frontend-queue:0",
+   "kind": "unrelated",
+   "a": {
+    "title": "Use React for the storefront",
+    "summary": "The shop is a React app."
+   },
+   "b": {
+    "title": "Jobs are retried three times",
+    "summary": "After three failures a job is dead-lettered."
+   }
+  },
+  {
+   "id": "cross:frontend-queue:1",
+   "kind": "unrelated",
+   "a": {
+    "title": "Use React Query for server state",
+    "summary": "Server data is cached by React Query."
+   },
+   "b": {
+    "title": "Jobs must be idempotent",
+    "summary": "A job may run twice without harm."
+   }
+  },
+  {
+   "id": "cross:frontend-queue:2",
+   "kind": "unrelated",
+   "a": {
+    "title": "Use CSS modules for styling",
+    "summary": "Each component has a scoped stylesheet."
+   },
+   "b": {
+    "title": "The dead-letter queue keeps failed jobs for 14 days",
+    "summary": "Operators replay or drop them."
+   }
+  },
+  {
+   "id": "cross:api-time:0",
+   "kind": "unrelated",
+   "a": {
+    "title": "Use REST for public APIs",
+    "summary": "Public endpoints are REST resources."
+   },
+   "b": {
+    "title": "Display times in the user's time zone",
+    "summary": "The UI converts from UTC."
+   }
+  },
+  {
+   "id": "cross:api-time:1",
+   "kind": "unrelated",
+   "a": {
+    "title": "Version the API in the URL path",
+    "summary": "Routes start with /v1."
+   },
+   "b": {
+    "title": "Use ISO 8601 in API payloads",
+    "summary": "Clients parse dates as UTC."
+   }
+  },
+  {
+   "id": "cross:api-time:2",
+   "kind": "unrelated",
+   "a": {
+    "title": "Paginate list endpoints with cursors",
+    "summary": "Responses carry an opaque next cursor."
+   },
+   "b": {
+    "title": "Do not store local times",
+    "summary": "Convert at the edge."
+   }
+  },
+  {
+   "id": "cross:ml-style:0",
+   "kind": "unrelated",
+   "a": {
+    "title": "Use XGBoost for churn model",
+    "summary": "Gradient boosted trees on tabular features."
+   },
+   "b": {
+    "title": "Use type hints on public functions",
+    "summary": "mypy runs in CI."
+   }
+  },
+  {
+   "id": "cross:ml-style:1",
+   "kind": "unrelated",
+   "a": {
+    "title": "Retrain churn model weekly",
+    "summary": "The train_churn DAG runs once a week."
+   },
+   "b": {
+    "title": "Document public functions with docstrings",
+    "summary": "Every exported function has a docstring."
+   }
+  },
+  {
+   "id": "cross:ml-style:2",
+   "kind": "unrelated",
+   "a": {
+    "title": "Log every training run to MLflow",
+    "summary": "Parameters and metrics go to MLflow."
+   },
+   "b": {
+    "title": "Keep functions under 50 lines",
+    "summary": "Long functions are split into helpers."
+   }
+  },
+  {
+   "id": "cross:features-ratelimit:0",
+   "kind": "unrelated",
+   "a": {
+    "title": "Feature store is Parquet on S3",
+    "summary": "Features are Parquet files in S3."
+   },
+   "b": {
+    "title": "Return 429 with a Retry-After header",
+    "summary": "Clients learn when to come back."
+   }
+  },
+  {
+   "id": "cross:features-ratelimit:1",
+   "kind": "unrelated",
+   "a": {
+    "title": "Features are partitioned by date",
+    "summary": "Each day is one partition."
+   },
+   "b": {
+    "title": "Throttle login attempts",
+    "summary": "Five failures lock the account for a quarter hour."
+   }
+  },
+  {
+   "id": "cross:features-ratelimit:2",
+   "kind": "unrelated",
+   "a": {
+    "title": "Feature jobs run nightly",
+    "summary": "The feature DAG starts at 03:00."
+   },
+   "b": {
+    "title": "Do not rate limit health checks",
+    "summary": "Probes are exempt."
+   }
+  },
+  {
+   "id": "cross:secrets-retention:0",
+   "kind": "unrelated",
+   "a": {
+    "title": "Secrets live in Vault",
+    "summary": "Services fetch secrets at start-up."
+   },
+   "b": {
+    "title": "Delete user data within 30 days of account closure",
+    "summary": "A scheduled job purges it."
+   }
+  },
+  {
+   "id": "cross:secrets-retention:1",
+   "kind": "unrelated",
+   "a": {
+    "title": "Never commit secrets",
+    "summary": "Pre-commit scans for keys."
+   },
+   "b": {
+    "title": "Retain backups for 90 days",
+    "summary": "Older backups are deleted."
+   }
+  },
+  {
+   "id": "cross:secrets-retention:2",
+   "kind": "unrelated",
+   "a": {
+    "title": "Rotate API keys every 90 days",
+    "summary": "Keys older than 90 days are revoked."
+   },
+   "b": {
+    "title": "Never keep payment card numbers",
+    "summary": "Only provider tokens are stored."
+   }
+  },
+  {
+   "id": "cross:infra-observability:0",
+   "kind": "unrelated",
+   "a": {
+    "title": "Run services on Kubernetes",
+    "summary": "All workloads are Kubernetes deployments."
+   },
+   "b": {
+    "title": "Expose Prometheus metrics on /metrics",
+    "summary": "Every service publishes latency histograms."
+   }
+  },
+  {
+   "id": "cross:infra-observability:1",
+   "kind": "unrelated",
+   "a": {
+    "title": "Use Terraform for infrastructure",
+    "summary": "Cloud resources are declared in Terraform modules."
+   },
+   "b": {
+    "title": "Alert on-call when error rate exceeds 1 percent",
+    "summary": "Pager rotation is weekly."
+   }
+  },
+  {
+   "id": "cross:infra-observability:2",
+   "kind": "unrelated",
+   "a": {
+    "title": "Pods have a 512 MB memory limit",
+    "summary": "Containers are OOM-killed above 512 MB."
+   },
+   "b": {
+    "title": "Dashboards refresh every 15 minutes",
+    "summary": "Tiles are recomputed each quarter hour."
+   }
+  },
+  {
+   "id": "cross:db-release:0",
+   "kind": "unrelated",
+   "a": {
+    "title": "Use PostgreSQL for orders",
+    "summary": "Orders are relational rows."
+   },
+   "b": {
+    "title": "Write conventional commits",
+    "summary": "Commits start with feat, fix or chore."
+   }
+  },
+  {
+   "id": "cross:db-release:1",
+   "kind": "unrelated",
+   "a": {
+    "title": "Migrations go through reviewed pull requests",
+    "summary": "A second engineer approves every schema change."
+   },
+   "b": {
+    "title": "Release every two weeks",
+    "summary": "A release train leaves on alternate Tuesdays."
+   }
+  },
+  {
+   "id": "cross:db-release:2",
+   "kind": "unrelated",
+   "a": {
+    "title": "Back up the database every night",
+    "summary": "Backups are copied to a second region."
+   },
+   "b": {
+    "title": "Update the changelog in each pull request",
+    "summary": "Reviewers reject changes without an entry."
+   }
+  },
+  {
+   "id": "cross:queue-concurrency:0",
+   "kind": "unrelated",
+   "a": {
+    "title": "Use RabbitMQ for background jobs",
+    "summary": "Jobs go to RabbitMQ."
+   },
+   "b": {
+    "title": "Run CPU-bound work in a process pool",
+    "summary": "The event loop is never blocked."
+   }
+  },
+  {
+   "id": "cross:queue-concurrency:1",
+   "kind": "unrelated",
+   "a": {
+    "title": "Jobs are retried three times",
+    "summary": "After three failures a job is dead-lettered."
+   },
+   "b": {
+    "title": "Limit concurrent connections to 100",
+    "summary": "Excess connections queue."
+   }
+  },
+  {
+   "id": "cross:queue-concurrency:2",
+   "kind": "unrelated",
+   "a": {
+    "title": "Jobs must be idempotent",
+    "summary": "A job may run twice without harm."
+   },
+   "b": {
+    "title": "Set a 30 second timeout on outbound HTTP calls",
+    "summary": "Clients use a shared session."
+   }
+  },
+  {
+   "id": "cross:time-uploads:0",
+   "kind": "unrelated",
+   "a": {
+    "title": "Store timestamps in UTC",
+    "summary": "All timestamp columns are UTC."
+   },
+   "b": {
+    "title": "Uploads are limited to 10 MB",
+    "summary": "Larger files are rejected."
+   }
+  },
+  {
+   "id": "cross:time-uploads:1",
+   "kind": "unrelated",
+   "a": {
+    "title": "Display times in the user's time zone",
+    "summary": "The UI converts from UTC."
+   },
+   "b": {
+    "title": "Scan uploads for malware",
+    "summary": "A job scans each file before it is served."
+   }
+  },
+  {
+   "id": "cross:time-uploads:2",
+   "kind": "unrelated",
+   "a": {
+    "title": "Use ISO 8601 in API payloads",
+    "summary": "Clients parse dates as UTC."
+   },
+   "b": {
+    "title": "Serve uploads through signed URLs",
+    "summary": "URLs expire after 15 minutes."
+   }
+  },
+  {
+   "id": "cross:style-search:0",
+   "kind": "unrelated",
+   "a": {
+    "title": "Format code with ruff format",
+    "summary": "CI rejects unformatted code."
+   },
+   "b": {
+    "title": "Reindex products nightly",
+    "summary": "A job rebuilds the index at 03:00."
+   }
+  },
+  {
+   "id": "cross:style-search:1",
+   "kind": "unrelated",
+   "a": {
+    "title": "Use type hints on public functions",
+    "summary": "mypy runs in CI."
+   },
+   "b": {
+    "title": "Search results are paginated with 20 items per page",
+    "summary": "Clients page through results."
+   }
+  },
+  {
+   "id": "cross:style-search:2",
+   "kind": "unrelated",
+   "a": {
+    "title": "Document public functions with docstrings",
+    "summary": "Every exported function has a docstring."
+   },
+   "b": {
+    "title": "Never expose raw queries to users",
+    "summary": "Input is escaped before it reaches the engine."
+   }
+  },
+  {
+   "id": "cross:ratelimit-email:0",
+   "kind": "unrelated",
+   "a": {
+    "title": "Limit each client to 100 requests per minute",
+    "summary": "Excess requests get 429."
+   },
+   "b": {
+    "title": "Emails are queued as jobs",
+    "summary": "Sending never blocks a request."
+   }
+  },
+  {
+   "id": "cross:ratelimit-email:1",
+   "kind": "unrelated",
+   "a": {
+    "title": "Return 429 with a Retry-After header",
+    "summary": "Clients learn when to come back."
+   },
+   "b": {
+    "title": "Do not send marketing email without consent",
+    "summary": "Opt-in is recorded."
+   }
+  },
+  {
+   "id": "cross:ratelimit-email:2",
+   "kind": "unrelated",
+   "a": {
+    "title": "Throttle login attempts",
+    "summary": "Five failures lock the account for a quarter hour."
+   },
+   "b": {
+    "title": "Suppress bounced addresses for 30 days",
+    "summary": "Hard bounces stop retries."
+   }
+  },
+  {
+   "id": "cross:retention-graphql:0",
+   "kind": "unrelated",
+   "a": {
+    "title": "Keep audit logs for two years",
+    "summary": "Audit logs are immutable."
+   },
+   "b": {
+    "title": "Cache GraphQL responses for one minute",
+    "summary": "Persisted queries are cacheable."
+   }
+  },
+  {
+   "id": "cross:retention-graphql:1",
+   "kind": "unrelated",
+   "a": {
+    "title": "Delete user data within 30 days of account closure",
+    "summary": "A scheduled job purges it."
+   },
+   "b": {
+    "title": "Limit GraphQL query depth to 8",
+    "summary": "Deeper queries are rejected."
+   }
+  },
+  {
+   "id": "cross:retention-graphql:2",
+   "kind": "unrelated",
+   "a": {
+    "title": "Retain backups for 90 days",
+    "summary": "Older backups are deleted."
+   },
+   "b": {
+    "title": "Disable GraphQL introspection in production",
+    "summary": "Schema browsing is off."
+   }
+  },
+  {
+   "id": "cross:observability-mixed:0",
+   "kind": "unrelated",
+   "a": {
+    "title": "Use OpenTelemetry for tracing",
+    "summary": "Spans carry the request id."
+   },
+   "b": {
+    "title": "Use PostgreSQL for the analytics warehouse",
+    "summary": "Reporting queries run on a nightly copy."
+   }
+  },
+  {
+   "id": "cross:observability-mixed:1",
+   "kind": "unrelated",
+   "a": {
+    "title": "Expose Prometheus metrics on /metrics",
+    "summary": "Every service publishes latency histograms."
+   },
+   "b": {
+    "title": "Use Redis for the session cache",
+    "summary": "Sessions are cached for fast lookups."
+   }
+  },
+  {
+   "id": "cross:observability-mixed:2",
+   "kind": "unrelated",
+   "a": {
+    "title": "Alert on-call when error rate exceeds 1 percent",
+    "summary": "Pager rotation is weekly."
+   },
+   "b": {
+    "title": "Use RabbitMQ for background jobs",
+    "summary": "Jobs go to RabbitMQ."
+   }
+  },
+  {
+   "id": "cross:release-lease:0",
+   "kind": "unrelated",
+   "a": {
+    "title": "Use semantic versioning",
+    "summary": "Versions are MAJOR.MINOR.PATCH."
+   },
+   "b": {
+    "title": "Workers heartbeat every 10 seconds",
+    "summary": "Workers send a heartbeat every 10 seconds."
+   }
+  },
+  {
+   "id": "cross:release-lease:1",
+   "kind": "unrelated",
+   "a": {
+    "title": "Write conventional commits",
+    "summary": "Commits start with feat, fix or chore."
+   },
+   "b": {
+    "title": "Heartbeats renew the lease",
+    "summary": "Each heartbeat extends the lease by 30 seconds."
+   }
+  },
+  {
+   "id": "cross:release-lease:2",
+   "kind": "unrelated",
+   "a": {
+    "title": "Release every two weeks",
+    "summary": "A release train leaves on alternate Tuesdays."
+   },
+   "b": {
+    "title": "Three missed heartbeats mark a worker dead",
+    "summary": "A worker silent for 30 seconds is declared dead."
+   }
+  },
+  {
+   "id": "cross:concurrency-staging:0",
+   "kind": "unrelated",
+   "a": {
+    "title": "Handle requests with asyncio",
+    "summary": "A single event loop serves requests."
+   },
+   "b": {
+    "title": "Staging models must not contain business logic",
+    "summary": "stg_* models only rename and cast columns, no joins."
+   }
+  },
+  {
+   "id": "cross:concurrency-staging:1",
+   "kind": "unrelated",
+   "a": {
+    "title": "Run CPU-bound work in a process pool",
+    "summary": "The event loop is never blocked."
+   },
+   "b": {
+    "title": "Staging models are tested for key uniqueness",
+    "summary": "Every staging model has a unique test on its key."
+   }
+  },
+  {
+   "id": "cross:concurrency-staging:2",
+   "kind": "unrelated",
+   "a": {
+    "title": "Limit concurrent connections to 100",
+    "summary": "Excess connections queue."
+   },
+   "b": {
+    "title": "Staging models are documented in schema.yml",
+    "summary": "Each column has a description."
+   }
+  },
+  {
+   "id": "cross:uploads-ordersdag:0",
+   "kind": "unrelated",
+   "a": {
+    "title": "Store uploads in S3",
+    "summary": "User files go to object storage."
+   },
+   "b": {
+    "title": "Orders DAG skips the 02:00 UTC maintenance window",
+    "summary": "ingest_orders does not run between 02:00 and 03:00 UTC."
+   }
+  },
+  {
+   "id": "cross:uploads-ordersdag:1",
+   "kind": "unrelated",
+   "a": {
+    "title": "Uploads are limited to 10 MB",
+    "summary": "Larger files are rejected."
+   },
+   "b": {
+    "title": "Orders DAG retries failed tasks twice",
+    "summary": "Each task gets two retries."
+   }
+  },
+  {
+   "id": "cross:uploads-ordersdag:2",
+   "kind": "unrelated",
+   "a": {
+    "title": "Scan uploads for malware",
+    "summary": "A job scans each file before it is served."
+   },
+   "b": {
+    "title": "Orders DAG alerts the data channel on failure",
+    "summary": "A failed run posts to the data channel."
+   }
+  },
+  {
+   "id": "cross:search-money:0",
+   "kind": "unrelated",
+   "a": {
+    "title": "Use Elasticsearch for product search",
+    "summary": "Products are indexed in Elasticsearch."
+   },
+   "b": {
+    "title": "Money columns have a not-null constraint",
+    "summary": "All money columns in marts are NOT NULL."
+   }
+  },
+  {
+   "id": "cross:search-money:1",
+   "kind": "unrelated",
+   "a": {
+    "title": "Reindex products nightly",
+    "summary": "A job rebuilds the index at 03:00."
+   },
+   "b": {
+    "title": "Never store money as floats",
+    "summary": "Floating point is not allowed for amounts."
+   }
+  },
+  {
+   "id": "cross:search-money:2",
+   "kind": "unrelated",
+   "a": {
+    "title": "Search results are paginated with 20 items per page",
+    "summary": "Clients page through results."
+   },
+   "b": {
+    "title": "Currency is stored next to every amount",
+    "summary": "Each money column has an ISO 4217 currency code."
+   }
+  },
+  {
+   "id": "cross:email-retry:0",
+   "kind": "unrelated",
+   "a": {
+    "title": "Send transactional email through a provider",
+    "summary": "Mail is queued and delivered by the provider."
+   },
+   "b": {
+    "title": "Never retry non-idempotent requests",
+    "summary": "POST calls without an idempotency key are not repeated."
+   }
+  },
+  {
+   "id": "cross:email-retry:1",
+   "kind": "unrelated",
+   "a": {
+    "title": "Emails are queued as jobs",
+    "summary": "Sending never blocks a request."
+   },
+   "b": {
+    "title": "Retries are capped at five attempts",
+    "summary": "After five attempts the error is surfaced."
+   }
+  },
+  {
+   "id": "cross:email-retry:2",
+   "kind": "unrelated",
+   "a": {
+    "title": "Do not send marketing email without consent",
+    "summary": "Opt-in is recorded."
+   },
+   "b": {
+    "title": "Do not retry on 4xx responses",
+    "summary": "Client errors are returned immediately."
+   }
+  },
+  {
+   "id": "cross:graphql-cache:0",
+   "kind": "unrelated",
+   "a": {
+    "title": "Use GraphQL for the public API",
+    "summary": "The public API is GraphQL."
+   },
+   "b": {
+    "title": "Do not cache checkout pages",
+    "summary": "Checkout responses are marked no-store."
+   }
+  },
+  {
+   "id": "cross:graphql-cache:1",
+   "kind": "unrelated",
+   "a": {
+    "title": "Cache GraphQL responses for one minute",
+    "summary": "Persisted queries are cacheable."
+   },
+   "b": {
+    "title": "Purge the CDN cache on deploy",
+    "summary": "Every release invalidates edge caches."
+   }
+  },
+  {
+   "id": "cross:graphql-cache:2",
+   "kind": "unrelated",
+   "a": {
+    "title": "Limit GraphQL query depth to 8",
+    "summary": "Deeper queries are rejected."
+   },
+   "b": {
+    "title": "Cache keys include the locale",
+    "summary": "Pages differ by language."
+   }
+  },
+  {
+   "id": "cross:mixed-auth:0",
+   "kind": "unrelated",
+   "a": {
+    "title": "Use SQLite for unit tests",
+    "summary": "Each test gets a temporary database file."
+   },
+   "b": {
+    "title": "Session cookies are httpOnly and secure",
+    "summary": "Cookies are never readable from scripts."
+   }
+  },
+  {
+   "id": "cross:mixed-auth:1",
+   "kind": "unrelated",
+   "a": {
+    "title": "Use PostgreSQL for the analytics warehouse",
+    "summary": "Reporting queries run on a nightly copy."
+   },
+   "b": {
+    "title": "Sessions expire after 8 hours",
+    "summary": "Long-lived logins are not allowed."
+   }
+  },
+  {
+   "id": "cross:mixed-auth:2",
+   "kind": "unrelated",
+   "a": {
+    "title": "Use Redis for the session cache",
+    "summary": "Sessions are cached for fast lookups."
+   },
+   "b": {
+    "title": "Never store passwords in plain text",
+    "summary": "Passwords are hashed with argon2."
+   }
+  }
+ ]
+}

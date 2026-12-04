@@ -32,6 +32,20 @@ change is defined in [docs/semver-policy.md](docs/semver-policy.md).
   `path_approvers` gets an accurate refusal; the review "By" column lists every actor (or says no event explains the
   change); `actor_unchecked` for an actor with no person no longer tells you to fetch history; pm-guide covers
   CODEOWNERS teams (token) and who may `correct`. MCP deliberately has no `correct_decision` tool (a person's action).
+- Contradiction recall (H29): a new proposal that picks something an accepted decision recorded under `alternatives` is
+  a candidate ("it proposes 'neural net', which accepted '...' recorded as a rejected alternative (reason)"); retry
+  immediately vs backoff, never-retry vs retry, in-memory vs persisted, daily/weekly/hourly schedules, decimal vs integer
+  cents, full refresh vs incremental, SWR vs plain fetch, hand-written vs library validation, ML model families, table
+  formats (Parquet/Delta/Iceberg), vector stores, experiment trackers, password hashing, blue-green vs canary, UTC vs local
+  time; two titles that restate each other are reported as such. New `cross_path_candidate` warning (never
+  `triage_required`) for accepted decisions on NON-overlapping paths whose titles share two topic words and take opposite
+  choices. Measured on `tests/fixtures/contradiction_corpus.json` (75 contradicting, 300 consistent pairs, written by the
+  detector's author): held-out recall 33/37, dev 35/38, 0 false positives in 300 consistent pairs; real-world recall is lower.
+- Fixed false positives: a negation inside a condition or relative clause ("a lease that is not renewed"), `NOT NULL`,
+  "never store money as floats" next to "money stored as integer cents", sentences that share a verb but have other objects
+  ("do not cache checkout pages" / "cache product pages"), a different quantity of a different thing ("heartbeat every 10
+  seconds" vs "leases expire after 30 seconds", cache TTL for pages vs assets). Cost: "never log personal data" vs "log full
+  request bodies" (a lucky catch before) is no longer reported; `tests/test_contradiction_h9.py` lists it in KNOWN_MISSES.
 - Authorship (breaking for squash/pair workflows): `review` judges every new journal event on its own. An event by a
   person other than the commit author is an `actor_commit_mismatch` error, even when all people are mapped, unless the
   commit is by a `trusted_committers` entry, `verify_approvals` confirmed that person's GitHub approval, or the commit is
