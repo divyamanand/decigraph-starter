@@ -1,5 +1,5 @@
-# Round 2 reviewer findings (DRAFT: r2, r4, r5, r6, r7 in; r1, r3 pending)
-Scores so far: r2 5, r4 4, r5 5, r6 4, r7 4. No reviewer would adopt. Round 1 was min 3 / median 4.
+# Round 2 reviewer findings (DRAFT: r1, r2, r4, r5, r6, r7 in; r3 pending)
+Scores so far: r1 4, r2 5, r4 4, r5 5, r6 4, r7 4. No reviewer would adopt. Round 1 was min 3 / median 4.
 Each finding becomes a deterministic failing test in the unit that fixes it. "n" = reviewers who found it.
 
 | ID | Finding | n | Goal | Fixing unit |
@@ -28,3 +28,13 @@ Each finding becomes a deterministic failing test in the unit that fixes it. "n"
 | G22 | Docs overstate: 'edits and deletions are detected', 'catch contradictions before merge', 'accepted text cannot be edited' | all | G2 | X17 docs rewrite after code lands: per-attacker table matches tests (a test cross-checks each documented 'Detected' claim against a forge test) |
 
 Held up in all reports: concurrency (no lost writes up to 40 writers), naive tamper detection, policy-weakening detection judged on base, verify_approvals fail-closed behaviour, one-file-per-record merges.
+
+## Added from r1 (score 4)
+| ID | Finding | n | Goal | Fixing unit |
+|----|---------|---|------|-------------|
+| G23 | Deleting a conflicts_with edge in the same PR that accepts the contradicting decision passes even at --fail-on warnings (link removal only checked when BOTH ends were accepted at base; edge deletion has no journal cross-check) | r1 | G4 | X4b: any removed conflicts_with edge, and any hand-deleted edge without a journaled unlink, is an error when either end is accepted at head |
+| G24 | Re-proposing a SUPERSEDED decision's title/subject is not flagged; near-duplicate and paraphrase/semantic contradictions ("floats" vs "integer cents") missed; propose prints ~50 unfiltered same-scope lines | r1 | G4 | X8 (add superseded re-proposal warning, relevance ranking and cap on the same-scope list) |
+| G25 | With approvers: [] (the init default) two e-mails of one person satisfy required_approvals 2 (sybil approvals) | r1,r5 | G1 | X10b: doctor/review warn when approvers is empty and required_approvals > 1 or verify_approvals off; init asks for an approvers list |
+| G26 | `validate` says valid for a hand-edited accepted decision that `verify` fails; decigraph-mcp has no --root while `decigraph mcp --root` does; scope_path_missing noise at scale | r1 | G6 | X16 batch |
+| G27 | squash/multi-person commit produces one warning per event (32 for 48 events) | r1 | G6 | X2b: one aggregated finding per commit |
+
