@@ -120,3 +120,80 @@ def test_supersede_with_an_existing_accepted_decision_supports_quorum(service):
     assert [r.label for r in service.related(old.id)] == ["superseded_by"]
     assert service.history(new.id)[-1].action == "supersede"
     assert service.validate().is_valid
+
+
+def _unlink_setup(service, accept_both=True):
+    a, b = propose(service, title="Use PostgreSQL"), propose(service, title="Use MongoDB")
+    if accept_both:
+        service.accept(a.id, actor=BEN)
+        service.accept(b.id, actor=BEN)
+    service.link(a.id, "conflicts_with", b.id, actor=AGENT)
+    return a, b
+
+
+def test_agent_cannot_unlink_conflict_on_accepted_decisions(service):
+    a, b = _unlink_setup(service)
+    with pytest.raises(PolicyViolation, match="conflicts_with"):
+        service.unlink(a.id, "conflicts_with", b.id, actor=AGENT)
+    assert service.unlink(a.id, "conflicts_with", b.id, actor=BEN).removed_edges
+
+
+def test_agent_cannot_unlink_conflict_when_only_one_end_is_accepted(service):
+    a, b = _unlink_setup(service, accept_both=False)
+    service.accept(a.id, actor=BEN)
+    with pytest.raises(PolicyViolation, match="conflicts_with"):
+        service.unlink(a.id, "conflicts_with", b.id, actor=AGENT)
+
+
+def test_agent_may_unlink_conflict_between_proposals_and_other_links(service):
+    a, b = _unlink_setup(service, accept_both=False)
+    assert service.unlink(a.id, "conflicts_with", b.id, actor=AGENT).removed_edges
+    c, d = propose(service, title="Use Redis"), propose(service, title="Use Kafka")
+    service.accept(c.id, actor=BEN); service.accept(d.id, actor=BEN)
+    service.link(c.id, "related_to", d.id, actor=AGENT)
+    assert service.unlink(c.id, "related_to", d.id, actor=AGENT).removed_edges
+
+
+def test_principal_definition():
+    assert ASHA.principal() == "asha@example.com"
+    assert AGENT.principal() == "asha@example.com"
+    assert Actor.agent("a", on_behalf_of="Asha@Example.com").principal() == "asha@example.com"
+    assert Actor.agent("loose").principal() == "agent:loose"
+
+
+A1 = Actor.agent("agent-a", on_behalf_of="asha@example.com")
+A2 = Actor.agent("agent-b", on_behalf_of="asha@example.com")
+A_BEN = Actor.agent("agent-c", on_behalf_of="ben@example.com")
+A_LOOSE = Actor.agent("agent-d")
+
+
+@pytest.mark.parametrize("proposer,decider,blocked", [
+    (A1, A2, True),            # same git user, different agent ids: the reported laundering
+    (A1, ASHA, True),          # the person the agent acts for
+    (ASHA, A1, True),
+    (ASHA, A2, True),
+    (A1, A1, True),
+    (ASHA, ASHA, True),
+    (A1, BEN, False),
+    (A1, A_BEN, False),
+    (ASHA, A_BEN, False),
+    (A_LOOSE, A1, False),      # no known principal: only the same agent id matches
+    (A_LOOSE, A_LOOSE, True),
+])
+@pytest.mark.parametrize("how", ["accept", "approve"])
+def test_self_approval_uses_principal(service, proposer, decider, blocked, how):
+    if how == "approve" and decider.kind == "agent":
+        pytest.skip("agents cannot approve at all")
+    configure(service, "allow_self_approval: false\n")
+    d = propose(service, actor=proposer)
+    call = getattr(service, how)
+    if blocked:
+        with pytest.raises(PolicyViolation, match="allow_self_approval"):
+            call(d.id, actor=decider)
+    else:
+        assert call(d.id, actor=decider).decisions[0].status == "accepted"
+
+
+def test_self_approval_allowed_by_default_across_agents(service):
+    d = propose(service, actor=A1)
+    assert service.accept(d.id, actor=A2).decisions[0].status == "accepted"

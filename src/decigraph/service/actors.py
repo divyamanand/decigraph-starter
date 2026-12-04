@@ -27,6 +27,16 @@ class Actor(StrictModel):
         # E-mail addresses identify people; "Asha@x.io" and "asha@x.io" are one person.
         return value.lower() if isinstance(value, str) else value
 
+    def principal(self) -> str:
+        """The person this actor counts as for "who is approving whose work".
+
+        A human is itself; an agent is the Git user it acts for. An agent with no
+        known Git user has no person behind it, so it is only itself (its label).
+        """
+        if self.kind == ActorKind.HUMAN.value:
+            return self.id
+        return self.on_behalf_of or self.label()
+
     def label(self) -> str:
         """Stable text form stored in records, e.g. ``agent:claude-code``."""
         return f"{self.kind}:{self.id}"

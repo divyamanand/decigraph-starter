@@ -72,11 +72,24 @@ To try it on ready-made data, build the demo repositories: `python demo/build_de
 | Action | Person | Agent |
 |---|---|---|
 | `propose`, `amend` a proposal, `comment`, `link`, `unlink`, `implement` | yes | yes |
+| `unlink` a `conflicts_with` link when either decision is accepted | yes | no |
 | `amend` the scope or review date of an accepted decision | yes | no |
 | `accept`, `supersede` | yes | only if `allow_agent_accept` is on and one approval is enough |
 | `approve`, `reject`, `deprecate`, `confirm` | yes | no |
 
 When `approvers` is set, an agent may accept only while acting for one of them. A decision accepted by an agent is marked as such and reported until a person runs `decigraph confirm`. A command run inside an agent's shell (Claude Code, Cursor) acts as that agent, so an agent cannot approve its own work through the command line. On one machine this boundary is advisory; the pull-request check and code review are the real gate.
+
+### Security model: who is "the agent"?
+
+Identity is worked out on the machine running the command, from things the caller controls, so it is **advisory** unless approvals are verified against GitHub (for example by a required review on the pull request). DeciGraph does not enforce more than this:
+
+- By default the actor is the Git user (`git config user.email`), a person.
+- If an agent's shell is detected, the actor is that agent acting for the Git user. Detection reads these environment variables: `DECIGRAPH_AGENT` (any value is used as the agent id), `CLAUDECODE` (agent id `claude-code`), `CURSOR_AGENT` (`cursor`). Other agent runtimes that set `AI_AGENT` or similar markers are not detected unless they also set `DECIGRAPH_AGENT`.
+- `DECIGRAPH_ACTOR=human:<id>` or `agent:<id>` overrides detection (meant for CI and scripts). Nothing checks it: anyone who can set environment variables, unset the markers above, or change `git config user.email` can act as a person or as a different agent.
+- The principal of an actor is the person it counts as: a human is itself, an agent is the Git user it acts for. With `allow_self_approval: false`, a proposal cannot be accepted or approved by anyone with the same principal as its proposer, so `agent-a` proposing and `agent-b` (same Git user) accepting is refused, as is that Git user approving it. This only holds while the Git user is who they say they are.
+- Agents cannot remove a `conflicts_with` link on an accepted decision, and the pull-request review reports a removed conflict link between two accepted decisions as a warning (`conflict_link_removed`).
+
+A person editing the files by hand or committing from another machine bypasses all of this; the pull-request check reports what it can see, and branch protection with required reviews is what actually gates a merge.
 
 The text of an accepted decision cannot be edited. To change what was decided, supersede it; the old decision stays in history. Editing a proposal drops approvals already given, because people signed the earlier text.
 
