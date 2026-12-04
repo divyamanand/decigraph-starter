@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import re
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Literal
 
 import yaml
 from pydantic import Field, StrictBool, StrictInt, StrictStr, ValidationError, field_validator
@@ -85,9 +85,17 @@ class DecisionPolicy(StrictModel):
     allow_self_approval: StrictBool = True
     # Count an approval only when the platform confirms it (enforced by the pull-request check).
     verify_approvals: StrictBool = False
+    # Candidate-conflict check run by `decigraph review` (see candidates.py): the built-in heuristic, or off.
+    candidate_check: Literal["heuristic", "off"] = "heuristic"
     identities: dict[StrictStr, StrictStr] = Field(default_factory=dict)
     # To decide on a decision whose scope touches a rule's path, the actor must be listed for every such rule.
     path_approvers: list[PathApprovers] = Field(default_factory=list)
+
+    @field_validator("candidate_check", mode="before")
+    @classmethod
+    def _yaml_off(cls, value):
+        # YAML 1.1 reads a bare `off` as False.
+        return "off" if value is False else value
 
     @field_validator("path_approvers")
     @classmethod
@@ -157,6 +165,8 @@ class DecisionPolicy(StrictModel):
             found.append("allow_agent_accept turned on")
         if self.verify_approvals and not new.verify_approvals:
             found.append("verify_approvals turned off")
+        if self.candidate_check != "off" and new.candidate_check == "off":
+            found.append("candidate_check turned off")
         new_rules = {scope_paths.normalize(rule.path): rule for rule in new.path_approvers}
         for rule in self.path_approvers:
             kept = new_rules.get(scope_paths.normalize(rule.path))

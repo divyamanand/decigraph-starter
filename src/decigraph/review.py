@@ -10,7 +10,7 @@ import json
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from decigraph import gitio, verify
+from decigraph import candidates, gitio, verify
 from decigraph.integrity import content_hash
 from decigraph.diagnose import unreadable_reason
 from decigraph import paths as scope_paths
@@ -462,6 +462,8 @@ def review(root: str | Path, base: str, head: str | None = None, *, directory: s
     report.edges_removed = [edge for identifier, edge in before.edges.items() if identifier not in after.edges]
 
     _flag_removed_conflicts(report, before)
+    report.findings.extend(Finding(item.code, item.level, item.message, item.decision_ids)
+                           for item in candidates.review_findings(policy, before, after))
 
     validator = GraphValidator()
     before_report = validator.validate(list(before.decisions.values()), list(before.edges.values()))
