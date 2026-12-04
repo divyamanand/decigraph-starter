@@ -4,6 +4,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import sys
 import webbrowser
 from datetime import date, datetime
@@ -252,7 +253,9 @@ def cmd_propose(args: argparse.Namespace) -> None:
     actor = current_actor(service.repository_root, agent_id=args.as_agent)
     decision = decision_from_args(args)
     if isinstance(decision, list):
-        _report_bulk(args, service.propose_many(_decisions_from_payload(decision, "the JSON list"), actor=actor))
+        links: list[tuple[str, str]] = []
+        items = _decisions_from_payload(decision, "the JSON list", links)
+        _report_bulk(args, service.propose_many(items, actor=actor, supersedes=links))
         return
     result = service.propose(decision, actor=actor)
     # Information, not a block: the exit code stays 0 whatever is found.
@@ -260,21 +263,29 @@ def cmd_propose(args: argparse.Namespace) -> None:
     report_result(args, result, "Proposed.", extra=overlap.to_json(found), extra_lines=overlap.to_lines(found))
 
 
-def _decisions_from_payload(items: list, where: str) -> list[Decision]:
-    decisions = []
-    for position, item in enumerate(items, 1):
-        try:
-            decisions.append(importer.decision_from_item(item, where, position))
-        except ValueError as error:
-            raise CliError(str(error)) from None
+def _decisions_from_payload(items: list, where: str, links: list[tuple[str, str]] | None = None) -> list[Decision]:
+    """The import entries as decisions; ``links`` (when given) collects their (superseding, superseded) references."""
+    try:
+        decisions, pairs = importer.parse_items(items, where)
+    except ValueError as error:
+        raise CliError(str(error)) from None
+    if links is not None:
+        links.extend(pairs)
     return decisions
 
 
-def _report_bulk(args: argparse.Namespace, result, skipped: int = 0) -> None:
+def _report_bulk(args: argparse.Namespace, result, skipped: int = 0, notes: dict | None = None) -> None:
     count = len(result.decisions)
     data = {"proposed": count, "skipped": skipped, "ids": [item.id for item in result.decisions],
             "warnings": [{"code": w.code, "message": w.message} for w in result.warnings]}
     text = f"Proposed {count} decision(s) as proposed (none accepted)." if count else "Nothing to import."
+    if getattr(result, "edges", None):
+        data["supersedes_links"] = len(result.edges)
+        text += f" Recorded {len(result.edges)} supersedes link(s) from the legacy records."
+    if notes:
+        data["skipped_files"] = notes
+        text += f"\n  skipped {len(notes)} file(s) that are not ADRs: " + ", ".join(
+            f"{name} ({why})" for name, why in list(notes.items())[:5])
     if skipped:
         text += f" Skipped {skipped} that already existed."
     text += "".join(f"\n  warning: {w.message}" for w in result.warnings[:10])
@@ -282,27 +293,36 @@ def _report_bulk(args: argparse.Namespace, result, skipped: int = 0) -> None:
 
 
 def cmd_import(args: argparse.Namespace) -> None:
-    """Bulk importer: a JSON file (list or object) or a folder of them; one lock, one event per decision, proposed only."""
+    """Bulk importer: JSON files (list or object) and Markdown ADRs, or a folder of them; one lock, one event per
+    decision, proposed only."""
     source = Path(args.source)
     if source.is_dir():
-        files = sorted(source.rglob("*.json"))
+        files = importer.batch_files(source)
         if not files:
-            raise CliError(f"No .json files in {source}")
+            raise CliError(f"No .json or .md files in {source}")
     elif source.is_file():
         files = [source]
     else:
         raise CliError(f"Not found: {source}")
     decisions: list[Decision] = []
+    links: list[tuple[str, str]] = []
+    notes: dict[str, str] = {}
     for path in files:
         try:
-            payload = json.loads(path.read_text(encoding="utf-8"))
+            payload, why = importer.read_file(path)
         except (OSError, ValueError) as error:
-            raise CliError(f"{path}: cannot read JSON ({error})") from None
-        decisions += _decisions_from_payload(payload if isinstance(payload, list) else [payload], str(path))
+            kind = "Markdown" if path.suffix.lower() == ".md" else "JSON"
+            raise CliError(f"{path}: cannot read {kind} ({error})") from None
+        if why:
+            notes[str(path.name)] = why
+            continue
+        decisions += _decisions_from_payload(payload, str(path), links)
+    if not decisions and notes and source.is_file():
+        raise CliError(f"{source}: {next(iter(notes.values()))}")
     service = open_service(args)
     actor = current_actor(service.repository_root, agent_id=args.as_agent)
-    result = service.propose_many(decisions, actor=actor, skip_existing=args.skip_existing)
-    _report_bulk(args, result, skipped=len(decisions) - len(result.decisions))
+    result = service.propose_many(decisions, actor=actor, skip_existing=args.skip_existing, supersedes=links)
+    _report_bulk(args, result, skipped=len(decisions) - len(result.decisions), notes=notes)
 
 
 def cmd_list(args: argparse.Namespace) -> None:
@@ -382,8 +402,85 @@ def _single(name: str, done: str, call: Callable) -> Callable[[argparse.Namespac
     return handler
 
 
-cmd_accept = _single("accept", "Recorded.", lambda s, a, actor: s.accept(a.id, actor=actor, note=a.note or "", expected_revision=a.expected_revision))
-cmd_approve = _single("approve", "Approval recorded.", lambda s, a, actor: s.approve(a.id, actor=actor, note=a.note or "", expected_revision=a.expected_revision))
+def _bulk_sign_off(name: str, done: str, call: Callable) -> Callable[[argparse.Namespace], None]:
+    """accept / approve: one id as before; several ids or a selector (H50) judge every decision on its own."""
+    single = _single(name, done, call)
+
+    def handler(args: argparse.Namespace) -> None:
+        ids = list(args.ids)
+        by_rule = bool(args.all_ready or args.query or args.from_import or args.tag)
+        if len(ids) == 1 and not by_rule:
+            args.id = ids[0]
+            return single(args)
+        if not ids and not by_rule:
+            raise CliError(f"Give a decision id (or several), or choose some with --all-ready, --query TEXT, "
+                           f"--from-import BATCH or --tag TAG: decigraph {name} --all-ready")
+        if args.expected_revision is not None:
+            raise CliError("--expected-revision names one decision's revision; use it with a single id")
+        service = open_service(args)
+        actor = current_actor(service.repository_root, agent_id=args.as_agent)
+        chosen: list[str] = []
+        if by_rule:
+            if args.from_import:
+                try:
+                    wanted_ids, wanted_titles = importer.batch_references(args.from_import)
+                except (OSError, ValueError) as error:
+                    raise CliError(f"{args.from_import}: cannot read the import batch ({error})") from None
+                titles = set(wanted_titles)
+                found = [d for d in service.list(DecisionQuery(limit=1_000_000))
+                         if d.id in set(wanted_ids) or d.title.strip() in titles]
+            else:
+                found = service.search(args.query, DecisionQuery(
+                    statuses={"proposed"}, tags=args.tag or [], limit=1_000_000))
+            if args.from_import and (args.query or args.tag):
+                narrowed = {d.id for d in service.search(args.query, DecisionQuery(
+                    statuses={"proposed"}, tags=args.tag or [], limit=1_000_000))}
+                found = [d for d in found if d.id in narrowed]
+            chosen = [d.id for d in found]
+            if not chosen:
+                raise CliError("No decisions matched the selection; nothing to " + name)
+        result = service.sign_off_many(
+            name, [*ids, *chosen], actor=actor, note=args.note or "",
+            skip_legacy=() if args.include_legacy else chosen)
+        _report_sign_off(args, result)
+    handler.__name__ = f"cmd_{name}"
+    return handler
+
+
+_UUID_IN_REASON = re.compile(r"dec_[0-9a-f]{32}")
+
+
+def _report_sign_off(args: argparse.Namespace, result) -> None:
+    accepted = [d for d in result.decisions if d.status == "accepted"]
+    waiting = [d for d in result.decisions if d.status != "accepted"]
+    groups: dict[str, list] = {}
+    for item in result.skipped:
+        groups.setdefault(_UUID_IN_REASON.sub("<id>", item.reason), []).append(item)
+    data = {"action": result.action, "done": len(result.decisions), "accepted": len(accepted),
+            "awaiting_more_approvals": len(waiting), "skipped": len(result.skipped),
+            "ids": [d.id for d in result.decisions],
+            "skipped_decisions": [{"id": item.reference, "title": item.title, "reason": item.reason}
+                                  for item in result.skipped],
+            "warnings": [{"code": w.code, "message": w.message} for w in result.warnings
+                         if w.code != "awaiting_approvals"]}
+    verb = "Accepted" if result.action == "accept" else "Recorded your approval on"
+    lines = [f"{verb} {len(result.decisions)} decision(s) in one step (one journal event each)."
+             if result.decisions else f"Nothing was {result.action}ed."]
+    if waiting:
+        lines.append(f"  {len(waiting)} of them stay proposed until enough approvals are in "
+                     f"({len(accepted)} became accepted).")
+    if result.skipped:
+        lines.append(f"Skipped {len(result.skipped)} (each judged on its own; the rest went through):")
+        for reason, items in sorted(groups.items(), key=lambda pair: -len(pair[1])):
+            sample = ", ".join(f"{item.title or item.reference} ({item.reference[:12]})" for item in items[:3])
+            lines.append(f"  {len(items)} x {reason}" + (f"\n      e.g. {sample}" if sample else ""))
+    emit(args, data, "\n".join(lines))
+    if not result.decisions and result.skipped:
+        raise SystemExit(1)
+
+
+cmd_accept = _bulk_sign_off("accept", "Recorded.", lambda s, a, actor: s.accept(a.id, actor=actor, note=a.note or "", expected_revision=a.expected_revision))
+cmd_approve = _bulk_sign_off("approve", "Approval recorded.", lambda s, a, actor: s.approve(a.id, actor=actor, note=a.note or "", expected_revision=a.expected_revision))
 cmd_reject = _single("reject", "Rejected.", lambda s, a, actor: s.reject(a.id, actor=actor, reason=a.reason, expected_revision=a.expected_revision))
 cmd_deprecate = _single("deprecate", "Deprecated.", lambda s, a, actor: s.deprecate(a.id, actor=actor, reason=a.reason, expected_revision=a.expected_revision))
 cmd_comment = _single("comment", "Comment added.", lambda s, a, actor: s.comment(a.id, actor=actor, text=a.message))
@@ -975,8 +1072,15 @@ def build_parser() -> argparse.ArgumentParser:
         ("accept", cmd_accept, "Accept a proposed decision (counts as your approval)"),
         ("approve", cmd_approve, "Add your approval to a proposed decision"),
     ):
-        sub = add(name, handler, help_text)
-        sub.add_argument("id")
+        sub = add(name, handler, help_text + "; give several ids, or choose them with --all-ready / --query / --from-import / --tag")
+        sub.add_argument("ids", nargs="*", metavar="id", help="decision ids (ADR-7 style ids work if the decision was imported with one)")
+        sub.add_argument("--all-ready", action="store_true", help="every proposed decision (each is still checked on its own)")
+        sub.add_argument("--query", metavar="TEXT", help="every proposed decision matching this search text")
+        sub.add_argument("--from-import", metavar="BATCH", help="the decisions of this import file or folder")
+        sub.add_argument("--tag", action="append", metavar="TAG", help="every proposed decision with this scope tag")
+        sub.add_argument("--include-legacy", action="store_true",
+                         help="also take imported decisions whose legacy status was Rejected / Deprecated / Superseded "
+                              "(skipped by default when chosen with the options above)")
         sub.add_argument("--note", "-m")
         expected_revision_flag(sub)
     for name, handler, help_text in (

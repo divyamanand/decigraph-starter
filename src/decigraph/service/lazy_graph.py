@@ -11,6 +11,7 @@ from typing import Callable
 
 from decigraph.graph.models import Edge
 from decigraph.schema import Decision
+from decigraph.service.errors import NotFound
 
 
 class LazyGraph:
@@ -41,16 +42,21 @@ class LazyGraph:
         """Full id or unique prefix, with the same errors as the list-based lookup."""
         if self._shims is None:
             self._shims = [SimpleNamespace(id=item, short_id=item[:12]) for item in sorted(self.ids)]
-        found = self._resolve(self._shims, reference)
+        try:
+            found = self._resolve(self._shims, reference)
+        except NotFound:
+            # A readable id (ADR-7) that no generated id explains may still be an `id:` tag: that needs the records.
+            from decigraph import importer
+            if importer.readable_key(reference) is None:
+                raise
+            found = self._resolve(self.all(), reference)
         record = self.find(found.id)
         if record is None:
-            from decigraph.service.errors import NotFound
             raise NotFound(f"Decision {reference!r} does not exist")
         return record
 
     def expand(self, reference: str) -> str:
         """Full id when the reference names a known decision; otherwise the text as given."""
-        from decigraph.service.errors import NotFound
         try:
             return self.get(reference).id
         except NotFound:

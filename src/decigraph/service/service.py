@@ -9,7 +9,7 @@ from typing import Any, Callable, Iterable
 
 from pydantic import ValidationError
 
-from decigraph import gitio, index_cache, meta_index, overlap, path_index, paths as scope_paths
+from decigraph import gitio, importer, index_cache, meta_index, overlap, path_index, paths as scope_paths
 from decigraph.diagnose import describe_validation_error, unreadable_reason
 from decigraph.integrity import content_hash
 from decigraph.graph.builder import GraphBuilder
@@ -29,7 +29,9 @@ from decigraph.service.lazy_graph import LazyGraph
 from decigraph.service.journal import JournalEvent, JournalRepository, RecordChange, serialize_event
 from decigraph.service.lock import ActionLock
 from decigraph.service.policy import DecisionPolicy, union_scope
-from decigraph.service.results import ActionResult, ApplicableDecision, Participant, RelatedDecision
+from decigraph.service.results import (
+    ActionResult, ApplicableDecision, BulkSignOff, Participant, RelatedDecision, SkippedDecision,
+)
 from decigraph.service.unit_of_work import UnitOfWork
 
 GraphState = tuple[list[Decision], list[Edge]]
@@ -43,6 +45,31 @@ def _prefix_problem(reference: str, matches: list) -> str:
     more = f" and {len(matches) - 5} more" if len(matches) > 5 else ""
     return (f"id prefix too short (need 4+ characters after dec_) or ambiguous: "
             f"{reference!r} matches {len(matches)} decisions: {shown}{more}")
+
+
+def alias_matches(decisions: Iterable, reference: str) -> list:
+    """Decisions a readable id such as ``ADR-7`` / ``adr-0007`` names (H50): the id an import generated from any
+    spelling of it, or an ``id:ADR-0007`` tag. Case and leading zeros are ignored."""
+    key = importer.readable_key(reference)
+    if key is None:
+        return []
+    wanted = importer.alias_candidates(key)
+    found = []
+    for decision in decisions:
+        scope = getattr(decision, "scope", None)
+        if decision.id in wanted or (scope is not None and any(importer.tag_alias_key(tag) == key for tag in scope.tags)):
+            found.append(decision)
+    return found
+
+
+def _alias_problem(reference: str, matches: list) -> str:
+    def label(item) -> str:
+        return (importer.alias_of(item) if getattr(item, "scope", None) is not None else None) or item.id[:12]
+    shown = ", ".join(f"{label(item)} ({item.id[:12]})" for item in matches[:5])
+    return (f"{reference!r} is ambiguous: it matches {len(matches)} decisions ({shown}). "
+            "Use the dec_ id (see `decigraph list`)")
+
+
 _WORD = re.compile(r"[a-z0-9]+")
 _STOP_WORDS = frozenset(
     "a an and are as at be by for from how in is it of on or that the this to was we what when which who why with".split())
@@ -132,13 +159,19 @@ class DecisionService:
             })
             return self._apply("propose", actor, now, before=before, put_decisions=[proposed])
 
-    def propose_many(self, decisions: list[Decision], *, actor: Actor, skip_existing: bool = False) -> ActionResult:
+    def propose_many(self, decisions: list[Decision], *, actor: Actor, skip_existing: bool = False,
+                     supersedes: list[tuple[str, str]] | None = None) -> ActionResult:
         """Save many new decisions as proposed in one step: one lock, one journal event per decision.
 
         All or nothing: when any decision is refused (duplicate id, new graph error) nothing is written.
         With ``skip_existing`` a decision whose id already exists (or repeats in the list) is left out
         instead of refused; the result's ``decisions`` holds the ones written. Every decision is saved as
         proposed, whatever status the input carries, exactly as ``propose`` does.
+
+        ``supersedes`` (H50): (superseding, superseded) references, each a dec_ id or a readable id (``ADR-3``, found
+        in the batch or the repository). Each pair that resolves, with at least one end among the decisions written,
+        becomes a journaled ``supersedes`` edge in the superseding decision's event (neither status changes: an
+        import proposes only). A pair that cannot be resolved is a ``import_unresolved_link`` warning.
         """
         with self._lock:
             before = self._begin("propose", actor)
@@ -161,33 +194,91 @@ class DecisionService:
                 }))
             if not fresh:
                 return ActionResult(action="propose", decisions=[], edges=[], removed_edges=[], event=None, warnings=[])
-            report = self._validator.validate(fresh, [], known_ids=before.ids | seen)
+            new_edges, link_warnings = self._import_links(supersedes or [], fresh, before, actor, now)
+            report = self._validator.validate(fresh, new_edges, known_ids=before.ids | seen)
             if report.errors:
                 raise GraphRuleViolation(
                     "propose refused: " + "; ".join(issue.message for issue in report.errors[:5])
                     + (f" (and {len(report.errors) - 5} more)" if len(report.errors) > 5 else ""), list(report.errors))
             unit = UnitOfWork(bulk=True)
             events: list[JournalEvent] = []
+            fresh_ids = {decision.id for decision in fresh}
+            edges_of: dict[str, list[Edge]] = {}
+            for edge in new_edges:                                  # the event of the superseding (else the other new) end
+                owner = edge.source_id if edge.source_id in fresh_ids else edge.target_id
+                edges_of.setdefault(owner, []).append(edge)
+            for edge in new_edges:
+                unit.write(self.edges.path_for(edge.edge_id), serialize_edge(edge))
             for position, decision in enumerate(fresh):
                 text = render_markdown(decision)
                 unit.write(self.decisions.path_for(decision.id), text)
+                mine = edges_of.get(decision.id, [])
                 event = JournalEvent(
                     timestamp=now + timedelta(microseconds=position), actor=actor, action="propose",
-                    decision_ids=[decision.id], prev_hash=None,
+                    decision_ids=list(dict.fromkeys([decision.id, *(end for edge in mine
+                                                                   for end in (edge.source_id, edge.target_id))])),
+                    edge_ids=[edge.edge_id for edge in mine], prev_hash=None,
                     changes=[RecordChange(record_id=decision.id, kind="decision", change="created",
-                                          after_revision=1, after_status="proposed", after_hash=content_hash(text))])
+                                          after_revision=1, after_status="proposed", after_hash=content_hash(text)),
+                             *(RecordChange(record_id=edge.edge_id, kind="edge", change="created",
+                                            after_hash=content_hash(serialize_edge(edge))) for edge in mine)])
                 events.append(event)
                 unit.write(self.journal.path_for(event), serialize_event(event))
             unit.commit()
-            warnings: list[ValidationIssue] = []
+            warnings: list[ValidationIssue] = list(link_warnings)
             try:
-                self._rebuild_graph_index({edge.edge_id: edge for edge in before.edges})
+                self._rebuild_graph_index({edge.edge_id: edge for edge in [*before.edges, *new_edges]})
             except Exception as error:
                 warnings.append(ValidationIssue(
                     "index_rebuild_failed", "warning",
                     f"propose was saved, but graph.json could not be rebuilt ({error}); it will be rebuilt by the next action"))
-            return ActionResult(action="propose", decisions=fresh, edges=[], removed_edges=[],
+            return ActionResult(action="propose", decisions=fresh, edges=new_edges, removed_edges=[],
                                 event=events[-1], warnings=warnings)
+
+    def _import_links(self, pairs: list[tuple[str, str]], fresh: list[Decision], before: LazyGraph, actor: Actor,
+                      now: datetime) -> tuple[list[Edge], list[ValidationIssue]]:
+        """Supersedes edges for an import batch (see ``propose_many``): (new edges, one warning per unresolved pair)."""
+        if not pairs:
+            return [], []
+        fresh_ids = {decision.id for decision in fresh}
+        known = before.ids | fresh_ids
+        batch_alias: dict[tuple[str, int], set[str]] = {}
+        for decision in fresh:
+            for tag in decision.scope.tags:
+                if (key := importer.tag_alias_key(tag)) is not None:
+                    batch_alias.setdefault(key, set()).add(decision.id)
+
+        def resolve(reference: str) -> str | None:
+            reference = reference.strip()
+            if DECISION_ID_PATTERN.fullmatch(reference):
+                return reference if reference in known else None
+            found = {importer.readable_to_id(reference)} & known
+            if (key := importer.readable_key(reference)) is not None:
+                found |= batch_alias.get(key, set()) | (importer.alias_candidates(key) & known)
+            return next(iter(found)) if len(found) == 1 else None
+
+        edges: dict[str, Edge] = {}
+        warnings: list[ValidationIssue] = []
+        existing = {edge.edge_id for edge in before.edges}
+        graph = list(before.edges)
+        for source_ref, target_ref in pairs:
+            source, target = resolve(source_ref), resolve(target_ref)
+            if source is None or target is None or source == target or not ({source, target} & fresh_ids):
+                if source != target:
+                    warnings.append(ValidationIssue(
+                        "import_unresolved_link", "warning",
+                        f"No supersedes link was recorded between {source_ref!r} and {target_ref!r}: "
+                        f"{'one of them is not in the batch or the repository' if source is None or target is None else 'neither is new'}. "
+                        "Link them later with `decigraph supersede`.", ()))
+                continue
+            edge = Edge(source_id=source, relation=RelationType.SUPERSEDES, target_id=target,
+                        note="imported: the legacy ADR says so", created_by=actor.label(), created_at=now)
+            if edge.edge_id in existing or edge.edge_id in edges:
+                continue
+            self._refuse_cycle(graph, edge)
+            graph.append(edge)
+            edges[edge.edge_id] = edge
+        return list(edges.values()), warnings
 
     def accept(self, decision_id: str, *, actor: Actor, expected_revision: int | None = None,
                note: str = "") -> ActionResult:
@@ -532,6 +623,7 @@ class DecisionService:
                     left, right = (by_id[i] for i in item.decision_ids)
                     pairs[frozenset((left.id, right.id))] = (left, right)
             existing = {edge.edge_id: edge for edge in before.edges}
+            creators: dict | None = None                       # edge id -> its newest journal event, read once and only if needed
             escalated = {frozenset((e.source_id, e.target_id)) for e in before.edges
                          if e.relation.value in ("conflicts_with", "supersedes")}
             now = self._clock()
@@ -545,7 +637,9 @@ class DecisionService:
                 edge = Edge(source_id=left.id, relation=RelationType.RELATED_TO, target_id=right.id, note=text,
                             created_by=actor.label(), created_at=now)
                 old = existing.get(edge.edge_id)
-                if old is not None and not self._replaceable_waiver(old, edge, actor, (left, right)):
+                if old is not None and creators is None:
+                    creators = candidates._latest_edge_events(self.journal.list_all())
+                if old is not None and not self._replaceable_waiver(old, edge, actor, (left, right), creators):
                     already += 1
                     continue
                 if old is None and frozenset((left.id, right.id)) in escalated:
@@ -560,7 +654,7 @@ class DecisionService:
                 return ActionResult(action="link", decisions=[], edges=[], removed_edges=[], event=None,
                                     warnings=[warning])
             result = self._apply("link", actor, now, before=before, put_edges=put,
-                                 note=f"{self.BULK_WAIVER_MARK}{len(put)}] {text}")
+                                 note=f"{self.BULK_WAIVER_MARK}{len(put)}] {text}", bulk=len(put) > 50)
             if skipped_own or already:
                 result.warnings.append(ValidationIssue(
                     "bulk_waiver_partial", "warning",
@@ -568,7 +662,7 @@ class DecisionService:
                     f"(someone else has to waive those), {already} were already settled.", ()))
             return result
 
-    def _replaceable_waiver(self, existing: Edge, edge: Edge, actor: Actor, ends) -> str:
+    def _replaceable_waiver(self, existing: Edge, edge: Edge, actor: Actor, ends, latest: dict | None = None) -> str:
         """H41: why ``existing`` (same pair, same relation) does not settle triage although this new link would;
         "" when the existing edge already counts, or the new one would not either (then there is nothing to do)."""
         from decigraph import candidates
@@ -577,9 +671,13 @@ class DecisionService:
             return ""
         if candidates.waiver_problem(relation, edge.note, actor, ends) is not None:
             return ""
-        touching = [event for event in self.journal.list_all()
-                    if any(change.kind == "edge" and change.record_id == edge.edge_id for change in event.changes)]
-        creator = max(touching, key=lambda event: (event.timestamp, event.event_id)).actor if touching else None
+        if latest is not None:                      # bulk caller: the newest event per edge, read once
+            found = latest.get(edge.edge_id)
+            creator = found.actor if found is not None else None
+        else:
+            touching = [event for event in self.journal.list_all()
+                        if any(change.kind == "edge" and change.record_id == edge.edge_id for change in event.changes)]
+            creator = max(touching, key=lambda event: (event.timestamp, event.event_id)).actor if touching else None
         problem = candidates.waiver_problem(relation, existing.note, creator, ends)
         if problem is None:
             return ""
@@ -1037,6 +1135,11 @@ class DecisionService:
                 matches = [decision for decision in decisions if decision.id.startswith("dec_" + short.group(1))]
                 if matches:
                     raise InvalidAction(_prefix_problem(reference, matches))
+            found = alias_matches(decisions, reference)
+            if len(found) == 1:
+                return found[0]
+            if len(found) > 1:
+                raise InvalidAction(_alias_problem(reference, found))
         raise NotFound(f"Decision {reference!r} does not exist")
 
     def _expand(self, decisions: Iterable[Decision], reference: str) -> str:
@@ -1046,9 +1149,8 @@ class DecisionService:
         except NotFound:
             return reference
 
-    def _sign_off(self, action: str, decision_id: str, actor: Actor, expected_revision: int | None,
-                  note: str) -> ActionResult:
-        """A person approves; the decision is accepted once enough people have."""
+    def _signoff_changes(self, action: str, actor: Actor, note: str) -> Callable[[Decision, datetime], dict]:
+        """The per-decision rules of a person's accept/approve: state, repeat approval, self-approval, approvals needed."""
         def changes(current: Decision, now: datetime) -> dict:
             self._require_status(action, current, {"proposed"})
             if any(signoff.by.lower() == actor.label() for signoff in current.approvals):
@@ -1063,6 +1165,78 @@ class DecisionService:
                 return {"approvals": approvals}
             return {"approvals": approvals, "status": "accepted", "decided_by": actor.label(),
                     "decided_at": now, "approval": {"mode": "human"}}
+        return changes
+
+    def sign_off_many(self, action: str, references: Iterable[str], *, actor: Actor, note: str = "",
+                      skip_legacy: Iterable[str] = ()) -> BulkSignOff:
+        """H50: one person accepts or approves many proposals in one lock, one unit of work, one event per decision.
+
+        Every decision is judged on its own by the very rules a single ``accept``/``approve`` applies (approvers list,
+        ``path_approvers`` for its scope, self-approval, an earlier approval of yours, its state); one that fails is
+        SKIPPED with its reason and the rest still go through. People only: an agent's accept is a different, flagged
+        act and stays a single-decision command. ``skip_legacy`` names the decisions (full ids) chosen by a rule rather
+        than by name: when one of them was imported with a Rejected / Deprecated / Superseded legacy status
+        (``legacy-status:`` tag) it is skipped too.
+        """
+        if action not in ("accept", "approve"):
+            raise InvalidAction(f"cannot {action} in bulk")
+        if actor.kind != ActorKind.HUMAN.value:
+            raise PolicyViolation(f"Only a person can {action} decisions in bulk; an agent {action}s one decision at a "
+                                  "time (and its accept stays flagged until a person confirms it)")
+        with self._lock:
+            before = self._begin(action, actor)
+            rule = self._signoff_changes(action, actor, note)
+            now = self._clock()
+            revised: list[Decision] = []
+            skipped: list[SkippedDecision] = []
+            seen: set[str] = set()
+            rule_chosen = set(skip_legacy)
+            for reference in references:
+                try:
+                    current = before.get(reference)
+                except (NotFound, InvalidAction) as error:
+                    skipped.append(SkippedDecision(reference, "", str(error)))
+                    continue
+                if current.id in seen:
+                    continue
+                seen.add(current.id)
+                legacy = importer.legacy_status_of(current)
+                try:
+                    if current.id in rule_chosen and legacy in importer.DEAD_LEGACY_STATUSES:
+                        raise InvalidAction(f"its legacy status was {legacy}: not accepted by default "
+                                            "(use --include-legacy to accept it anyway, or `decigraph reject` it)")
+                    self._policy.check_scope(action, actor, current.scope)
+                    revised.append(self._revise(current, now, **rule(current, now)))
+                except (PolicyViolation, InvalidAction) as error:
+                    skipped.append(SkippedDecision(current.id, current.title, str(error)))
+                except ValidationError as error:
+                    skipped.append(SkippedDecision(current.id, current.title, describe_validation_error(error)))
+            warnings: list[ValidationIssue] = []
+            event = None
+            if revised:
+                try:
+                    result = self._apply(action, actor, now, before=before, put_decisions=revised, note=note,
+                                         bulk=len(revised) > 20, one_event_each=True)
+                    warnings, event = result.warnings, result.event
+                except GraphRuleViolation:
+                    # A graph rule refused the batch: find which decisions cause it, one by one.
+                    kept: list[Decision] = []
+                    for decision in revised:
+                        try:
+                            result = self._apply(action, actor, now, before=before, put_decisions=[decision], note=note)
+                            kept.append(decision)
+                            warnings += result.warnings
+                            event = result.event
+                        except GraphRuleViolation as error:
+                            skipped.append(SkippedDecision(decision.id, decision.title, str(error)))
+                    revised = kept
+            return BulkSignOff(action, revised, skipped, event, warnings)
+
+    def _sign_off(self, action: str, decision_id: str, actor: Actor, expected_revision: int | None,
+                  note: str) -> ActionResult:
+        """A person approves; the decision is accepted once enough people have."""
+        def changes(current: Decision, now: datetime) -> dict:
+            return self._signoff_changes(action, actor, note)(current, now)
 
         with self._lock:
             result = self._change_decision(action, decision_id, actor, expected_revision, changes, note)
@@ -1188,7 +1362,8 @@ class DecisionService:
 
     def _apply(self, action: str, actor: Actor, now: datetime, *, before: LazyGraph,
                put_decisions: Iterable[Decision] = (), put_edges: Iterable[Edge] = (),
-               remove_edges: Iterable[Edge] = (), note: str = "", about: Iterable[str] = ()) -> ActionResult:
+               remove_edges: Iterable[Edge] = (), note: str = "", about: Iterable[str] = (),
+               bulk: bool = False, one_event_each: bool = False) -> ActionResult:
         """The one write path: check the proposed state, then commit records + journal together.
 
         "about" names decisions the action concerns without changing them.
@@ -1245,20 +1420,31 @@ class DecisionService:
             + [endpoint for edge in touched_edges for endpoint in (edge.source_id, edge.target_id)]))
         # The per-decision chain hangs off the event's primary decision (decision_ids[0]).
         # The action lock is held, so no other writer can slip an event in before ours.
-        event = JournalEvent(
-            timestamp=now, actor=actor, action=action, decision_ids=decision_ids,
-            edge_ids=[edge.edge_id for edge in touched_edges], changes=changes, note=note,
-            prev_hash=self.journal.previous_hash(decision_ids[0]) if decision_ids else None,
-        )
+        events: list[JournalEvent] = []
+        if one_event_each:
+            # Bulk accept/approve: exactly the event a single action would write, once per decision.
+            for position, decision in enumerate(put_decisions):
+                events.append(JournalEvent(
+                    timestamp=now + timedelta(microseconds=position), actor=actor, action=action,
+                    decision_ids=[decision.id], note=note, prev_hash=self.journal.previous_hash(decision.id),
+                    changes=[change for change in changes if change.record_id == decision.id]))
+        else:
+            events.append(JournalEvent(
+                timestamp=now, actor=actor, action=action, decision_ids=decision_ids,
+                edge_ids=[edge.edge_id for edge in touched_edges], changes=changes, note=note,
+                prev_hash=self.journal.previous_hash(decision_ids[0]) if decision_ids else None,
+            ))
+        event = events[-1]
 
-        unit = UnitOfWork()
+        unit = UnitOfWork(bulk=bulk)
         for decision in put_decisions:
             unit.write(self.decisions.path_for(decision.id), decision_texts[decision.id])
         for edge in put_edges:
             unit.write(self.edges.path_for(edge.edge_id), edge_texts[edge.edge_id])
         for edge in remove_edges:
             unit.delete(self.edges.path_for(edge.edge_id))
-        unit.write(self.journal.path_for(event), serialize_event(event))
+        for item in events:
+            unit.write(self.journal.path_for(item), serialize_event(item))
         unit.commit()
 
         # The records and the journal are saved at this point. graph.json is only a

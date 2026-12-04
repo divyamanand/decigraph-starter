@@ -53,3 +53,23 @@ class ApplicableDecision:
 
     decision: Decision
     matched: str
+
+
+@dataclass(frozen=True)
+class SkippedDecision:
+    """A decision a bulk action left alone, and why (the rest of the batch still went through)."""
+
+    reference: str
+    title: str
+    reason: str
+
+
+@dataclass(frozen=True)
+class BulkSignOff:
+    """What a bulk accept/approve did: ``decisions`` were written (one journal event each), ``skipped`` were not."""
+
+    action: str
+    decisions: list[Decision]
+    skipped: list[SkippedDecision]
+    event: JournalEvent | None
+    warnings: list[ValidationIssue]
