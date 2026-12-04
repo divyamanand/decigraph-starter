@@ -36,6 +36,13 @@ approvers: []
 
 # May people approve their own proposals?
 allow_self_approval: true
+
+# Not used yet. Check that approvals come from the GitHub account they claim.
+# verify_approvals: false
+
+# Not used yet. Map each Git e-mail address to a GitHub login.
+# identities:
+#   dev@example.com: octocat
 """
 _IGNORE = "graph/index/\n.lock\n*.tmp\n"
 # Records are compared byte for byte across machines; keep Git from rewriting their line endings.

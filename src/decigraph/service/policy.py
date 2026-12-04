@@ -1,17 +1,22 @@
 """Per-project rules for which actor may perform which action."""
 from __future__ import annotations
 
+import re
 from pathlib import Path
 from typing import Annotated
 
 import yaml
-from pydantic import Field, StrictBool, StrictInt, ValidationError
+from pydantic import Field, StrictBool, StrictInt, StrictStr, ValidationError, field_validator
 
 from decigraph.schema import StrictModel
 from decigraph.service.actors import Actor, ActorKind
 from decigraph.service.errors import InvalidConfig, PolicyViolation
 
 CONFIG_FILENAME = "config.yaml"
+
+# GitHub logins: 1-39 letters, digits or single hyphens, not starting or ending with a hyphen.
+_GITHUB_LOGIN = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9]|-(?=[A-Za-z0-9])){0,38}$")
+_EMAIL = re.compile(r"^[^@\s]+@[^@\s]+$")
 
 _OPEN_TO_ALL = frozenset({"propose", "link", "unlink", "comment", "amend", "implement"})
 # "rescope" is changing the scope or review date of an accepted decision.
@@ -24,6 +29,35 @@ class DecisionPolicy(StrictModel):
     required_approvals: Annotated[StrictInt, Field(ge=1, le=20)] = 1
     approvers: list[str] = Field(default_factory=list)
     allow_self_approval: StrictBool = True
+    verify_approvals: StrictBool = False
+    identities: dict[StrictStr, StrictStr] = Field(default_factory=dict)
+
+    @field_validator("identities", mode="before")
+    @classmethod
+    def _normalise_identities(cls, value):
+        if not isinstance(value, dict):
+            raise ValueError("identities must map git e-mail addresses to GitHub logins")
+        result: dict[str, str] = {}
+        for email, login in value.items():
+            if not isinstance(email, str) or not isinstance(login, str):
+                raise ValueError("identities must map git e-mail addresses to GitHub logins (quote numeric names)")
+            key, login = email.strip().lower(), login.strip()
+            if not _EMAIL.match(key):
+                raise ValueError(f"identities: {email!r} is not an e-mail address")
+            if not _GITHUB_LOGIN.match(login):
+                raise ValueError(f"identities: {login!r} is not a valid GitHub login")
+            if result.get(key, login) != login:
+                raise ValueError(f"identities: {key} is mapped to more than one login")
+            result[key] = login
+        return result
+
+    def github_login(self, email: str | None) -> str | None:
+        """The GitHub login mapped to this git e-mail, or None when the e-mail is unmapped."""
+        return self.identities.get((email or "").strip().lower())
+
+    def unmapped_emails(self, emails) -> list[str]:
+        """The distinct, lowercased e-mails among "emails" that have no GitHub login, sorted."""
+        return sorted({e.strip().lower() for e in emails if e and e.strip()} - set(self.identities))
 
     @classmethod
     def load(cls, base_dir: Path) -> "DecisionPolicy":
