@@ -277,6 +277,33 @@ def _policy_violations(policy: DecisionPolicy, events: list[JournalEvent], after
     return list(found.values())
 
 
+def _journal_findings(root: Path, base_commit: str, head: str | None, directory: str) -> list[Finding]:
+    """The journal only grows: an event file that exists on the base must be unchanged and present."""
+    prefix = directory.strip("/") + "/journal/"
+    try:
+        args = ["diff", "--name-status", "--no-renames", "--relative", "-z", base_commit]
+        if head is not None:
+            args.append(head)
+        listing = gitio.run(root, *args, "--", prefix.rstrip("/")).split("\0")
+    except gitio.GitError:
+        return []
+    findings = []
+    for status, name in zip(listing[0::2], listing[1::2]):
+        if not name.startswith(prefix) or not name.endswith(".json"):
+            continue
+        if status.startswith("D"):
+            findings.append(Finding(
+                "journal_deleted", "error",
+                f"Journal event {name.rsplit('/', 1)[-1]} was deleted. The journal is append-only: "
+                "add new events, never remove existing ones.", path=name))
+        elif status[:1] in ("M", "T"):
+            findings.append(Finding(
+                "journal_modified", "error",
+                f"Journal event {name.rsplit('/', 1)[-1]} was modified. The journal is append-only: "
+                "existing events must stay exactly as recorded.", path=name))
+    return findings
+
+
 def _changed_files(root: str | Path, base_commit: str, head: str | None, directory: str) -> list[str]:
     try:
         if head is None:
@@ -335,6 +362,7 @@ def review(root: str | Path, base: str, head: str | None = None, *, directory: s
 
     policy, policy_findings = _policy_findings(root, base_commit, head, directory)
     report.findings.extend(policy_findings)
+    report.findings.extend(_journal_findings(root, base_commit, head, directory))
     report.findings.extend(_policy_violations(policy, new_events, after, before))
 
     touched: set[str] = set()
