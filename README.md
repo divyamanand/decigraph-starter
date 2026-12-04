@@ -63,7 +63,7 @@ To try it on ready-made data, build the demo repositories: `python demo/build_de
 | Scope | The files, folders or globs a decision governs (`src/orders`, `**/migrations`), plus components and tags |
 | Status | `proposed` → `accepted` or `rejected`; an accepted decision can later be `superseded` or `deprecated` |
 | Link | `depends_on`, `supersedes` (both must stay free of loops), `conflicts_with`, `related_to`; one JSON file each |
-| Journal | One file per action in `.decisions/journal/`: who did what, when. This is the audit trail |
+| Journal | One file per action in `.decisions/journal/`: who did what, when. Hash-chained and checked by the pull-request review, so edits and deletions are detected (not prevented) |
 | Person | Identified by `git config user.email` |
 | Agent | An AI coding agent; always recorded as acting on behalf of the Git user |
 
@@ -77,7 +77,7 @@ To try it on ready-made data, build the demo repositories: `python demo/build_de
 | `accept`, `supersede` | yes | only if `allow_agent_accept` is on and one approval is enough |
 | `approve`, `reject`, `deprecate`, `confirm` | yes | no |
 
-When `approvers` is set, an agent may accept only while acting for one of them. A decision accepted by an agent is marked as such and reported until a person runs `decigraph confirm`. A command run inside an agent's shell (Claude Code, Cursor) acts as that agent, so an agent cannot approve its own work through the command line. On one machine this boundary is advisory; the pull-request check and code review are the real gate.
+When `approvers` is set, an agent may accept only while acting for one of them. A decision accepted by an agent is marked as such and reported until a person runs `decigraph confirm`. A command run inside an agent's shell (Claude Code, Cursor) acts as that agent, so an agent cannot approve its own work through the command line. On one machine this boundary is advisory. The pull-request check detects what it can see, and it blocks a merge only with the controls in [Making it a real gate](#making-it-a-real-gate).
 
 ### Security model: who is "the agent"?
 
@@ -89,7 +89,7 @@ Identity is worked out on the machine running the command, from things the calle
 - The principal of an actor is the person it counts as: a human is itself, an agent is the Git user it acts for. With `allow_self_approval: false`, a proposal cannot be accepted or approved by anyone with the same principal as its proposer, so `agent-a` proposing and `agent-b` (same Git user) accepting is refused, as is that Git user approving it. This only holds while the Git user is who they say they are.
 - Agents cannot remove a `conflicts_with` link on an accepted decision, and the pull-request review reports a removed conflict link between two accepted decisions as a warning (`conflict_link_removed`).
 
-A person editing the files by hand or committing from another machine bypasses all of this; the pull-request check reports what it can see, and branch protection with required reviews is what actually gates a merge.
+A person editing the files by hand or committing from another machine bypasses all of this; the pull-request check reports what it can see, and branch protection with required reviews is what actually gates a merge. The full threat model is in [docs/security-model.md](docs/security-model.md).
 
 The text of an accepted decision cannot be edited. To change what was decided, supersede it; the old decision stays in history. Editing a proposal drops approvals already given, because people signed the earlier text.
 
@@ -183,26 +183,48 @@ name: Decision review
 on: pull_request
 permissions:
   contents: read
-  pull-requests: write
+  pull-requests: write   # post the comment; pull-requests: read is enough for verify_approvals alone
 jobs:
   review:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: Hemlata009/decigraph-starter@v1
+        # with:
+        #   fail-on: tamper   # the default; see "Making it a real gate"
 ```
 
-On each pull request it reviews the merged result and posts one comment, updated in place:
+On each pull request it reviews the merged result and posts one comment, updated in place. The job needs `pull-requests: write` to post the comment; if you turn on `verify_approvals`, the token also needs `pull-requests: read` to read reviews (`write` already includes it).
 
 | It reports | Fails the check |
 |---|---|
-| A new conflict between two accepted decisions | yes |
+| A new conflict between two accepted decisions | yes (`conflicts` and stricter) |
 | A new graph error: a dependency loop, a dangling link, a record with merge-conflict markers | yes |
-| A decision accepted by an agent and not confirmed; a decision edited or deleted by hand | no (warning) |
+| Tampering errors: `hash_mismatch`, `chain_broken`, `journal_modified`, `journal_deleted`, `unjournaled_change` on an accepted decision, `decision_removed`, `policy_weakened`, `approval_unverified` | yes (every level except `never`) |
+| Tampering warnings: `conflict_link_removed`, `policy_changed`, `chain_forked`, `legacy_event_added`, `actor_unchecked` | yes with `tamper` and `warnings` |
+| A decision accepted by an agent and not confirmed | only with `warnings` |
 | Which accepted decisions govern the files the pull request changes | no |
 | Problems that already exist on the base branch | no |
 
-Two branches can each be valid and still form a loop once merged; the check runs on the merge result, so it catches that. Inputs: `base`, `fail-on` (`never`, `errors`, `conflicts`, `warnings`), `comment`, `python-version`.
+Two branches can each be valid and still form a loop once merged; the check runs on the merge result, so it catches that. Inputs: `base`, `fail-on`, `comment`, `python-version`, `github-token`.
+
+`fail-on` values: `never`, `errors`, `conflicts`, `warnings`, and `tamper` (every error plus the tampering warnings listed above, but not ordinary agent-unconfirmed warnings). The **Action defaults to `tamper`**; the **CLI (`decigraph review`) keeps `conflicts`** so existing scripts do not start failing after an upgrade. The tier is defined by one explicit list of finding codes in `src/decigraph/review.py`.
+
+### Making it a real gate
+
+The check is a gate only for what it verifies, and only when the platform enforces it. It verifies: content hashes of every decision and journal event, the journal's hash chain, that the journal is append-only against the base branch, that accepted decisions change only through journaled actions, the policy on the **base** branch (a pull request cannot loosen its own rules), and, with `verify_approvals: true`, that each person's approval maps to a GitHub account that really approved the pull request.
+
+It does **not** stop: a repository admin who disables or bypasses branch protection, a determined author with admin rights (they can edit the policy, the workflow and the protection rules), or edits that never reach a pull request (local-only edits on a clone are simply not checked until pushed). Detecting is not preventing; the merge is blocked only by the settings below.
+
+1. **CODEOWNERS for `.decisions/`.** Add `/.decisions/ @your-org/decision-owners` to `.github/CODEOWNERS` (`decigraph init` and `decigraph doctor` print this line).
+2. **Branch protection** on the default branch: require pull requests, require review from Code Owners, require the DeciGraph check to pass, and include administrators.
+3. **Signed commits** recommended (require signed commits in branch protection), so authorship of a record is harder to forge.
+4. **`verify_approvals: true`** in `.decisions/config.yaml`, with an `identities` map from Git e-mail to GitHub login. Because the policy is read from the base branch, turning it on takes effect after that change merges.
+5. **`fail-on: tamper`** (the Action default). Do not set `never` on a protected branch.
+
+`decigraph doctor` reports which of these are in place (informational; it always exits 0).
+
+**Cross-clone caveat.** The write lock (`.decisions/.lock`) is a local file, so it serialises writers on one machine only. Two clones are not coordinated while they work. Merges are still safe: every record is its own file with a unique ID, so independent actions do not touch the same file, and the review checks the merged result.
 
 ### Versioning and the `v1` tag
 

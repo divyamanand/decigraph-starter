@@ -28,7 +28,20 @@ FAIL_LEVELS = {
     "errors": ("error",),
     "conflicts": ("error", "conflict"),
     "warnings": ("error", "conflict", "warning"),
+    # Every error, plus only the warnings listed in TAMPER_WARNING_CODES (see below).
+    "tamper": ("error",),
 }
+
+# The one place that defines which warnings `--fail-on tamper` treats as tampering. Anything not listed
+# here (notably an agent-accepted decision nobody has confirmed yet) stays a plain warning.
+TAMPER_CODE_DOCS = {
+    "conflict_link_removed": "A conflicts_with link between two accepted decisions was removed, which can make a failure vanish.",
+    "policy_changed": "The policy file changed in a way that is not a clear weakening; a person should read the diff.",
+    "chain_forked": "Two journal events follow the same earlier event, so history was branched or rewritten.",
+    "legacy_event_added": "A journal event without hash-chain fields was added, bypassing the chain.",
+    "actor_unchecked": "A recorded actor could not be checked against the policy or the platform.",
+}
+TAMPER_WARNING_CODES = frozenset(TAMPER_CODE_DOCS)
 MARKER = "<!-- decigraph-review -->"
 _TICK = chr(96)
 
@@ -88,7 +101,10 @@ class ReviewReport:
 
     def failed(self, fail_on: str = "conflicts") -> bool:
         levels = FAIL_LEVELS[fail_on]
-        return any(finding.new and finding.level in levels for finding in self.findings)
+        return any(finding.new and (finding.level in levels
+                                    or (fail_on == "tamper" and finding.level == "warning"
+                                        and finding.code in TAMPER_WARNING_CODES))
+                   for finding in self.findings)
 
 
 def _kind(relative: str) -> str | None:

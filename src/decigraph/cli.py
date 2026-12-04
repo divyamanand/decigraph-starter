@@ -12,7 +12,7 @@ from typing import Any, Callable
 
 from pydantic import ValidationError
 
-from decigraph import __version__, export, gitio, overlap, review as review_module, serialize, trace
+from decigraph import __version__, doctor as doctor_module, export, gitio, overlap, review as review_module, serialize, trace
 from decigraph.diagnose import describe_validation_error
 from decigraph.identity import current_actor
 from decigraph.repositories.errors import RepositoryError
@@ -40,7 +40,8 @@ approvers: []
 # May people approve their own proposals?
 allow_self_approval: true
 
-# Not used yet. Check that approvals come from the GitHub account they claim.
+# Check that approvals come from the GitHub account they claim. Needs `identities` below
+# and a GitHub repository and pull request given to `decigraph review` (the Action does this).
 # verify_approvals: false
 
 # Not used yet. Map each Git e-mail address to a GitHub login.
@@ -173,8 +174,15 @@ def cmd_init(args: argparse.Namespace) -> None:
     text = (f"{'Already set up' if existed else 'Created'}: {base}\n"
             "Next:\n"
             '  decigraph propose --title "..." --summary "..." --path src/area\n'
-            "  git add .decisions && git commit -m \"Start recording decisions\"")
+            "  git add .decisions && git commit -m \"Start recording decisions\"\n\n"
+            + doctor_module.CODEOWNERS_ADVICE)
     emit(args, {"root": str(root), "created": not existed}, text)
+
+
+def cmd_doctor(args: argparse.Namespace) -> None:
+    service = open_service(args)
+    data = doctor_module.inspect(service.repository_root, service.policy().verify_approvals)
+    emit(args, data, doctor_module.to_text(data))
 
 
 def cmd_whoami(args: argparse.Namespace) -> None:
@@ -723,6 +731,8 @@ def build_parser() -> argparse.ArgumentParser:
     sub.add_argument("--overlaps", action="store_true", help="also list accepted decisions with overlapping scope")
 
     add("verify", cmd_verify, "Check every decision against the journal's hashes and chains (whole history)")
+
+    add("doctor", cmd_doctor, "Show which protections are on (informational; always exits 0)")
 
     add("status", cmd_status, "Show what needs attention")
 

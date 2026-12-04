@@ -11,9 +11,9 @@ inputs:
     required: false
     default: ""
   fail-on:
-    description: "What fails the check: never, errors, conflicts (default) or warnings."
+    description: "What fails the check: never, errors, conflicts, warnings or tamper (default). tamper fails on every error and on tampering warnings (a removed conflict link, a changed policy, a forked journal chain), but not on an agent decision that is merely unconfirmed. The CLI default stays conflicts for backwards compatibility."
     required: false
-    default: conflicts
+    default: tamper
   comment:
     description: Post the review as a comment on the pull request (updated in place on later pushes).
     required: false
