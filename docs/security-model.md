@@ -1,33 +1,65 @@
 # DeciGraph security model
 
-This page says what DeciGraph protects, from whom, and where it stops. The short version: DeciGraph makes tampering with decision records **detectable** in a pull request, and it makes some of it **prevented** when the repository's platform settings back it up. It is not a sandbox, and on a single machine its identity checks are advisory.
+This page says what DeciGraph protects, from whom, and where it stops. The short version: DeciGraph makes tampering with decision records **detectable** when the pull-request check (or `decigraph verify`) runs, and it **blocks** a merge only when the repository's platform settings enforce that check. It is not a sandbox. **Identity is advisory**: it comes from `git config user.email`, environment variables and the journal, which the caller controls. Without `verify_approvals` (an approval counts only if that person's GitHub account approved the pull request) and signed commits (`require_signed_commits`), a determined contributor with push access can forge a person's identity and DeciGraph cannot tell.
 
 ## Assets
 
 | Asset | Where | Why it matters |
 |---|---|---|
 | Decision records | `.decisions/decisions/dec_*.md` | What the team decided; accepted ones govern code |
-| Journal | `.decisions/journal/*.json` | Who did what, hash-chained; the evidence behind every status |
+| Journal | `.decisions/journal/*.json` | Who did what, hash-chained per decision; the evidence behind every status |
 | Links | `.decisions/graph/edges/` | `conflicts_with` links make contradictions visible |
 | Policy | `.decisions/config.yaml` | Who may approve, how many approvals, whether agents may accept |
 | Approvals | journal events, optionally checked against GitHub reviews | The human sign-off on a decision |
 
+## What is and is not detected
+
+Each row is checked by `tests/test_docs_claims.py`, which performs the attack in a temporary Git repository and runs the real review and `verify`. `undetected` means the test produced no error, warning or conflict and a clean `verify`.
+
+| Attack | Outcome | Code | Precondition for this outcome |
+|---|---|---|---|
+| <!-- claim:hand-edit --> Hand edit of an accepted decision file | `error` | `hash_mismatch` | The check runs on the change (also `accepted_content_changed`, `unjournaled_change`). A merge is blocked only with a required check plus branch protection |
+| <!-- claim:deletion --> Deleting a decision file | `error` | `decision_removed` | Review needs a base branch to compare with; `verify` reports `decision_missing` |
+| <!-- claim:journal-edit --> Editing an existing journal event | `error` | `journal_modified` | Review compares with the merge-base, so it needs a pull request (`verify` alone reports `chain_broken`) |
+| <!-- claim:journal-delete --> Deleting a journal event | `error` | `journal_deleted` | Same as above (`verify` alone reports `unjournaled_record` when the decision has no event left) |
+| <!-- claim:journal-delete-first --> Deleting the only (first) journal event of a decision | `error` | `unjournaled_record` | Whole-tree `verify` and `validate`, no base needed: every decision file must be backed by at least one event |
+| <!-- claim:journal-backdate --> Backdating or post-dating a journal event | `warning` | `event_timestamp_skew` | Only when the event is more than a day away from its commit's author/committer dates. Both are self-reported; this is a hint, not proof |
+| <!-- claim:forged-event --> Hand-written, hash-correct event that rewrites accepted text | `error` | `accepted_content_changed` | Review compares accepted text with the merge-base, whatever the journal says. Needs a pull request |
+| <!-- claim:forged-event-other-person --> Event naming a person who did not author the commit | `error` | `actor_commit_mismatch` | Commit is in the history review can see (not a shallow clone), and added events of one person |
+| <!-- claim:spoof-committer --> Committer e-mail set to the victim's | `error` | `actor_commit_mismatch` | None: the committer e-mail is ignored, only the commit author counts |
+| <!-- claim:spoof-author --> Commit author e-mail (`git config user.email`) set to the victim's | `undetected` | `-` | Review cannot tell it from an honest commit. `verify_approvals` (the victim's GitHub account must approve) and `require_signed_commits` are the controls aimed at it; neither is on by default |
+| <!-- claim:spoof-author-signed --> Same forgery with `require_signed_commits: true` | `error` | `commit_unsigned` | The base config sets `require_signed_commits`. Tested with unsigned commits only; see Known limitations |
+| <!-- claim:env-forge-self --> `DECIGRAPH_ACTOR=human:<git user>` (or stripping the agent markers) so an agent acts as a person | `undetected` | `-` | The journal then names the Git user, exactly like an honest run. `verify_approvals` and signed commits are the controls aimed at it |
+| <!-- claim:env-forge-other --> `DECIGRAPH_ACTOR=human:<someone else>` | `error` | `actor_commit_mismatch` | The forged person differs from the commit author, and no alias maps them |
+| <!-- claim:config-weakening --> Pull request lowers `required_approvals` (or other rules) in `config.yaml` | `error` | `policy_weakened` | Review judges the change by the base branch's rules, not the pull request's |
+| <!-- claim:policy-onboarding --> Pull request adds an approver to `config.yaml` | `error` | `policy_weakened` | Becomes `info` (`policy_change_approved`) only when a CODEOWNER of `config.yaml` verifiably approves the pull request on GitHub (needs CODEOWNERS and a token) |
+| <!-- claim:conflict-link-removal --> Deleting a `conflicts_with` link while accepting the contradicting decision | `error` | `conflict_link_removed` | Either end accepted. A journaled `unlink` by a permitted person lowers it to `warning` |
+| <!-- claim:schema-10-injection --> Hand-edit hidden behind a schema 1.0 journal event (no hashes) | `error` | `hash_mismatch` | The edited decision has an earlier hashed event. The 1.0 event is also reported (`legacy_event_added`, warning) |
+| <!-- claim:squash-trick --> One commit carrying events by several people (squash) | `warning` | `actor_unchecked` | `info` when every person is mapped in `identities` or `author_aliases`; fails `--fail-on tamper` while a warning |
+| <!-- claim:second-agent-id --> Second agent id of the same Git user accepts what the first proposed (`allow_self_approval: false`) | `warning` | `unconfirmed_agent_decision` | Only the generic "agent accepted, a person must confirm" warning; no finding names the self-approval, so the base rule is not enforced on a hand-forged event |
+| <!-- claim:workflow-edit --> Pull request edits or deletes the workflow that runs the check | `undetected` | `-` | The check is the thing removed, so nothing reports it. Only CODEOWNERS for `.github/` with required Code Owner review, and branch protection requiring the check, stop it. `decigraph doctor` warns when CODEOWNERS lacks `.github/` |
+
+Not in the table because they are not detectable by design: a repository admin who disables branch protection, and edits that never reach a pull request or a `verify` run.
+
 ## Controls
 
-- **Hashes.** Every decision and journal event carries a content hash; review recomputes them (`hash_mismatch`).
-- **Chain.** Journal events link to their predecessor; inserts, reorders and rewrites are `chain_broken`, a branch is `chain_forked`.
-- **Append-only journal.** Review compares with the base branch: modified or deleted events are `journal_modified` / `journal_deleted`; any decision that changed with no journal event is `unjournaled_change`; a removed decision is `decision_removed`. Review also compares the content of every decision accepted at the merge-base with head: any change to its text, rationale, title or alternatives is `accepted_content_changed` even when a hash-correct journal event vouches for it (unless the decision is superseded in the same change), and any other change is judged by its real effect (deprecate, supersede, rescope, confirm, implement) against the base policy, whatever the event's label claims (`accepted_change_not_permitted`). Approvals record a hash of the text they approved; editing text afterwards is `approval_content_changed` (review) or `approval_hash_mismatch` (`verify`). Removing a `conflicts_with` link without a journaled `unlink` by a permitted person is an error (`conflict_link_removed`) when either end is accepted.
-- **Base-branch policy.** Review applies the rules from the merge-base, so a pull request cannot loosen its own rules (`policy_weakened`, `policy_violation`).
-- **Verified approvals** (`verify_approvals: true`). A person's approval counts only if their mapped GitHub account approved the pull request (`approval_unverified`).
-- **`--fail-on tamper`.** Fails on every error and on the tampering warnings below; the Action default.
+- **Hashes.** Every decision and journal event carries a content hash; review and `verify` recompute them (`hash_mismatch`).
+- **Per-decision chain.** Each event records the hash of the previous event of its decision; inserts, reorders and rewrites are `chain_broken`. Two branches that both changed a decision are `chain_forked` (info); `decigraph repair` records the merge choice as a journaled `relink`, and `relink_unjustified` (error) rejects a relink that blesses a hand edit.
+- **Every decision is backed by an event.** A decision file no event wrote is `unjournaled_record` (error) in `verify` and `validate`; a changed one is `unjournaled_change` in review.
+- **Append-only journal.** Review compares with the merge-base: modified or deleted events are `journal_modified` / `journal_deleted`; a removed decision is `decision_removed`. `decigraph anchor` prints a journal head you can pin outside the repository and re-check later.
+- **Accepted content is fixed.** Review compares every decision accepted at the merge-base with head: any change to its text, title, rationale or alternatives is `accepted_content_changed`, even when a hash-correct journal event vouches for it and even when the same change supersedes it (a supersede changes status only). Any other change is judged by its real effect (deprecate, supersede, rescope, confirm, implement) against the base policy, whatever the event's label claims (`accepted_change_not_permitted`). Approvals record a hash of the text they approved; editing text afterwards is `approval_content_changed`.
+- **Base-branch policy.** Review applies the rules from the merge-base, so a pull request cannot loosen its own rules (`policy_weakened`, `policy_violation`). A base with decisions but no `config.yaml` is judged by the defaults, not by the head's config.
+- **Authorship.** Each new event is tied to the commit that added it; only the commit author counts (`actor_commit_mismatch`). `require_signed_commits` adds `commit_unsigned`. Event dates far from the commit dates are `event_timestamp_skew`.
+- **Verified approvals** (`verify_approvals: true`). A person's approval counts only if their mapped GitHub account approved the pull request (`approval_unverified`); with no pull request information the review fails (`verification_skipped`).
+- **`--fail-on tamper`.** Fails on every error, every new conflict and the tampering warnings below; the Action default.
 
-| Warning code | Meaning |
+| Tampering warning | Meaning |
 |---|---|
 | `conflict_link_removed` | A `conflicts_with` link was removed through a journaled `unlink` by a permitted person (without one it is an error) |
-| `policy_changed` | The policy file changed without clearly weakening it |
-| `chain_forked` | Two journal events share the same predecessor |
+| `policy_changed` | The policy file changed in a way that is not a clear weakening; a person should read the diff |
 | `legacy_event_added` | A journal event without chain fields was added |
-| `actor_unchecked` | An actor could not be checked against the policy or platform |
+| `actor_unchecked` | An actor could not be attributed to the commit author (squash, bot commit, shallow clone) |
+| `event_timestamp_skew` | An event is dated outside its commit's dates |
 
 The list lives in one place, `TAMPER_CODE_DOCS` in `src/decigraph/review.py`. An agent decision that is only unconfirmed is not in it.
 
@@ -35,34 +67,35 @@ The list lives in one place, `TAMPER_CODE_DOCS` in `src/decigraph/review.py`. An
 
 ### Careless agent
 Acts through the CLI or MCP server, by mistake or from a wrong prompt: proposes too much, accepts something it should not, edits a record file directly.
-- **Prevented:** agent accept unless `allow_agent_accept` and the approver rules allow it; agents cannot approve, reject, deprecate, confirm, or remove a `conflicts_with` link on accepted decisions; accepted text cannot be edited through the service.
+- **Prevented (by the service):** agent accept unless `allow_agent_accept` and the approver rules allow it; agents cannot approve, reject, deprecate, confirm, or remove a `conflicts_with` link on accepted decisions; accepted text cannot be edited.
 - **Detected:** hand-edited records (`hash_mismatch`, `unjournaled_change`, `accepted_content_changed`); agent-accepted decisions stay flagged until a person confirms.
 - **Not covered:** a wrong but well-formed proposal that a reviewer waves through.
 
 ### Rogue agent
-Deliberately works around the rules inside the user's shell: strips the environment markers so it counts as the Git user, sets `DECIGRAPH_ACTOR`, changes `git config user.email`, or edits files and the journal by hand.
-- **Prevented:** nothing on the machine; identity is worked out from things the caller controls and is advisory.
-- **Detected (in the pull request):** forged or edited records and journal entries (hashes, chain, append-only); policy loosening; with `verify_approvals`, approvals that no real GitHub account gave.
-- **Not covered:** an approval forged for an identity whose owner really did approve the pull request; anything committed and merged without the check or review; secrets or code the agent can already reach.
+Deliberately works around the rules inside the user's shell: strips the environment markers, sets `DECIGRAPH_ACTOR`, changes `git config user.email`, or edits files and the journal by hand.
+- **Prevented:** nothing on the machine; identity is advisory.
+- **Detected (in the pull request):** forged or edited records and journal entries; policy loosening; an event naming a person other than the commit author.
+- **Not covered:** acting as the Git user (rows `env-forge-self`, `spoof-author`); with `verify_approvals`, only approvals that no real GitHub account gave are caught, not one for an identity whose owner really did approve the pull request.
 
 ### Malicious contributor
 Opens a pull request that rewrites history, deletes a conflicting decision or link, weakens the policy, or fabricates approvals.
-- **Prevented:** merge, when branch protection requires the DeciGraph check (with `fail-on: tamper`) and Code Owner review of `.decisions/`.
-- **Detected:** every tampering finding listed above, judged against the base branch.
-- **Not covered:** a change the check cannot see: a contributor who is also a legitimate approver can approve their own decision if `allow_self_approval` is on; a social-engineered reviewer; changes outside `.decisions/` that make a decision false.
+- **Prevented:** merge, when branch protection requires the DeciGraph check (with `fail-on: tamper`) and Code Owner review of `.decisions/` and `.github/`.
+- **Detected:** the errors and warnings in the table above, judged against the base branch.
+- **Not covered:** forging an author identity without `verify_approvals` or signed commits; editing or deleting the workflow when `.github/` is not under CODEOWNERS (row `workflow-edit`); a contributor who is also a legitimate approver approving their own decision when `allow_self_approval` is on; a social-engineered reviewer; changes outside `.decisions/` that make a decision false.
 
 ### Malicious admin
 Has admin rights on the repository: can disable branch protection, edit or remove the workflow, dismiss reviews, force-push, or merge past failing checks.
 - **Prevented:** nothing. Administrators can bypass any platform setting, and DeciGraph runs inside the platform they control.
-- **Detected:** after the fact, if anyone later runs `decigraph verify` against a copy of history they trust (hash and chain breaks, missing events). Signed commits and an external copy of the journal head make rewrites easier to prove.
+- **Detected:** after the fact, if anyone later runs `decigraph verify` on a copy of history they trust, or `decigraph anchor --verify` against a head pinned elsewhere.
 - **Not covered:** a determined admin who rewrites history consistently, or who keeps the check from running.
 
 ## Things that are not a defence
 
 - **Local-only edits** are not checked until they reach a pull request or someone runs `decigraph verify`.
 - **The write lock** (`.decisions/.lock`) is a local file. It serialises writers on one machine; clones do not coordinate. Merges are safe because each record is a separate file with a unique ID.
-- **CODEOWNERS teams** (`@org/team`) are not expanded by DeciGraph; path approvers that use them fail closed.
+- **CODEOWNERS teams** (`@org/team`) are resolved through the GitHub teams API, which needs a token that can read the organisation's teams; the default `GITHUB_TOKEN` cannot, and the check then fails closed (`team_unresolved`).
+- **Signed commits** are verified with `git log --format=%G?`. Only unsigned commits being refused is tested; acceptance of a real signature has not been tested with real keys.
 
 ## Making it a real gate
 
-See the README section of the same name: CODEOWNERS for `.decisions/`, branch protection that requires the Action and Code Owner review (including administrators), signed commits, `verify_approvals: true`, and `fail-on: tamper`. `decigraph doctor` reports which are in place.
+See the README section of the same name and its [configuration reference](../README.md#configuration-reference): CODEOWNERS for `.decisions/` and `.github/`, branch protection that requires the Action and Code Owner review (including administrators), signed commits with `require_signed_commits`, `verify_approvals: true` with `identities`, and `fail-on: tamper`. `decigraph doctor` reports which are in place.

@@ -63,7 +63,7 @@ To try it on ready-made data, build the demo repositories: `python demo/build_de
 | Scope | The files, folders or globs a decision governs (`src/orders`, `**/migrations`), plus components and tags |
 | Status | `proposed` → `accepted` or `rejected`; an accepted decision can later be `superseded` or `deprecated` |
 | Link | `depends_on`, `supersedes` (both must stay free of loops), `conflicts_with`, `related_to`; one JSON file each |
-| Journal | One file per action in `.decisions/journal/`: who did what, when. Hash-chained and checked by the pull-request review, so edits and deletions are detected (not prevented) |
+| Journal | One file per action in `.decisions/journal/`: who did what, when. Hash-chained per decision and checked by the pull-request review and `decigraph verify`; tampering is detected, not prevented (see [What is and is not detected](#what-is-and-is-not-detected)) |
 | Person | Identified by `git config user.email` |
 | Agent | An AI coding agent; always recorded as acting on behalf of the Git user |
 
@@ -79,37 +79,92 @@ To try it on ready-made data, build the demo repositories: `python demo/build_de
 
 When `approvers` is set, an agent may accept only while acting for one of them. A decision accepted by an agent is marked as such and reported until a person runs `decigraph confirm`. A command run inside an agent's shell (Claude Code, Cursor) acts as that agent, so an agent cannot approve its own work through the command line. On one machine this boundary is advisory. The pull-request check detects what it can see, and it blocks a merge only with the controls in [Making it a real gate](#making-it-a-real-gate).
 
-### Security model: who is "the agent"?
+## What is and is not detected
 
-Identity is worked out on the machine running the command, from things the caller controls, so it is **advisory** unless approvals are verified against GitHub (for example by a required review on the pull request). DeciGraph does not enforce more than this:
+DeciGraph **detects** tampering when `decigraph review` (the GitHub Action) or `decigraph verify` runs on it. It **blocks** a merge only when the platform enforces the check (see [Making it a real gate](#making-it-a-real-gate)). Identity (who a person or agent is) is **advisory**: it is read from `git config user.email`, environment variables and the journal, all of which the caller controls. Without `verify_approvals` (an approval counts only if that person's GitHub account really approved the pull request) and signed commits (`require_signed_commits`), a determined contributor with push access can forge a person's identity, and the check cannot tell.
+
+Each row below is checked by `tests/test_docs_claims.py`, which performs the attack in a temporary Git repository and runs the real review and `verify`. `undetected` means the test produced no error, warning or conflict and a clean `verify`.
+
+| Attack | Outcome | Code | Precondition for this outcome |
+|---|---|---|---|
+| <!-- claim:hand-edit --> Hand edit of an accepted decision file | `error` | `hash_mismatch` | The check runs on the change (also `accepted_content_changed`, `unjournaled_change`). A merge is blocked only with a required check plus branch protection |
+| <!-- claim:deletion --> Deleting a decision file | `error` | `decision_removed` | Review needs a base branch to compare with; `verify` reports `decision_missing` |
+| <!-- claim:journal-edit --> Editing an existing journal event | `error` | `journal_modified` | Review compares with the merge-base, so it needs a pull request (`verify` alone reports `chain_broken`) |
+| <!-- claim:journal-delete --> Deleting a journal event | `error` | `journal_deleted` | Same as above (`verify` alone reports `unjournaled_record` when the decision has no event left) |
+| <!-- claim:journal-delete-first --> Deleting the only (first) journal event of a decision | `error` | `unjournaled_record` | Whole-tree `verify` and `validate`, no base needed: every decision file must be backed by at least one event |
+| <!-- claim:journal-backdate --> Backdating or post-dating a journal event | `warning` | `event_timestamp_skew` | Only when the event is more than a day away from its commit's author/committer dates. Both are self-reported; this is a hint, not proof |
+| <!-- claim:forged-event --> Hand-written, hash-correct event that rewrites accepted text | `error` | `accepted_content_changed` | Review compares accepted text with the merge-base, whatever the journal says. Needs a pull request |
+| <!-- claim:forged-event-other-person --> Event naming a person who did not author the commit | `error` | `actor_commit_mismatch` | Commit is in the history review can see (not a shallow clone), and added events of one person |
+| <!-- claim:spoof-committer --> Committer e-mail set to the victim's | `error` | `actor_commit_mismatch` | None: the committer e-mail is ignored, only the commit author counts |
+| <!-- claim:spoof-author --> Commit author e-mail (`git config user.email`) set to the victim's | `undetected` | `-` | Review cannot tell it from an honest commit. `verify_approvals` (the victim's GitHub account must approve) and `require_signed_commits` are the controls aimed at it; neither is on by default |
+| <!-- claim:spoof-author-signed --> Same forgery with `require_signed_commits: true` | `error` | `commit_unsigned` | The base config sets `require_signed_commits`. Tested with unsigned commits only; see Known limitations |
+| <!-- claim:env-forge-self --> `DECIGRAPH_ACTOR=human:<git user>` (or stripping the agent markers) so an agent acts as a person | `undetected` | `-` | The journal then names the Git user, exactly like an honest run. `verify_approvals` and signed commits are the controls aimed at it |
+| <!-- claim:env-forge-other --> `DECIGRAPH_ACTOR=human:<someone else>` | `error` | `actor_commit_mismatch` | The forged person differs from the commit author, and no alias maps them |
+| <!-- claim:config-weakening --> Pull request lowers `required_approvals` (or other rules) in `config.yaml` | `error` | `policy_weakened` | Review judges the change by the base branch's rules, not the pull request's |
+| <!-- claim:policy-onboarding --> Pull request adds an approver to `config.yaml` | `error` | `policy_weakened` | Becomes `info` (`policy_change_approved`) only when a CODEOWNER of `config.yaml` verifiably approves the pull request on GitHub (needs CODEOWNERS and a token) |
+| <!-- claim:conflict-link-removal --> Deleting a `conflicts_with` link while accepting the contradicting decision | `error` | `conflict_link_removed` | Either end accepted. A journaled `unlink` by a permitted person lowers it to `warning` |
+| <!-- claim:schema-10-injection --> Hand-edit hidden behind a schema 1.0 journal event (no hashes) | `error` | `hash_mismatch` | The edited decision has an earlier hashed event. The 1.0 event is also reported (`legacy_event_added`, warning) |
+| <!-- claim:squash-trick --> One commit carrying events by several people (squash) | `warning` | `actor_unchecked` | `info` when every person is mapped in `identities` or `author_aliases`; fails `--fail-on tamper` while a warning |
+| <!-- claim:second-agent-id --> Second agent id of the same Git user accepts what the first proposed (`allow_self_approval: false`) | `warning` | `unconfirmed_agent_decision` | Only the generic "agent accepted, a person must confirm" warning; no finding names the self-approval, so the base rule is not enforced on a hand-forged event |
+| <!-- claim:workflow-edit --> Pull request edits or deletes the workflow that runs the check | `undetected` | `-` | The check is the thing removed, so nothing reports it. Only CODEOWNERS for `.github/` with required Code Owner review, and branch protection requiring the check, stop it. `decigraph doctor` warns when CODEOWNERS lacks `.github/` |
+
+Not in the table because they are not detectable by design: a repository admin who disables branch protection, and edits that never reach a pull request or a `verify` run.
+
+### Who is "the agent"?
 
 - By default the actor is the Git user (`git config user.email`), a person.
-- If an agent's shell is detected, the actor is that agent acting for the Git user. Detection reads these environment variables: `DECIGRAPH_AGENT` (any value is used as the agent id), `CLAUDECODE` (agent id `claude-code`), `CURSOR_AGENT` (`cursor`). Other agent runtimes that set `AI_AGENT` or similar markers are not detected unless they also set `DECIGRAPH_AGENT`.
-- `DECIGRAPH_ACTOR=human:<id>` or `agent:<id>` overrides detection (meant for CI and scripts). Nothing checks it: anyone who can set environment variables, unset the markers above, or change `git config user.email` can act as a person or as a different agent.
-- The principal of an actor is the person it counts as: a human is itself, an agent is the Git user it acts for. With `allow_self_approval: false`, a proposal cannot be accepted or approved by anyone with the same principal as its proposer, so `agent-a` proposing and `agent-b` (same Git user) accepting is refused, as is that Git user approving it. This only holds while the Git user is who they say they are.
-- Agents cannot remove a `conflicts_with` link on an accepted decision, and the pull-request review reports a removed conflict link between two accepted decisions as a warning (`conflict_link_removed`).
+- If an agent's shell is detected, the actor is that agent acting for the Git user. Detection reads `DECIGRAPH_AGENT` (its value is the agent id), `CLAUDECODE` (`claude-code`) and `CURSOR_AGENT` (`cursor`). Other runtimes are not detected unless they set `DECIGRAPH_AGENT`.
+- `DECIGRAPH_ACTOR=human:<id>` or `agent:<id>` overrides detection (for CI and scripts). Nothing checks it (rows `env-forge-self` and `env-forge-other`).
+- An actor's principal is the person it counts as: a human is itself, an agent is the Git user it acts for. With `allow_self_approval: false` the service refuses to let anyone with the proposer's principal accept or approve a proposal, so `agent-a` proposing and `agent-b` (same Git user) accepting through the service is refused. A hand-written event is not caught by review (row `second-agent-id`).
+- Agents cannot remove a `conflicts_with` link on an accepted decision through the service.
 
-A person editing the files by hand or committing from another machine bypasses all of this; the pull-request check reports what it can see, and branch protection with required reviews is what actually gates a merge. The full threat model is in [docs/security-model.md](docs/security-model.md).
+The text of an accepted decision cannot be edited through the service, and review reports any change to it (`accepted_content_changed`), including while superseding it: a supersede may change status only. To change what was decided, supersede it; the old decision stays in history. Editing a proposal drops approvals already given, because people signed the earlier text.
 
-The text of an accepted decision cannot be edited. To change what was decided, supersede it; the old decision stays in history. Editing a proposal drops approvals already given, because people signed the earlier text.
+## Configuration reference
 
-### Team rules: `.decisions/config.yaml`
+All settings live in `.decisions/config.yaml`. A missing file means the defaults below. `decigraph init` writes `allow_agent_accept: false` for **new** repositories (`init --allow-agent-accept` opts in) and never rewrites an existing file.
+
+| Setting | Default | What it does |
+|---|---|---|
+| `allow_agent_accept` | `true` | May an agent accept on its own (flagged until a person runs `confirm`) |
+| `required_approvals` | `1` | People who must approve before a proposal is accepted (1 to 20) |
+| `approvers` | `[]` | Git e-mails allowed to decide; empty means everyone (warns as `approvers_empty` when `required_approvals` is above 1) |
+| `allow_self_approval` | `true` | May people approve their own proposals |
+| `verify_approvals` | `false` | Count an approval only when GitHub confirms it: the person's account (see `identities`) approved the pull request and is a CODEOWNER of `.decisions/` (or a `path_approvers` owner of the decision's paths). Without a pull request and token the review fails with `verification_skipped` |
+| `identities` | `{}` | Git e-mail to GitHub login, e.g. `ben@example.com: ben-gh`. Used by `verify_approvals` and to treat e-mails of one login as one person |
+| `path_approvers` | `[]` | List of `{path, approvers}`: who may accept, approve, reject, deprecate, supersede or confirm a decision whose scope touches that path, and re-scope an accepted one. The actor must be listed for every rule the decision touches. Paths are normalised; globs count if they can reach a governed path |
+| `component_paths` | `{}` | Component name to repository paths, so a decision scoped only by component is judged by those paths' rules |
+| `lead_approvers` | `[]` | Who may decide on a decision that cannot be placed under any path (tags only, unmapped component) while `path_approvers` are in force; empty means the actor must be listed for every rule |
+| `author_aliases` | `{}` | Git author e-mail to person e-mail, for noreply addresses and second addresses. The committer e-mail is never trusted |
+| `trusted_committers` | `[]` | E-mails (bots) whose commits may carry events of anyone; those commits are not attributed |
+| `require_signed_commits` | `false` | Every commit that adds a journal event needs a good signature (`commit_unsigned`, error); only trusted-key signatures (`G`) count |
+| `candidate_check` | `heuristic` | Candidate-conflict detection in `review`: the built-in heuristic, or `off` |
+| `required_triage` | `false` | A new or newly accepted decision with an unresolved candidate conflict against an accepted one is an error (`triage_required`) until the pair is linked (`conflicts_with`, `supersedes`, `depends_on`, `related_to` with a note such as "independent: ...") |
+| `lock_timeout_seconds` | `60` | How long a writer waits for the write lock; `DECIGRAPH_LOCK_TIMEOUT` overrides it. Waiting backs off with jitter |
 
 ```yaml
-allow_agent_accept: true    # may an agent accept on its own (flagged until confirmed)?
-required_approvals: 2       # people who must approve before a proposal is accepted
-approvers: []               # Git e-mails allowed to decide; empty means everyone
-allow_self_approval: true   # may people approve their own proposals?
-verify_approvals: false     # count an approval only when the platform confirms it
+approvers: [asha@example.com, ben@example.com]
+required_approvals: 2
+allow_self_approval: false
+verify_approvals: true
+identities: {asha@example.com: asha-gh, ben@example.com: ben-gh}
+require_signed_commits: true
+author_aliases: {12345+ben@users.noreply.github.com: ben@example.com}
+path_approvers:
+  - path: services/billing/**
+    approvers: [bill@example.com]
+component_paths: {billing: [services/billing]}
+lead_approvers: [lead@example.com]
+required_triage: true
 ```
 
-`decigraph init` writes `allow_agent_accept: false` for **new** repositories (use `init --allow-agent-accept` to opt in). Repositories that already have a `config.yaml` keep their settings; `init` never rewrites it.
+**Policy changes are judged on the base branch.** `decigraph review` applies the rules of the merge-base, never the pull request's. Loosening them (fewer `required_approvals`, `approvers` emptied, `allow_self_approval` or `allow_agent_accept` turned on, `verify_approvals`, `require_signed_commits`, `required_triage` or `candidate_check` turned off, a path rule removed) is `policy_weakened`, error. Tightening is `policy_strengthened`, info. Widening who may decide (an approver, a `path_approvers` or `lead_approvers` entry, `identities`, `author_aliases`, `trusted_committers`) is the **onboarding path**: an error or `policy_changed` warning until a CODEOWNER of `.decisions/config.yaml` has approved the pull request on GitHub (run with `--github-repo`, `--pr` and a token, as the Action does), then `policy_change_approved`, info. Recipe: (1) in one pull request turn `verify_approvals: true` on and add `/.decisions/ @owner` to CODEOWNERS (tightening, passes); (2) after it merges, add the new person in a policy-only pull request that an owner approves. Owner approval never excuses a hard loosening.
 
-`decigraph review` judges a change by the rules on the **base** branch (the merge-base), not the rules in the pull request. A pull request that weakens them (fewer `required_approvals`, wider or emptied `approvers`, `allow_self_approval` or `allow_agent_accept` turned on, `verify_approvals` turned off) fails with `policy_weakened`. Tightening (more approvals, `verify_approvals` on, `require_signed_commits` on, fewer approvers) is `policy_strengthened`, info only. Widening who may decide (adding an approver or a `path_approvers` entry, or adding `identities`, `author_aliases` or `trusted_committers`) is the **onboarding path**: it fails (`policy_weakened` for approvers, `policy_changed` warning for identities) until a CODEOWNER of `.decisions/config.yaml` has approved the pull request on GitHub (run the check with `--github-repo`, `--pr` and a token, as the Action does); then it is `policy_change_approved`, info. A recipe that works: (1) in one pull request turn `verify_approvals: true` on and add `/.decisions/ @owner` to CODEOWNERS (tightening, passes); (2) after it merges, add the new person in a policy-only pull request that an owner approves. Owner approval never excuses a hard loosening (fewer approvals, `verify_approvals` off, ...). Other changes to the file are a `policy_changed` warning.
+A base that has decisions but **no `config.yaml`** is judged by the defaults, so a pull request cannot introduce its own first config to add aliases or loosen rules. Only a base with no `.decisions/` at all may adopt the head's config.
 
-**Who wrote an event.** `review` ties each new journal event to the commit that added it and trusts only the commit **author**; the committer e-mail is ignored because anyone can set it. Map extra author e-mails (GitHub noreply addresses, second addresses) with `author_aliases: {12345+ben@users.noreply.github.com: ben@example.com}`, rewrite old addresses with `.mailmap`, name co-authors with `Co-authored-by:` trailers, and list bots whose commits may carry anyone's events under `trusted_committers`. A squash of several people's events gives one finding per commit (info when every person is mapped). `require_signed_commits: true` makes every commit that adds an event need a good signature (`commit_unsigned`, error; only trusted-key signatures count). An event dated outside its commit's author and committer dates (plus a day) is `event_timestamp_skew`. All of these come from the base branch's config.
+**Who wrote an event.** `review` ties each new journal event to the commit that added it and trusts only the commit **author**. Map extra author e-mails with `author_aliases`, rewrite old addresses with `.mailmap`, name co-authors with `Co-authored-by:` trailers, and list bots under `trusted_committers`. A squash of several people's events gives one finding per commit (info when every person is mapped).
 
-**After merging two branches that changed one decision**, the journal chain is forked (`chain_forked`, info). If the merge kept the side whose event is not the newest, `verify` and `review` both report `hash_mismatch`; run `decigraph repair` (`--dry-run` first), which records a journaled `relink` event. It only works when the file is byte-identical to one of the branches' versions, and choosing between an accept and a reject needs a person on the approvers list. A hand edit is refused. Deciding actions that the base rules would not have allowed are reported as `policy_violation`. A repository with no config on the base is treated as new: the head's config is the base.
+**After merging two branches that changed one decision**, the journal chain is forked (`chain_forked`, info). If the merge kept the side whose event is not the newest, `verify` and `review` both report `hash_mismatch`; run `decigraph repair`.
 
 ## Commands
 
@@ -125,7 +180,12 @@ verify_approvals: false     # count an approval only when the platform confirms 
 | `log`, `who` | History of actions; everyone involved in a decision |
 | `why PATH[:LINE]` | Decisions behind a file or a line |
 | `status` | What needs your attention |
-| `validate` | Check the graph: loops, dangling links, overdue reviews, missing paths |
+| `validate` | Check the graph: loops, dangling links, overdue reviews, missing paths; also runs the whole-history integrity check |
+| `verify` | Whole-history integrity check: every decision file against its newest journal event, every per-decision chain, every relink. Exit 1 on any error. Needs no base branch |
+| `repair [--dry-run]` | After a merge of two branches that changed one decision: appends a journaled `relink` event so the newest event vouches for the file the merge kept. Only when the chain really forked and the file is byte-identical to one branch's version; a hand edit is refused. Choosing between an accept and a reject needs an approver |
+| `anchor [--ref REF]`, `anchor --verify ANCHOR` | Prints `decigraph-anchor:v1:<events>:<digest>` of the journal; pin it somewhere an attacker with write access cannot edit (a ticket, a signed tag). `--verify` exits 1 if the first N events no longer match, or events were removed. Newer events are allowed |
+| `migrate [--dry-run]` | Rewrites decision files of schema 1.1 to 1.3 to the current schema (1.4). Appends one journaled `migrate` event per rewritten file (hash chain intact) by an actor allowed to re-scope accepted decisions (a person on `approvers`; an agent is refused). Nothing is written unless every file can be upgraded. `review` reports a migration whose content is unchanged as info (`schema_migrated`); a `migrate` event on a record whose content changed is an error (`migrate_not_pure`) |
+| `doctor` | Shows which protections are on (CODEOWNERS, workflow, signed commits, policy). Always exits 0 |
 | `review --base main` | What the pull-request check would report |
 | `graph` | Open the decision graph in a browser |
 | `export madr\|json\|html` | Export as MADR files, JSON or a standalone HTML page |
@@ -212,7 +272,7 @@ On each pull request it reviews the merged result and posts one comment, updated
 | Tampering errors: `hash_mismatch`, `chain_broken`, `journal_modified`, `journal_deleted`, `unjournaled_change` on an accepted decision, `decision_removed`, `policy_weakened`, `approval_unverified`, `actor_commit_mismatch`, `commit_unsigned` | `errors`, `conflicts`, `warnings`, `tamper` |
 | Tampering warnings: `conflict_link_removed`, `policy_changed`, `legacy_event_added`, `actor_unchecked`, `event_timestamp_skew` | `warnings`, `tamper` |
 | A decision accepted by an agent and not confirmed (`unconfirmed_agent_decision`), a candidate conflict (`candidate_conflict`) | `warnings` |
-| Informational: `chain_forked` (two branches changed one decision; `decigraph repair` re-links it), `policy_strengthened`, `policy_change_approved` | none |
+| Informational: `chain_forked` (two branches changed one decision; `decigraph repair` re-links it), `policy_strengthened`, `policy_change_approved`, `schema_migrated` | none |
 | Which accepted decisions govern the files the pull request changes | none |
 | Problems that already exist on the base branch | none |
 
@@ -324,12 +384,20 @@ python demo/build_demo.py ~/decigraph-demos
 
 This repository records its own decisions in `.decisions/`; run `decigraph graph` to browse them. Earlier decisions are in [docs/decisions.md](docs/decisions.md).
 
-## Limits
+## Performance
+
+`tests/test_scale.py` builds a repository with 5,000 decisions and asserts these budgets (`pytest -m scale`): `validate`, `verify`, `review` under 15s (cold), `status`, `list`, `search` under 2s, `why` and the pre-edit hook under 1s. Measured there: `validate` about 3.6s, `review` about 2.6s, `why` about 0.9s. Numbers depend on the machine; a parse cache keyed by file hash (`DECIGRAPH_CACHE_DIR` moves it) makes later runs faster.
+
+## Known limitations
 
 | Limit | Detail |
 |---|---|
-| Contradictions are not detected automatically | Someone (a person or the agent) links two decisions with `conflicts_with`. Overlapping scope is reported only as a hint |
+| Identity is advisory | See [What is and is not detected](#what-is-and-is-not-detected): without `verify_approvals` and signed commits a contributor with push access can forge a person's identity |
+| Contradiction detection is a heuristic | A word-list approach (polarity, antonym pairs, technology categories, near-duplicate wording) with an **English-only** lexicon. It surfaces candidates (`candidate_conflict`, warning; `triage_required` with `required_triage`); it misses paraphrases and other languages, and a person confirms every link. It is never the gate for correctness |
+| Signed commits are not tested end to end | `require_signed_commits` is tested with unsigned commits only (they are refused). Acceptance of a genuinely signed commit with a real, trusted key has not been tested |
+| Team CODEOWNERS needs an org token | `@org/team` owners are resolved through the GitHub teams API; the default `GITHUB_TOKEN` cannot read teams, so the check fails closed (`team_unresolved`) unless you pass a token that can |
+| Second agent id of one user | A hand-written event by a second agent id of the same Git user is not recognised as self-approval by review (row `second-agent-id`); the service does refuse it |
 | Search is keyword-based | Ranked word-prefix matching; no semantic search |
-| Person/agent separation is advisory on one machine | An agent that strips its environment markers could act as the Git user; review the journal in pull requests |
 | Power loss during a write | A multi-file write is rolled back on error, but a power cut mid-write can leave a partial state; `decigraph validate` reports most such states |
-| Schema 1.0 records | Not readable; versions 1.1 to 1.3 are upgraded to 1.4 when next written, or all at once by `decigraph migrate` |
+| Schema versions | 1.0 records are not readable; 1.1 to 1.3 are upgraded to 1.4 when next written, or all at once by `decigraph migrate` |
+| Hand-written decisions | A decision file that no journal event wrote is an error in `verify`/`validate` (`unjournaled_record`); create decisions with `decigraph` |

@@ -9,6 +9,11 @@ change is defined in [docs/semver-policy.md](docs/semver-policy.md).
 ## [Unreleased]
 
 ### Added
+- `decigraph migrate` appends a journaled `migrate` event per rewritten file; `review` reports a pure schema migration
+  as info (`schema_migrated`) and a migrate event over changed content as `migrate_not_pure`. MCP `search_decisions`
+  returns `total` and `truncated` and accepts `limit` up to 1000.
+- README and `docs/security-model.md` carry a "What is and is not detected" table, each row checked by
+  `tests/test_docs_claims.py`, plus a configuration reference.
 - Stronger deterministic contradiction detection (`decigraph.contradiction`): polarity, antonym pairs, same-category
   technology choices and near-duplicate wording feed `candidate_conflict`. New `required_triage` setting
   (`triage_required` error), `superseded_repeat` warning, and a ranked, capped (8) same-scope list on `propose`.
@@ -19,6 +24,10 @@ change is defined in [docs/semver-policy.md](docs/semver-policy.md).
   Markdown report (`--show-existing` lists them). `decigraph-mcp --root`. `validate(check_integrity=True)`.
 
 ### Security
+- A decision file with no journal event is an error (`unjournaled_record`) in `verify` and `validate`, so deleting the
+  only event of a decision no longer passes. Superseding an accepted decision may change its status only; rewriting
+  its text in the same change is `accepted_content_changed`. A base with decisions but no `config.yaml` is judged by
+  the defaults, not by the head's config.
 - Hook output quotes decision text as data, strips control characters and caps its length.
 
 ### Changed
