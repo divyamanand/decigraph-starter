@@ -214,6 +214,44 @@ def check_relinks(events: list[HashedEvent], only: set[str] | None = None) -> li
     return issues
 
 
+MERGE = "merge"
+
+
+def merge_note(parent_hashes: list[str]) -> str:
+    return "merged by the git merge driver: " + " + ".join(sorted(parent_hashes))
+
+
+def check_merges(events: list[HashedEvent], only: set[str] | None = None) -> list[Issue]:
+    """A ``merge`` event (written by ``decigraph repair`` after the git merge driver) must be bound to real versions.
+
+    Its ``prev_hash`` names the newest event of one merged branch; its note lists the file hashes of both merged
+    versions: the file the named event wrote and the file another event of the same decision wrote. A ``merge`` that
+    names anything else is ``merge_unjustified`` (error).
+    """
+    issues: list[Issue] = []
+    for primary, group in group_by_primary(events).items():
+        merges = [item for item in group if item.event.action == MERGE and (only is None or item.event.event_id in only)]
+        if not merges:
+            continue
+        by_hash = {item.file_hash: item for item in group}
+        written = {c.after_hash for item in group if item.event.action != MERGE
+                   and (c := decision_change(item.event, primary)) is not None and c.after_hash}
+        for item in merges:
+            parent = by_hash.get(item.event.prev_hash or "")
+            parent_change = decision_change(parent.event, primary) if parent is not None else None
+            claimed = item.event.note.removeprefix("merged by the git merge driver: ").split(" + ")
+            ok = (item.event.note == merge_note(claimed) and len(set(claimed)) == 2
+                  and parent_change is not None and parent_change.after_hash in claimed
+                  and set(claimed) <= written)
+            if not ok:
+                issues.append(Issue(
+                    "merge_unjustified", "error",
+                    f"Journal event {item.event.event_id} (merge) is not justified: it does not name two file versions "
+                    "that the decision's events wrote. A merge event only records what the git merge driver combined.",
+                    (primary,)))
+    return issues
+
+
 def group_by_primary(events: list[HashedEvent]) -> dict[str, list[HashedEvent]]:
     groups: dict[str, list[HashedEvent]] = {}
     for item in ordered(events):
@@ -359,7 +397,7 @@ def verify_history(events: list[HashedEvent], decision_hashes: dict[str, str],
     for issue in check_chain([], events):
         title = titles.get(issue.decision_ids[0], issue.decision_ids[0])
         result.issues.append(Issue(issue.code, issue.level, f"'{title}': {issue.message}", issue.decision_ids))
-    for issue in check_relinks(events):
+    for issue in [*check_relinks(events), *check_merges(events)]:
         title = titles.get(issue.decision_ids[0], issue.decision_ids[0])
         result.issues.append(Issue(issue.code, issue.level, f"'{title}': {issue.message}", issue.decision_ids))
     index = changes_index(events)

@@ -23,7 +23,7 @@ def test_second_process_waits_then_reports_busy(tmp_path):
         """), str(base)], stdout=subprocess.PIPE, text=True)
     try:
         assert holder.stdout.readline().strip() == "held"
-        with pytest.raises(RepositoryBusy, match="Another process"):
+        with pytest.raises(RepositoryBusy, match="repository_busy"):
             with ActionLock(base, timeout=0.3):
                 pass
     finally:

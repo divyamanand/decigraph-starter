@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import dataclasses
 import re
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any, Callable, Iterable
 
@@ -98,6 +98,62 @@ class DecisionService:
                 "approvals": [], "created_at": now, "updated_at": now,
             })
             return self._apply("propose", actor, now, before=before, put_decisions=[proposed])
+
+    def propose_many(self, decisions: list[Decision], *, actor: Actor, skip_existing: bool = False) -> ActionResult:
+        """Save many new decisions as proposed in one step: one lock, one journal event per decision.
+
+        All or nothing: when any decision is refused (duplicate id, new graph error) nothing is written.
+        With ``skip_existing`` a decision whose id already exists (or repeats in the list) is left out
+        instead of refused; the result's ``decisions`` holds the ones written. Every decision is saved as
+        proposed, whatever status the input carries, exactly as ``propose`` does.
+        """
+        with self._lock:
+            before = self._begin("propose", actor)
+            now = self._clock()
+            seen: set[str] = set()
+            fresh: list[Decision] = []
+            for decision in decisions:
+                if decision.id in seen or before.exists(decision.id):
+                    if skip_existing:
+                        continue
+                    raise DecisionAlreadyExists(f"Decision {decision.id} already exists")
+                seen.add(decision.id)
+                fresh.append(Decision.model_validate({
+                    **decision.model_dump(mode="python"),
+                    "schema_version": SCHEMA_VERSION, "revision": 1, "status": "proposed",
+                    "proposed_by": actor.label(), "proposed_for": actor.principal(),
+                    "decided_by": None, "decided_at": None, "approval": None,
+                    "approvals": [], "created_at": now, "updated_at": now,
+                }))
+            if not fresh:
+                return ActionResult(action="propose", decisions=[], edges=[], removed_edges=[], event=None, warnings=[])
+            report = self._validator.validate(fresh, [], known_ids=before.ids | seen)
+            if report.errors:
+                raise GraphRuleViolation(
+                    "propose refused: " + "; ".join(issue.message for issue in report.errors[:5])
+                    + (f" (and {len(report.errors) - 5} more)" if len(report.errors) > 5 else ""), list(report.errors))
+            unit = UnitOfWork(bulk=True)
+            events: list[JournalEvent] = []
+            for position, decision in enumerate(fresh):
+                text = render_markdown(decision)
+                unit.write(self.decisions.path_for(decision.id), text)
+                event = JournalEvent(
+                    timestamp=now + timedelta(microseconds=position), actor=actor, action="propose",
+                    decision_ids=[decision.id], prev_hash=None,
+                    changes=[RecordChange(record_id=decision.id, kind="decision", change="created",
+                                          after_revision=1, after_status="proposed", after_hash=content_hash(text))])
+                events.append(event)
+                unit.write(self.journal.path_for(event), serialize_event(event))
+            unit.commit()
+            warnings: list[ValidationIssue] = []
+            try:
+                self._rebuild_graph_index({edge.edge_id: edge for edge in before.edges})
+            except Exception as error:
+                warnings.append(ValidationIssue(
+                    "index_rebuild_failed", "warning",
+                    f"propose was saved, but graph.json could not be rebuilt ({error}); it will be rebuilt by the next action"))
+            return ActionResult(action="propose", decisions=fresh, edges=[], removed_edges=[],
+                                event=events[-1], warnings=warnings)
 
     def accept(self, decision_id: str, *, actor: Actor, expected_revision: int | None = None,
                note: str = "") -> ActionResult:

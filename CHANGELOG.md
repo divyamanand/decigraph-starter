@@ -9,6 +9,17 @@ change is defined in [docs/semver-policy.md](docs/semver-policy.md).
 ## [Unreleased]
 
 ### Added
+- `decigraph import FILE_OR_DIR`: bulk importer (a list of decisions, or a folder of JSON files), proposed only, one
+  journal event each, one lock acquisition, all or nothing, `--skip-existing`; `propose --from-json` accepts a list.
+  Review of a change adding thousands of decisions groups the `awaiting_decision` and `actor_unchecked` info findings
+  into one finding with a count (`count` in `--json`), and `validate`/`status` print at most 10 lines per code.
+  5,000 added decisions: review about 5s (was over 100s), `repair --dry-run` about 2s (was 55s), import about 8s.
+- Fair write lock: writers queue by ticket (`.decisions/graph/index/queue/`, git-ignored) and are served in arrival
+  order; dead or stale tickets are ignored. Documented retry contract: `RepositoryBusy` message starts with
+  `repository_busy:`, CLI exit code 75, `--json` has `code` and `retryable`; nothing is written, so a retry is safe.
+- `decigraph merge-driver` (Git merge driver) installed by `init` and `doctor --fix`: identical-id edge files and
+  decision files that differ only in `implementation` merge without conflict (union of implement records);
+  `decigraph repair` then records two `merge` journal events and `verify` is clean. New `merge_unjustified` error.
 - Authorship (breaking for squash/pair workflows): `review` judges every new journal event on its own. An event by a
   person other than the commit author is an `actor_commit_mismatch` error, even when all people are mapped, unless the
   commit is by a `trusted_committers` entry, `verify_approvals` confirmed that person's GitHub approval, or the commit is

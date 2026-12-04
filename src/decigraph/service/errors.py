@@ -35,7 +35,16 @@ class GraphRuleViolation(ServiceError):
 
 
 class RepositoryBusy(ServiceError):
-    """Another process is writing to this decision repository."""
+    """Another process is writing to this decision repository (the retry contract).
+
+    Raised only after the writer waited its whole turn (``DECIGRAPH_LOCK_TIMEOUT``, default 60s) in the fair
+    write queue. Nothing was written, so retrying the identical command or tool call is always safe. The message
+    starts with ``repository_busy:``; the CLI exits 75 (EX_TEMPFAIL) and its ``--json`` error carries
+    ``"code": "repository_busy"`` and ``"retryable": true``; MCP tools report the same message text.
+    """
+
+    code = "repository_busy"
+    retryable = True
 
 
 class IdentityError(ServiceError):

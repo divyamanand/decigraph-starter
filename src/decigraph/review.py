@@ -73,6 +73,7 @@ class Finding:
     decision_ids: tuple[str, ...] = ()
     path: str | None = None
     new: bool = True  # False when the same problem already exists on the base
+    count: int = 1    # more than 1 for a grouped finding standing for that many identical ones
 
 
 @dataclass(frozen=True)
@@ -663,16 +664,18 @@ def _pair_key(finding_ids: tuple[str, ...]) -> tuple[str, ...]:
 def _record_findings(identifier: str, decision: Decision, previous: Decision | None,
                      new_events: list[verify.HashedEvent], current_hash: str | None, directory: str,
                      all_events: list[verify.HashedEvent] | None = None, changed: bool = True,
-                     groups: dict[str, list[verify.HashedEvent]] | None = None) -> list[Finding]:
+                     groups: dict[str, list[verify.HashedEvent]] | None = None,
+                     indexes: tuple[dict, dict] | None = None) -> list[Finding]:
     """A decision file changed (or got new events) in this review: the newest event that wrote it must vouch for it.
 
     "Newest" is judged over ALL events of the merged tree, exactly as ``verify`` does, so the two always agree:
     after a merge an older side's file is a hash_mismatch in both, until ``decigraph repair`` re-links it.
     """
     path = f"{directory}/decisions/{identifier}.md"
-    status = verify.check_record(new_events, identifier, current_hash)
+    new_index, all_index = indexes if indexes is not None else (None, None)   # decision -> events: no scan per decision
+    status = verify.check_record(new_events, identifier, current_hash, new_index)
     if all_events is not None and status != "unjournaled":
-        status = verify.check_record(all_events, identifier, current_hash)
+        status = verify.check_record(all_events, identifier, current_hash, all_index)
     if status == "unjournaled" and not changed:
         return []
     if status == "unjournaled":
@@ -698,7 +701,7 @@ def _record_findings(identifier: str, decision: Decision, previous: Decision | N
 
 
 _EFFECT_ACTIONS = {"deprecate": ("deprecate",), "supersede": ("supersede",), "rescope": ("amend",),
-                   "confirm": ("confirm",), "implement": ("implement",), "reject": ("reject", "relink")}
+                   "confirm": ("confirm",), "implement": ("implement", "merge"), "reject": ("reject", "relink")}
 # Fields that may differ between base and head of an accepted decision without being an effect or a rewrite.
 _IGNORED_FIELDS = frozenset({"revision", "updated_at", "schema_version"})
 
@@ -908,6 +911,35 @@ def _quorum_reach_findings(root: Path, base_commit: str, head: str | None, direc
     return found
 
 
+GROUP_INFO_AT = 50      # more informational findings of one code than this become one grouped finding
+_GROUPED_INFO = {
+    "awaiting_decision": "{n} proposed decisions are waiting for a person to accept or reject them",
+    "actor_unchecked": "{n} actor checks could not be completed (informational); the first: {first}",
+}
+
+
+def _group_info(findings: list[Finding]) -> list[Finding]:
+    """A change adding thousands of decisions must not produce thousands of identical info findings.
+
+    For each code in ``_GROUPED_INFO`` with more than ``GROUP_INFO_AT`` findings, keep one finding that carries the
+    count and every decision id (``--json`` stays complete); errors, conflicts and warnings are never grouped.
+    """
+    by_code: dict[str, list[Finding]] = {}
+    for finding in findings:
+        if finding.code in _GROUPED_INFO and finding.level == "info":
+            by_code.setdefault(finding.code, []).append(finding)
+    drop: set[int] = set()
+    grouped: list[Finding] = []
+    for code, items in by_code.items():
+        if len(items) <= GROUP_INFO_AT:
+            continue
+        drop.update(id(item) for item in items)
+        ids = tuple(dict.fromkeys(identifier for item in items for identifier in item.decision_ids))
+        grouped.append(Finding(code, "info", _GROUPED_INFO[code].format(n=len(items), first=items[0].message),
+                               ids, new=any(item.new for item in items), count=len(items)))
+    return [finding for finding in findings if id(finding) not in drop] + grouped
+
+
 def review(root: str | Path, base: str, head: str | None = None, *, directory: str = ".decisions",
            platform=None, local: bool = False) -> ReviewReport:
     """Compare the decision graph at "base" with "head" (the working tree when head is None).
@@ -951,11 +983,13 @@ def review(root: str | Path, base: str, head: str | None = None, *, directory: s
     new_events = [event for event in after.events if event.event_id not in old_event_ids]
     new_hashed = [item for item in after.hashed_events() if item.event.event_id not in old_event_ids]
 
+    newest_actor: dict[str, str] = {}
+    for event in new_events:
+        for decision_id in event.decision_ids:
+            newest_actor[decision_id] = event.actor.display()
+
     def last_actor(decision_id: str) -> str:
-        for event in reversed(new_events):
-            if decision_id in event.decision_ids:
-                return event.actor.display()
-        return "unknown"
+        return newest_actor.get(decision_id, "unknown")
 
     policy, policy_findings = _policy_findings(root, base_commit, head, directory, platform)
     report.findings.extend(policy_findings)
@@ -967,7 +1001,8 @@ def review(root: str | Path, base: str, head: str | None = None, *, directory: s
     report.findings.extend(Finding(issue.code, issue.level,
                                    f"'{report.titles.get(issue.decision_ids[0], issue.decision_ids[0])}': {issue.message}",
                                    issue.decision_ids)
-                           for issue in verify.check_relinks(after.hashed_events(), {e.event_id for e in new_events}))
+                           for issue in [*verify.check_relinks(after.hashed_events(), {e.event_id for e in new_events}),
+                                         *verify.check_merges(after.hashed_events(), {e.event_id for e in new_events})])
     report.findings.extend(_policy_violations(policy, new_events, after, before))
     report.findings.extend(_path_violations(policy, new_events, after, before))
     for warning in policy.config_warnings():
@@ -1012,14 +1047,14 @@ def review(root: str | Path, base: str, head: str | None = None, *, directory: s
         touched.add(identifier)
     all_after = after.hashed_events()
     groups = verify.group_by_primary(all_after)
+    new_index, all_index = verify.changes_index(new_hashed), verify.changes_index(all_after)
     for identifier in sorted(after.decisions):
         changed = before.decision_hashes.get(identifier) != after.decision_hashes.get(identifier)
-        has_new_events = any(verify.decision_change(item.event, identifier) is not None for item in new_hashed)
-        if not changed and not has_new_events:
+        if not changed and identifier not in new_index:
             continue
         report.findings.extend(_record_findings(
             identifier, after.decisions[identifier], before.decisions.get(identifier), new_hashed,
-            after.decision_hashes.get(identifier), directory, all_after, changed, groups))
+            after.decision_hashes.get(identifier), directory, all_after, changed, groups, (new_index, all_index)))
     for identifier, decision in before.decisions.items():
         if identifier not in after.decisions:
             report.changes.append(DecisionChange(decision, "removed", decision.status, None, "unknown"))
@@ -1091,6 +1126,7 @@ def review(root: str | Path, base: str, head: str | None = None, *, directory: s
             governing.sort(key=lambda decision: decision.title.lower())
             report.governed.append((name, governing))
 
+    report.findings = _group_info(report.findings)
     order = {"error": 0, "conflict": 1, "warning": 2, "info": 3}
     report.findings.sort(key=lambda finding: (order[finding.level], not finding.new, finding.code, finding.decision_ids))
     return report
@@ -1271,7 +1307,8 @@ def to_json(report: ReviewReport, *, fail_on: str = "conflicts") -> dict:
         "failed": report.failed(fail_on),
         "counts": {level: report.count(level) for level in ("error", "conflict", "warning", "info")},
         "findings": [{"code": f.code, "level": f.level, "message": f.message, "decision_ids": list(f.decision_ids),
-                      "path": f.path, "new": f.new} for f in report.findings],
+                      "path": f.path, "new": f.new, **({"count": f.count} if f.count > 1 else {})}
+                     for f in report.findings],
         "changes": [{"id": c.decision.id, "title": c.decision.title, "change": c.change,
                      "before_status": c.before_status, "after_status": c.after_status, "by": c.by}
                     for c in report.changes],

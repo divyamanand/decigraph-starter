@@ -12,7 +12,7 @@ from typing import Any, Callable
 
 from pydantic import ValidationError
 
-from decigraph import (__version__, doctor as doctor_module, export, gitio, overlap, quorum as quorum_module,
+from decigraph import (__version__, doctor as doctor_module, merge_driver, export, gitio, overlap, quorum as quorum_module,
                        review as review_module, serialize, trace)
 from decigraph import verify as verify_module
 from decigraph.diagnose import describe_validation_error
@@ -168,12 +168,14 @@ def parse_alternatives(values: list[str] | None) -> list[Alternative]:
     return options
 
 
-def decision_from_args(args: argparse.Namespace) -> Decision:
+def decision_from_args(args: argparse.Namespace) -> Decision | list:
     if getattr(args, "from_json", None):
         text = sys.stdin.read() if args.from_json == "-" else Path(args.from_json).read_text(encoding="utf-8")
         payload = json.loads(text)
+        if isinstance(payload, list):
+            return payload
         if not isinstance(payload, dict):
-            raise CliError("The JSON input must be one object with at least title and summary")
+            raise CliError("The JSON input must be one object (or a list of objects) with at least title and summary")
         return Decision.model_validate(payload)
     if not args.title or not args.summary:
         raise CliError("--title and --summary are required (or pass --from-json)")
@@ -202,6 +204,7 @@ def cmd_init(args: argparse.Namespace) -> None:
     attributes = base / ".gitattributes"
     if not attributes.exists():
         attributes.write_text(_ATTRIBUTES, encoding="utf-8", newline="\n")
+    installed = merge_driver.install(root, DIRECTORY)
     text = (f"{'Already set up' if existed else 'Created'}: {base}\n"
             "Next:\n"
             '  decigraph propose --title "..." --summary "..." --path src/area\n'
@@ -213,8 +216,18 @@ def cmd_init(args: argparse.Namespace) -> None:
 def cmd_doctor(args: argparse.Namespace) -> None:
     service = open_service(args)
     policy = service.policy()
+    fixed = merge_driver.install(service.repository_root, DIRECTORY) if getattr(args, "fix", False) else []
     data = doctor_module.inspect(service.repository_root, policy.verify_approvals, policy, service._load()[0])
-    emit(args, data, doctor_module.to_text(data))
+    data["fixed"] = fixed
+    text = doctor_module.to_text(data)
+    emit(args, data, text + ("\n\nFixed:\n" + "\n".join(f"  - {item}" for item in fixed) if fixed else ""))
+
+
+def cmd_merge_driver(args: argparse.Namespace) -> None:
+    """Called by Git (see ``decigraph.merge_driver``): merge two versions of a decision or edge file."""
+    code = merge_driver.run(args.base, args.ours, args.theirs, args.path)
+    if code:
+        raise SystemExit(code)
 
 
 def cmd_whoami(args: argparse.Namespace) -> None:
@@ -225,10 +238,61 @@ def cmd_whoami(args: argparse.Namespace) -> None:
 def cmd_propose(args: argparse.Namespace) -> None:
     service = open_service(args)
     actor = current_actor(service.repository_root, agent_id=args.as_agent)
-    result = service.propose(decision_from_args(args), actor=actor)
+    decision = decision_from_args(args)
+    if isinstance(decision, list):
+        _report_bulk(args, service.propose_many(_decisions_from_payload(decision, "the JSON list"), actor=actor))
+        return
+    result = service.propose(decision, actor=actor)
     # Information, not a block: the exit code stays 0 whatever is found.
     found = service.overlaps_for(result.decisions[0])
     report_result(args, result, "Proposed.", extra=overlap.to_json(found), extra_lines=overlap.to_lines(found))
+
+
+def _decisions_from_payload(items: list, where: str) -> list[Decision]:
+    decisions = []
+    for position, item in enumerate(items, 1):
+        if not isinstance(item, dict):
+            raise CliError(f"{where}: item {position} is not an object with at least title and summary")
+        try:
+            decisions.append(Decision.model_validate(item))
+        except ValueError as error:
+            raise CliError(f"{where}: item {position}: {describe_validation_error(error) if hasattr(error, 'errors') else error}") from None
+    return decisions
+
+
+def _report_bulk(args: argparse.Namespace, result, skipped: int = 0) -> None:
+    count = len(result.decisions)
+    data = {"proposed": count, "skipped": skipped, "ids": [item.id for item in result.decisions],
+            "warnings": [{"code": w.code, "message": w.message} for w in result.warnings]}
+    text = f"Proposed {count} decision(s) as proposed (none accepted)." if count else "Nothing to import."
+    if skipped:
+        text += f" Skipped {skipped} that already existed."
+    text += "".join(f"\n  warning: {w.message}" for w in result.warnings[:10])
+    emit(args, data, text)
+
+
+def cmd_import(args: argparse.Namespace) -> None:
+    """Bulk importer: a JSON file (list or object) or a folder of them; one lock, one event per decision, proposed only."""
+    source = Path(args.source)
+    if source.is_dir():
+        files = sorted(source.rglob("*.json"))
+        if not files:
+            raise CliError(f"No .json files in {source}")
+    elif source.is_file():
+        files = [source]
+    else:
+        raise CliError(f"Not found: {source}")
+    decisions: list[Decision] = []
+    for path in files:
+        try:
+            payload = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError) as error:
+            raise CliError(f"{path}: cannot read JSON ({error})") from None
+        decisions += _decisions_from_payload(payload if isinstance(payload, list) else [payload], str(path))
+    service = open_service(args)
+    actor = current_actor(service.repository_root, agent_id=args.as_agent)
+    result = service.propose_many(decisions, actor=actor, skip_existing=args.skip_existing)
+    _report_bulk(args, result, skipped=len(decisions) - len(result.decisions))
 
 
 def cmd_list(args: argparse.Namespace) -> None:
@@ -456,6 +520,25 @@ def cmd_why(args: argparse.Namespace) -> None:
     emit(args, data, "\n".join(lines))
 
 
+ISSUE_CAP = 10     # lines per finding code in text output; --json always has every issue
+
+
+def capped_lines(entries: list[tuple[str, str]], cap: int = ISSUE_CAP) -> list[str]:
+    """(code, line) pairs as lines: the first ``cap`` of each code, then one "N more" line for the rest of that code."""
+    seen: dict[str, int] = {}
+    out: list[str] = []
+    total: dict[str, int] = {}
+    for code, _ in entries:
+        total[code] = total.get(code, 0) + 1
+    for code, line in entries:
+        seen[code] = seen.get(code, 0) + 1
+        if seen[code] <= cap:
+            out.append(line)
+        elif seen[code] == cap + 1:
+            out.append(f"{'':<8} {code}: ... and {total[code] - cap} more (use --json for all of them)")
+    return out
+
+
 def cmd_validate(args: argparse.Namespace) -> None:
     service = open_service(args)
     report = service.validate(check_files=True)
@@ -485,8 +568,8 @@ def cmd_validate(args: argparse.Namespace) -> None:
     data = {"valid": report.is_valid and integrity.ok, "issues": [serialize.issue(item) for item in shown],
             "counts": counts, "verify": integrity.to_dict(),
             "quorum": {"checked": quorum.checked, "unverified": quorum.unverified, "unconfirmed": quorum.unconfirmed}}
-    lines = [f"{item.severity:<8} {item.code}: {item.message}" for item in shown]
-    lines += [f"{issue.level:<8} {issue.code}: {issue.message}" for issue in integrity.issues]
+    lines = capped_lines([(item.code, f"{item.severity:<8} {item.code}: {item.message}") for item in shown])
+    lines += capped_lines([(issue.code, f"{issue.level:<8} {issue.code}: {issue.message}") for issue in integrity.issues])
     lines.append("The decision graph is valid." if report.is_valid and integrity.ok else "The decision graph has errors.")
     lines.append(integrity.summary())
     lines.append(quorum.summary())
@@ -531,7 +614,7 @@ def cmd_repair(args: argparse.Namespace) -> None:
         actor = current_actor(root, agent_id=args.as_agent)
         written = repair_module.apply(root, items, actor, DecisionPolicy.load(root / DIRECTORY), DIRECTORY)
         data["events"] = [event.event_id for event in written]
-        lines.append(f"Recorded {len(written)} relink event(s). Review the result, then commit .decisions/journal.")
+        lines.append(f"Recorded {len(written)} relink/merge event(s). Review the result, then commit .decisions/journal.")
     emit(args, data, "\n".join(lines))
     if refused and not args.dry_run:
         raise CliError("; ".join(f"'{item.title}': {item.reason}" for item in refused))
@@ -603,7 +686,8 @@ def cmd_status(args: argparse.Namespace) -> None:
         lines += ["", "Accepted by an agent, not confirmed by a person:"]
         lines += [f"  {decision_row(serialize.brief(d))}" for d in unconfirmed]
     if problems:
-        lines += ["", "Problems:"] + [f"  {item.severity}: {item.message}" for item in problems]
+        lines += ["", "Problems:"] + capped_lines(
+            [(item.code, f"  {item.severity}: {item.message}") for item in problems])
     emit(args, data, "\n".join(lines))
 
 
@@ -777,7 +861,15 @@ def build_parser() -> argparse.ArgumentParser:
 
     sub = add("propose", cmd_propose, "Propose a new decision")
     content_flags(sub)
-    sub.add_argument("--from-json", metavar="FILE", help="read the decision from a JSON file (- for stdin)")
+    sub.add_argument("--from-json", metavar="FILE", help="read the decision (an object, or a list of them) from a JSON file (- for stdin)")
+
+    sub = add("merge-driver", cmd_merge_driver, "Git merge driver for decision and edge files (installed by init / doctor --fix)")
+    for name in ("base", "ours", "theirs", "path"):
+        sub.add_argument(name)
+
+    sub = add("import", cmd_import, "Bulk-import decisions from a JSON file (a list) or a folder of JSON files, as proposals")
+    sub.add_argument("source", metavar="FILE_OR_DIR")
+    sub.add_argument("--skip-existing", action="store_true", help="leave out decisions whose id already exists instead of refusing")
 
     for name, aliases in (("list", ("ls",)), ("search", ())):
         sub = add(name, cmd_list, "List decisions" if name == "list" else "Search decisions by text", aliases)
@@ -885,7 +977,8 @@ def build_parser() -> argparse.ArgumentParser:
     sub.add_argument("--acknowledge", action="store_true",
                      help="also record that a merged fork whose file already matches is settled (stops chain_forked notes)")
 
-    add("doctor", cmd_doctor, "Show which protections are on (informational; always exits 0)")
+    add("doctor", cmd_doctor, "Show which protections are on (informational; always exits 0)").add_argument(
+        "--fix", action="store_true", help="install the Git merge driver for decision and edge files (.gitattributes + git config)")
 
     add("status", cmd_status, "Show what needs attention")
 
@@ -947,11 +1040,15 @@ def main(argv: list[str] | None = None) -> int:
     except (CliError, ServiceError, RepositoryError, gitio.GitError, ValueError) as error:
         message = (describe_validation_error(error) if isinstance(error, ValidationError)
                    else str(error).strip() or error.__class__.__name__)
+        retryable = bool(getattr(error, "retryable", False))
         if getattr(args, "json", False):
-            print(json.dumps({"error": message, "type": error.__class__.__name__}))
+            payload = {"error": message, "type": error.__class__.__name__}
+            if retryable:
+                payload |= {"code": error.code, "retryable": True}
+            print(json.dumps(payload))
         else:
             print(f"error: {message}", file=sys.stderr)
-        return 1
+        return 75 if retryable else 1          # 75 = EX_TEMPFAIL: nothing was written, repeat the command
     except BrokenPipeError:
         return 0
     return 0
