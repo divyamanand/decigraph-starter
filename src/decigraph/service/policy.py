@@ -22,12 +22,12 @@ _EMAIL = re.compile(r"^[^@\s]+@[^@\s]+$")
 _OPEN_TO_ALL = frozenset({"propose", "link", "unlink", "comment", "amend", "implement"})
 # "rescope" is changing the scope or review date of an accepted decision.
 # "unlink_conflict" is removing a conflicts_with link where either decision is accepted.
-_HUMAN_ONLY = frozenset({"approve", "reject", "deprecate", "confirm", "rescope", "unlink_conflict"})
+_HUMAN_ONLY = frozenset({"approve", "reject", "deprecate", "confirm", "rescope", "unlink_conflict", "correct"})
 _AGENT_IF_ALLOWED = frozenset({"accept", "supersede"})
 
 
 # Deciding actions that a path_approvers rule governs.
-_PATH_GOVERNED = frozenset({"accept", "approve", "reject", "deprecate", "supersede", "confirm"})
+_PATH_GOVERNED = frozenset({"accept", "approve", "reject", "deprecate", "supersede", "confirm", "correct"})
 
 
 class PathApprovers(StrictModel):
@@ -353,7 +353,8 @@ class DecisionPolicy(StrictModel):
         if action in _OPEN_TO_ALL:
             return
         verb = {"rescope": "change the scope or review date of",
-                "unlink_conflict": "remove a conflicts_with link on"}.get(action, action)
+                "unlink_conflict": "remove a conflicts_with link on",
+                "correct": "correct the wording of"}.get(action, action)
         if actor.kind == ActorKind.HUMAN.value:
             if not self.is_approver(actor):
                 raise PolicyViolation(

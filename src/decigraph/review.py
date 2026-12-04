@@ -10,7 +10,7 @@ import json
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from decigraph import authorship, candidates, gitio, index_cache, verify
+from decigraph import authorship, candidates, correction, gitio, index_cache, verify
 from decigraph.integrity import content_hash
 from decigraph.diagnose import unreadable_reason
 from decigraph import paths as scope_paths
@@ -384,7 +384,7 @@ def _policy_findings(root: Path, base_commit: str, head: str | None, directory: 
     return base_policy, findings
 
 
-_CHECKED_ACTIONS = ("accept", "approve", "reject", "deprecate", "confirm", "supersede", "relink")
+_CHECKED_ACTIONS = ("accept", "approve", "reject", "deprecate", "confirm", "supersede", "relink", "correct")
 # A relink (decigraph repair) decides between versions the branches wrote, so it is judged as the action that
 # produced the kept status.
 _RELINK_AS = {"accepted": "accept", "rejected": "reject", "deprecated": "deprecate"}
@@ -674,14 +674,26 @@ _EFFECT_ACTIONS = {"deprecate": ("deprecate",), "supersede": ("supersede",), "re
 _IGNORED_FIELDS = frozenset({"revision", "updated_at", "schema_version"})
 
 
-def _effects(previous: Decision, current: Decision) -> tuple[set[str], list[str]]:
-    """What a change to an accepted decision amounts to: (effects the service has an action for, forbidden changes)."""
+# What a valid `correct` event explains besides the corrected text: approvals are re-collected (and the decision
+# may be proposed again until they are).
+_CORRECTION_SIDE_EFFECTS = frozenset({"approvals", "approval", "decided_by", "decided_at", "status"})
+
+
+def _effects(previous: Decision, current: Decision, corrected: bool = False) -> tuple[set[str], list[str]]:
+    """What a change to an accepted decision amounts to: (effects the service has an action for, forbidden changes).
+
+    "corrected" says a journaled `correct` event by a permitted person explains the change of the title, summary,
+    rationale and context (and the approvals that go with it).
+    """
     effects: set[str] = set()
     forbidden: list[str] = []
     old, new = previous.model_dump(mode="json"), current.model_dump(mode="json")
     text_old = previous.text_fields()
     for key in sorted(old):
         if key in _IGNORED_FIELDS or old[key] == new[key]:
+            continue
+        if corrected and (key in correction.CORRECTABLE_FIELDS
+                          or (key in _CORRECTION_SIDE_EFFECTS and (key != "status" or new[key] in ("proposed", "accepted")))):
             continue
         if key in text_old:
             forbidden.append(f"its {key} (text of an accepted decision cannot change; supersede it)")
@@ -713,6 +725,29 @@ def _effects(previous: Decision, current: Decision) -> tuple[set[str], list[str]
     return effects, forbidden
 
 
+def _valid_correction(policy: DecisionPolicy, previous: Decision, current: Decision,
+                      mine: list[JournalEvent]) -> bool:
+    """Do journaled `correct` events by permitted people lead from the base's text to the head's text, exactly?
+
+    Each event's note binds (old digest, new digest) of the whole decision text; the events, oldest first, must chain
+    from the base's digest to the head's, and only the correctable fields may differ.
+    """
+    if any(previous.text_fields()[key] != current.text_fields()[key] for key in ("alternatives", "consequences")):
+        return False
+    digest, target, applied = previous.text_digest(), current.text_digest(), False
+    for event in sorted((e for e in mine if e.action == "correct"), key=lambda e: (e.timestamp, e.event_id)):
+        bound = correction.parse_binding(event.note)
+        if bound is None or bound[1] != digest:
+            continue
+        try:
+            policy.check("correct", event.actor)
+            policy.check_paths("correct", event.actor, [*previous.scope.paths, *current.scope.paths])
+        except PolicyViolation:
+            continue
+        digest, applied = bound[2], True
+    return applied and digest == target
+
+
 def _accepted_content_findings(policy: DecisionPolicy, before: State, after: State,
                                new_events: list[JournalEvent], directory: str) -> list[Finding]:
     """X1: every decision accepted at the merge-base is compared by CONTENT with head.
@@ -728,14 +763,14 @@ def _accepted_content_findings(policy: DecisionPolicy, before: State, after: Sta
         if previous.status != "accepted" or current is None or previous == current:
             continue
         path = f"{directory}/decisions/{identifier}.md"
-        effects, forbidden = _effects(previous, current)
+        mine = [event for event in new_events if identifier in event.decision_ids]
+        effects, forbidden = _effects(previous, current, _valid_correction(policy, previous, current, mine))
         if forbidden:
             found.append(Finding(
                 "accepted_content_changed", "error",
                 f"'{previous.title}' was accepted at the base, but this change alters " + "; ".join(forbidden)
                 + ". Accepted decisions are fixed: supersede them instead of editing them, whatever the "
                   "journal says.", (identifier,), path))
-        mine = [event for event in new_events if identifier in event.decision_ids]
         for effect in sorted(effects):
             labels = _EFFECT_ACTIONS[effect]
             ok = False

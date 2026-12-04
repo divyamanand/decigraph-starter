@@ -52,7 +52,7 @@ _AMENDABLE_WHEN_ACCEPTED = frozenset({"scope", "review_by"})
 _ROLE_BY_ACTION = {
     "propose": "proposer", "approve": "approver", "accept": "approver", "reject": "rejecter",
     "confirm": "confirmer", "supersede": "decider", "deprecate": "retirer", "comment": "commenter",
-    "amend": "editor", "implement": "implementer", "link": "linker", "unlink": "linker",
+    "amend": "editor", "correct": "corrector", "implement": "implementer", "link": "linker", "unlink": "linker",
 }
 
 
@@ -269,6 +269,61 @@ class DecisionService:
                     "approvals_reset", "warning",
                     f"The text changed, so {had_approvals} earlier approval(s) were dropped and must be given again",
                     (result.decisions[0].id,)))
+            return result
+
+    def correct(self, decision_id: str, *, actor: Actor, reason: str, expected_revision: int | None = None,
+                **fields: str) -> ActionResult:
+        """Fix a typo or wording in the title, summary, rationale or context of an ACCEPTED decision.
+
+        Humans only, governed by approvers and path_approvers like any deciding action. The journal records a
+        ``correct`` event whose note binds the old and the new text digest, so review can tell this from a hand
+        edit. Earlier approvals were given for the old text, so they are dropped: with one required approval the
+        correcting person becomes the approval for the new text; with more, the decision goes back to proposed
+        carrying the corrector's approval until enough people approve the corrected text.
+        """
+        from decigraph import correction
+        self._require_reason("correct", reason)
+        unknown = sorted(set(fields) - set(correction.CORRECTABLE_FIELDS))
+        if unknown or not fields:
+            raise InvalidAction("correct takes one or more of: " + ", ".join(correction.CORRECTABLE_FIELDS)
+                                + (f" (not {', '.join(unknown)}; use supersede to change what was decided)"
+                                   if unknown else ""))
+        with self._lock:
+            before = self._begin("correct", actor, decision_id)
+            current = self._require(before[0], decision_id)
+            self._policy.check_scope("correct", actor, current.scope)
+            if expected_revision is not None and current.revision != expected_revision:
+                raise RevisionConflict(
+                    f"Decision {current.short_id} changed since revision {expected_revision} (now {current.revision}); "
+                    "re-read and retry")
+            self._require_status("correct", current, {"accepted"})
+            changed = {key: value for key, value in fields.items() if getattr(current, key) != value}
+            if not changed:
+                raise InvalidAction("The corrected text is identical to the current text; nothing to correct")
+            self._refuse_self_approval(current, actor)
+            now = self._clock()
+            try:
+                retexted = Decision.model_validate({**current.model_dump(mode="python"), **changed})
+            except ValidationError as error:
+                raise InvalidAction(describe_validation_error(error)) from None
+            signoff = {"by": actor.label(), "name": actor.name, "at": now, "note": f"corrected: {reason.strip()}",
+                       "content_hash": retexted.text_digest()}
+            update: dict[str, Any] = {**changed, "approvals": [signoff]}
+            if self._policy.required_approvals > 1:
+                update.update(status="proposed", decided_by=None, decided_at=None, approval=None)
+            elif current.approval is None or current.approval.mode != "human":
+                update.update(decided_by=actor.label(), decided_at=now, approval={"mode": "human"})
+            try:
+                revised = self._revise(current, now, **update)
+            except ValidationError as error:
+                raise InvalidAction(describe_validation_error(error)) from None
+            note = correction.binding_note(reason, list(changed), current.text_digest(), revised.text_digest())
+            result = self._apply("correct", actor, now, before=before, put_decisions=[revised], note=note)
+            if revised.status == "proposed":
+                result.warnings.append(ValidationIssue(
+                    "awaiting_approvals", "warning",
+                    f"1 of {self._policy.required_approvals} approvals recorded for the corrected text; the decision "
+                    "is proposed again until the others approve it (decigraph approve)", (revised.id,)))
             return result
 
     def implement(self, decision_id: str, *, actor: Actor, commits: Iterable[str] = (),

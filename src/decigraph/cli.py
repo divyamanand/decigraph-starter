@@ -364,6 +364,22 @@ def cmd_amend(args: argparse.Namespace) -> None:
     report_result(args, result, "Amended.", extra=extra, extra_lines=extra_lines)
 
 
+def cmd_correct(args: argparse.Namespace) -> None:
+    service = open_service(args)
+    actor = current_actor(service.repository_root, agent_id=args.as_agent)
+    names, values = list(args.field or []), list(args.value or [])
+    if len(names) != len(values):
+        raise CliError("Give one --value for every --field (for example: --field summary --value 'the fixed text')")
+    fields = dict(zip(names, values))
+    for name in ("title", "summary", "rationale", "context"):
+        if getattr(args, name) is not None:
+            fields[name] = getattr(args, name)
+    if not fields:
+        raise CliError("Nothing to correct: pass --field NAME --value TEXT (NAME is title, summary, rationale or context)")
+    result = service.correct(args.id, actor=actor, reason=args.reason, expected_revision=args.expected_revision, **fields)
+    report_result(args, result, "Corrected.")
+
+
 def cmd_log(args: argparse.Namespace) -> None:
     service = open_service(args)
     events = service.history(args.id) if args.id else service.journal.list_all()
@@ -777,6 +793,16 @@ def build_parser() -> argparse.ArgumentParser:
     sub.add_argument("--add-path", action="append", metavar="PATH",
                      help="add to the scope paths instead of replacing them (--path replaces)")
     sub.add_argument("--note", "-m")
+    expected_revision_flag(sub)
+
+    sub = add("correct", cmd_correct, "Fix a typo or wording in an accepted decision (approvers only; journaled; approvals re-collected)")
+    sub.add_argument("id")
+    sub.add_argument("--field", action="append", choices=("title", "summary", "rationale", "context"),
+                     help="the text field to correct (repeat with a matching --value)")
+    sub.add_argument("--value", action="append", help="the corrected text for the --field before it")
+    for name in ("title", "summary", "rationale", "context"):
+        sub.add_argument(f"--{name}", help=f"corrected {name} (shortcut for --field {name} --value ...)")
+    sub.add_argument("--reason", "-m", required=True, help="why the text changes (recorded in the journal)")
     expected_revision_flag(sub)
 
     sub = add("comment", cmd_comment, "Add a remark to a decision's history")
