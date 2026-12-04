@@ -464,7 +464,8 @@ class DecisionService:
         """Other accepted/proposed decisions sharing this decision's scope, and likely duplicates of its title."""
         decisions, _ = self._load()
         return overlap.find_overlaps(decisions, decision.scope.paths, decision.title,
-                                     components=decision.scope.components, exclude_id=decision.id)
+                                     components=decision.scope.components, exclude_id=decision.id,
+                                     new=decision, limit=overlap.MAX_OVERLAPS)
 
     def policy(self) -> DecisionPolicy:
         return DecisionPolicy.load(self.base_dir)

@@ -25,6 +25,17 @@ same-slot  both titles read "<choice verb> X for Y" (use, adopt, choose, select,
            introduce), the purposes Y are alike (Jaccard >= 2/3) and the choices X share no word:
            "Use PostgreSQL for orders" against "Use MongoDB for orders".
 
+contradiction  see ``decigraph.contradiction``: negation/polarity, antonym pairs (sync/async, enable/disable,
+           keep/replace ...), different members of one technology category, near-duplicate wording. Recall on
+           the author-written paraphrase fixture in tests/test_contradiction_fixture.py is 12 of 13 with 1 false
+           positive in 432 unrelated pairs; the fixture was written by the same author as the lexicon, so expect
+           lower recall in the wild. What is still missed is listed in the contradiction module docstring.
+
+``superseded_repeat`` (warning): a new decision repeats the title of a SUPERSEDED decision.
+``triage_required`` (error): with ``required_triage: true`` in config.yaml every ``candidate_conflict`` becomes
+    this error until the pair is linked (conflicts_with, supersedes, depends_on, or related_to with a note).
+    Turning required_triage off is a policy weakening.
+
 Already linked pairs (conflicts_with or supersedes, either direction) are skipped: the graph already
 knows. Pairs are reported once, from the newer decision.
 
@@ -53,11 +64,13 @@ import re
 from dataclasses import dataclass
 from typing import Callable, Iterable
 
-from decigraph import overlap
+from decigraph import contradiction, overlap
 from decigraph.schema import Decision
 
 CONFLICT_CODE = "candidate_conflict"
 DUPLICATE_CODE = "duplicate_decision"
+TRIAGE_CODE = "triage_required"
+SUPERSEDED_CODE = "superseded_repeat"
 
 _WORD = re.compile(r"[a-z0-9]+")
 _SENTENCE_END = re.compile(r"[.;!?\n]+")
@@ -157,6 +170,7 @@ def heuristic_checker(to_check: list[Decision], accepted: list[Decision],
                 reasons.append("its text uses replacement or negation language about " + ", ".join(sorted(hits)))
             if _same_slot(new.title, other.title):
                 reasons.append("both choose something for the same purpose, but different things")
+            reasons.extend(contradiction.contradiction_reasons(new, other))
             if not reasons:
                 continue
             seen.add(key)
@@ -193,6 +207,7 @@ def review_findings(policy, before, after) -> list[CandidateFinding]:
     checker = CHECKERS.get(getattr(policy, "candidate_check", "heuristic"))
     if checker is None or checker is _off_checker:
         return []
+    triage = bool(getattr(policy, "required_triage", False))
     to_check = [item for item in after.decisions.values()
                 if item.status in overlap.LIVE_STATUSES
                 and (item.id not in before.decisions
@@ -201,8 +216,44 @@ def review_findings(policy, before, after) -> list[CandidateFinding]:
         return []
     accepted = [item for item in after.decisions.values() if item.status == "accepted"]
     linked = {_pair_of(edge) for edge in after.edges.values()
-              if edge.relation.value in ("conflicts_with", "supersedes")}
-    return checker(to_check, accepted, linked)
+              if edge.relation.value in ("conflicts_with", "supersedes", "related_to", "depends_on")}
+    found = checker(to_check, accepted, linked)
+    if triage:
+        found = [_as_triage(item) for item in found]
+    if checker is heuristic_checker:
+        found += superseded_findings(to_check, list(after.decisions.values()), linked)
+    return found
+
+
+def _as_triage(item: CandidateFinding) -> CandidateFinding:
+    """Under required_triage an unresolved candidate conflict is an error until the pair is linked."""
+    if item.code != CONFLICT_CODE:
+        return item
+    return CandidateFinding(
+        TRIAGE_CODE, "error",
+        "required_triage is on and this pair is not triaged: " + item.message
+        + " Resolve it with a link (conflicts_with, supersedes, or `decigraph link A related_to B -m \"independent: why\"`).",
+        item.decision_ids)
+
+
+def superseded_findings(to_check: list[Decision], everything: list[Decision],
+                        linked: set[frozenset[str]]) -> list[CandidateFinding]:
+    """New decisions whose title repeats a SUPERSEDED decision: someone already replaced that choice."""
+    findings = []
+    old = [item for item in everything if item.status == "superseded"]
+    for new in sorted(to_check, key=lambda item: (item.created_at, item.id)):
+        tokens = contradiction.title_stems(new.title)
+        for earlier in old:
+            if earlier.id == new.id or frozenset((new.id, earlier.id)) in linked:
+                continue
+            score = overlap.jaccard(tokens, contradiction.title_stems(earlier.title))
+            if score >= overlap.NEAR_DUPLICATE_THRESHOLD or (tokens and tokens == contradiction.title_stems(earlier.title)):
+                findings.append(CandidateFinding(
+                    SUPERSEDED_CODE, "warning",
+                    f"'{new.title}' repeats superseded decision '{earlier.title}' ({earlier.short_id}). That choice "
+                    "was already replaced; check `decigraph show` for why before bringing it back, or link them.",
+                    (new.id, earlier.id)))
+    return findings
 
 
 def _pair_of(edge) -> frozenset[str]:

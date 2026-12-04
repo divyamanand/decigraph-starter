@@ -87,6 +87,10 @@ class DecisionPolicy(StrictModel):
     verify_approvals: StrictBool = False
     # Candidate-conflict check run by `decigraph review` (see candidates.py): the built-in heuristic, or off.
     candidate_check: Literal["heuristic", "off"] = "heuristic"
+    # `decigraph review` fails (error triage_required) when a new or newly accepted decision has an unresolved
+    # candidate conflict with an accepted one: link the pair (conflicts_with, supersedes, depends_on, related_to
+    # with a note such as "independent: ...") to resolve it.
+    required_triage: StrictBool = False
     # Seconds a writer waits for the repository write lock (DECIGRAPH_LOCK_TIMEOUT overrides it).
     lock_timeout_seconds: Annotated[float, Field(gt=0, le=3600)] = 60.0
     identities: dict[StrictStr, StrictStr] = Field(default_factory=dict)
@@ -167,6 +171,8 @@ class DecisionPolicy(StrictModel):
             found.append("allow_agent_accept turned on")
         if self.verify_approvals and not new.verify_approvals:
             found.append("verify_approvals turned off")
+        if self.required_triage and not new.required_triage:
+            found.append("required_triage turned off")
         if self.candidate_check != "off" and new.candidate_check == "off":
             found.append("candidate_check turned off")
         new_rules = {scope_paths.normalize(rule.path): rule for rule in new.path_approvers}
