@@ -9,6 +9,8 @@ import yaml
 
 
 _FRONTMATTER = "---"
+# libyaml when installed (about ten times faster, same results for safe documents), else pure Python.
+_YAML_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
 
 
 def render_markdown(decision: Decision) -> str:
@@ -89,7 +91,7 @@ def parse_markdown(content: str) -> Decision:
     if f"\n{_FRONTMATTER}\n" not in remainder:
         raise ValueError("missing YAML frontmatter closing delimiter")
     yaml_text, _body = remainder.split(f"\n{_FRONTMATTER}\n", 1)
-    payload = yaml.safe_load(yaml_text)
+    payload = yaml.load(yaml_text, Loader=_YAML_LOADER)
     if not isinstance(payload, dict):
         raise ValueError("YAML frontmatter must contain a mapping")
     if is_newer_schema(payload.get("schema_version")):

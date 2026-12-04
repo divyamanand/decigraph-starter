@@ -30,4 +30,5 @@ decigraph = ["assets/*"]
 [tool.pytest.ini_options]
 pythonpath = ["src"]
 testpaths = ["tests"]
-addopts = "-ra"
+addopts = "-ra -m 'not scale'"
+markers = ["scale: 5,000-decision benchmark (slow); run with: pytest -m scale"]

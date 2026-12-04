@@ -30,7 +30,7 @@ def graph_payload(service: DecisionService) -> dict[str, Any]:
                 by_decision[identifier].append(event)
     report = service.validate(check_files=True)
     # Overlapping scope is normal (several decisions govern one file); only real conflicts are shown.
-    findings = [item for item in MergeAnalyzer().analyze(decisions, edges).findings
+    findings = [item for item in MergeAnalyzer().analyze(decisions, edges, overlaps=False).findings
                 if item.code == "accepted_decisions_conflict"]
     names = service.known_names(events)
     nodes = []

@@ -405,7 +405,7 @@ def cmd_validate(args: argparse.Namespace) -> None:
     service = open_service(args)
     report = service.validate(check_files=True)
     from decigraph.graph.merge import MergeAnalyzer
-    findings = MergeAnalyzer().analyze(*service._load()).findings
+    findings = MergeAnalyzer().analyze(*service._load(), overlaps=bool(args.overlaps)).findings
     conflicts = [item for item in findings if item.code == "accepted_decisions_conflict"]
     overlaps = [item for item in findings if item.code == "accepted_scope_overlap"]
     shown = [*report.issues, *conflicts, *(overlaps if args.overlaps else [])]
@@ -472,7 +472,7 @@ def cmd_status(args: argparse.Namespace) -> None:
     unconfirmed = [decision for decision in decisions if serialize.brief(decision)["needs_human_confirmation"]]
     report = service.validate(check_files=True)
     from decigraph.graph.merge import MergeAnalyzer
-    conflicts = [item for item in MergeAnalyzer().analyze(decisions, edges).findings
+    conflicts = [item for item in MergeAnalyzer().analyze(decisions, edges, overlaps=False).findings
                  if item.code == "accepted_decisions_conflict"]
     problems = [*[item for item in report.issues if item.code != "unconfirmed_agent_decision"], *conflicts]
     groups = group_by_author(proposed)
