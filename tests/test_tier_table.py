@@ -18,7 +18,7 @@ EMITTED_LEVEL = {
     "approval_unverified": "error", "actor_commit_mismatch": "error", "commit_unsigned": "error", "signer_mismatch": "error",
     "conflict_link_removed": "warning", "policy_changed": "warning", "legacy_event_added": "warning",
     "actor_unchecked": "warning", "event_timestamp_skew": "warning",
-    "chain_forked": "info", "policy_strengthened": "info", "policy_change_approved": "info",
+    "chain_forked": "info", "event_recorded_earlier": "info", "conflict_link_unlinked": "info", "quorum_unreachable": "warning", "policy_strengthened": "info", "policy_change_approved": "info",
     "unconfirmed_agent_decision": "warning", "schema_migrated": "info",
 }
 

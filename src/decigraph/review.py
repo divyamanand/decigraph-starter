@@ -10,7 +10,7 @@ import json
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from decigraph import authorship, candidates, gitio, index_cache, layout, verify
+from decigraph import authorship, candidates, correction, gitio, index_cache, layout, verify
 from decigraph.integrity import content_hash
 from decigraph.diagnose import unreadable_reason
 from decigraph import paths as scope_paths
@@ -39,7 +39,7 @@ TAMPER_CODE_DOCS = {
     "policy_changed": "The policy file changed in a way that is not a clear weakening; a person should read the diff.",
     "legacy_event_added": "A journal event without hash-chain fields was added, bypassing the chain.",
     "actor_unchecked": "A recorded actor could not be checked against the policy or the platform.",
-    "event_timestamp_skew": "A journal event is dated outside the dates of the commit that added it (backdated or post-dated).",
+    "event_timestamp_skew": "A journal event is dated after the commit that added it, or before its chain predecessor or the base commit (backdated or post-dated).",
 }
 TAMPER_WARNING_CODES = frozenset(TAMPER_CODE_DOCS)
 MARKER = "<!-- decigraph-review -->"
@@ -388,7 +388,7 @@ def _policy_findings(root: Path, base_commit: str, head: str | None, directory: 
     return base_policy, findings
 
 
-_CHECKED_ACTIONS = ("accept", "approve", "reject", "deprecate", "confirm", "supersede", "relink")
+_CHECKED_ACTIONS = ("accept", "approve", "reject", "deprecate", "confirm", "supersede", "relink", "correct")
 # A relink (decigraph repair) decides between versions the branches wrote, so it is judged as the action that
 # produced the kept status.
 _RELINK_AS = {"accepted": "accept", "rejected": "reject", "deprecated": "deprecate"}
@@ -604,7 +604,8 @@ def _flag_removed_conflicts(report: ReviewReport, before: State, after: State, p
 
     Removing one is an error when either end is accepted (at head or at base), unless a journaled `unlink`
     event for that very edge was written by an actor the BASE policy lets remove conflict links; then it stays
-    a warning (a person should confirm the decisions no longer conflict).
+    a warning (a person should confirm the decisions no longer conflict), or info `conflict_link_unlinked` when the
+    unlink states a reason and neither decision's text changed.
     """
     for edge in report.edges_removed:
         if edge.relation.value != "conflicts_with":
@@ -617,20 +618,33 @@ def _flag_removed_conflicts(report: ReviewReport, before: State, after: State, p
         if not (accepted_head or any(accepted_base)):
             continue
         names = " and ".join(f"'{report.titles.get(i, i)}'" for i in ends)
-        permitted = False
+        permitted = reasoned = False
         for event in new_events:
             if event.action != "unlink" or edge.edge_id not in event.edge_ids:
                 continue
             try:
                 policy.check("unlink_conflict", event.actor)
+                for i in ends:
+                    decision = after.decisions.get(i) or before.decisions.get(i)
+                    if decision is not None:
+                        policy.check_scope("unlink_conflict", event.actor, decision.scope)
                 permitted = True
+                reasoned = reasoned or bool(event.note.strip())
             except PolicyViolation:
                 pass
         if permitted:
-            if accepted_head or all(accepted_base):
+            unchanged = all(before.decisions.get(i) is not None and after.decisions.get(i) is not None
+                            and before.decisions[i].text_digest() == after.decisions[i].text_digest() for i in ends)
+            if reasoned and unchanged:
+                report.findings.append(Finding(
+                    "conflict_link_unlinked", "info",
+                    f"The conflict link between {names} was removed by a journaled unlink with a stated reason by a "
+                    "person the base policy allows, and neither decision's text changed.", _pair_key(ends)))
+            elif accepted_head or all(accepted_base):
                 report.findings.append(Finding(
                     "conflict_link_removed", "warning",
-                    f"The conflict link between {names} was removed. Confirm they no longer conflict, "
+                    f"The conflict link between {names} was removed. Confirm they no longer conflict "
+                    "(unlink with --reason and leave both decisions' text unchanged to make this informational), "
                     "or supersede or deprecate one of them.", _pair_key(ends)))
             continue
         report.findings.append(Finding(
@@ -687,14 +701,26 @@ _EFFECT_ACTIONS = {"deprecate": ("deprecate",), "supersede": ("supersede",), "re
 _IGNORED_FIELDS = frozenset({"revision", "updated_at", "schema_version"})
 
 
-def _effects(previous: Decision, current: Decision) -> tuple[set[str], list[str]]:
-    """What a change to an accepted decision amounts to: (effects the service has an action for, forbidden changes)."""
+# What a valid `correct` event explains besides the corrected text: approvals are re-collected (and the decision
+# may be proposed again until they are).
+_CORRECTION_SIDE_EFFECTS = frozenset({"approvals", "approval", "decided_by", "decided_at", "status"})
+
+
+def _effects(previous: Decision, current: Decision, corrected: bool = False) -> tuple[set[str], list[str]]:
+    """What a change to an accepted decision amounts to: (effects the service has an action for, forbidden changes).
+
+    "corrected" says a journaled `correct` event by a permitted person explains the change of the title, summary,
+    rationale and context (and the approvals that go with it).
+    """
     effects: set[str] = set()
     forbidden: list[str] = []
     old, new = previous.model_dump(mode="json"), current.model_dump(mode="json")
     text_old = previous.text_fields()
     for key in sorted(old):
         if key in _IGNORED_FIELDS or old[key] == new[key]:
+            continue
+        if corrected and (key in correction.CORRECTABLE_FIELDS
+                          or (key in _CORRECTION_SIDE_EFFECTS and (key != "status" or new[key] in ("proposed", "accepted")))):
             continue
         if key in text_old:
             forbidden.append(f"its {key} (text of an accepted decision cannot change; supersede it)")
@@ -726,6 +752,29 @@ def _effects(previous: Decision, current: Decision) -> tuple[set[str], list[str]
     return effects, forbidden
 
 
+def _valid_correction(policy: DecisionPolicy, previous: Decision, current: Decision,
+                      mine: list[JournalEvent]) -> bool:
+    """Do journaled `correct` events by permitted people lead from the base's text to the head's text, exactly?
+
+    Each event's note binds (old digest, new digest) of the whole decision text; the events, oldest first, must chain
+    from the base's digest to the head's, and only the correctable fields may differ.
+    """
+    if any(previous.text_fields()[key] != current.text_fields()[key] for key in ("alternatives", "consequences")):
+        return False
+    digest, target, applied = previous.text_digest(), current.text_digest(), False
+    for event in sorted((e for e in mine if e.action == "correct"), key=lambda e: (e.timestamp, e.event_id)):
+        bound = correction.parse_binding(event.note)
+        if bound is None or bound[1] != digest:
+            continue
+        try:
+            policy.check("correct", event.actor)
+            policy.check_paths("correct", event.actor, [*previous.scope.paths, *current.scope.paths])
+        except PolicyViolation:
+            continue
+        digest, applied = bound[2], True
+    return applied and digest == target
+
+
 def _accepted_content_findings(policy: DecisionPolicy, before: State, after: State,
                                new_events: list[JournalEvent], directory: str) -> list[Finding]:
     """X1: every decision accepted at the merge-base is compared by CONTENT with head.
@@ -741,14 +790,14 @@ def _accepted_content_findings(policy: DecisionPolicy, before: State, after: Sta
         if previous.status != "accepted" or current is None or previous == current:
             continue
         path = f"{directory}/decisions/{identifier}.md"
-        effects, forbidden = _effects(previous, current)
+        mine = [event for event in new_events if identifier in event.decision_ids]
+        effects, forbidden = _effects(previous, current, _valid_correction(policy, previous, current, mine))
         if forbidden:
             found.append(Finding(
                 "accepted_content_changed", "error",
                 f"'{previous.title}' was accepted at the base, but this change alters " + "; ".join(forbidden)
                 + ". Accepted decisions are fixed: supersede them instead of editing them, whatever the "
                   "journal says.", (identifier,), path))
-        mine = [event for event in new_events if identifier in event.decision_ids]
         for effect in sorted(effects):
             labels = _EFFECT_ACTIONS[effect]
             ok = False
@@ -838,9 +887,32 @@ def _approval_binding_findings(before: State, after: State, directory: str) -> l
     return found
 
 
+def _quorum_reach_findings(root: Path, base_commit: str, head: str | None, directory: str,
+                           base_policy: DecisionPolicy, after: State) -> list[Finding]:
+    """quorum_unreachable (warning): the rules that will govern after this change cannot gather their approvals.
+
+    Reported as new only when the head's rules introduce the problem; a problem the base already had is folded away.
+    """
+    from decigraph import reachability
+    path = f"{directory}/{CONFIG_FILENAME}"
+    head_policy = _parse_policy(_config_text(root, head, directory)) or base_policy
+    already = set(reachability.policy_problems(base_policy))
+    found = [Finding("quorum_unreachable", "warning", text.partition(": ")[2], path=path, new=text not in already)
+             for text in reachability.policy_problems(head_policy)]
+    base_scopes = {text for _, text in reachability.decision_problems(
+        base_policy, list(after.decisions.values()))}
+    found += [Finding("quorum_unreachable", "warning", text, (decision.id,), new=text not in base_scopes)
+              for decision, text in reachability.decision_problems(head_policy, list(after.decisions.values()))]
+    return found
+
+
 def review(root: str | Path, base: str, head: str | None = None, *, directory: str = ".decisions",
-           platform=None) -> ReviewReport:
-    """Compare the decision graph at "base" with "head" (the working tree when head is None)."""
+           platform=None, local: bool = False) -> ReviewReport:
+    """Compare the decision graph at "base" with "head" (the working tree when head is None).
+
+    "local" marks a preflight on a developer machine: approval checks that need GitHub cannot run and are
+    reported as info (``verification_skipped_local``) instead of failing. CI never sets it.
+    """
     root = Path(root)
     check_ref(base)
     if head is not None:
@@ -886,6 +958,7 @@ def review(root: str | Path, base: str, head: str | None = None, *, directory: s
     policy, policy_findings = _policy_findings(root, base_commit, head, directory, platform)
     report.findings.extend(policy_findings)
     report.findings.extend(_journal_findings(root, base_commit, head, directory))
+    report.findings.extend(_quorum_reach_findings(root, base_commit, head, directory, policy, after))
     for issue in verify.check_chain(before.hashed_events(), new_hashed):
         title = report.titles.get(issue.decision_ids[0], issue.decision_ids[0])
         report.findings.append(Finding(issue.code, issue.level, f"'{title}': {issue.message}", issue.decision_ids))
@@ -903,12 +976,19 @@ def review(root: str | Path, base: str, head: str | None = None, *, directory: s
             f"Every decision record and journal event under {directory}/ was removed. The base has "
             f"{len(before.decisions)} decisions; deleting the folder is not a way to retire them. Deprecate or "
             "supersede decisions instead.", path=directory))
-    if policy.verify_approvals and platform is None:
+    if policy.verify_approvals and platform is None and local:
+        report.findings.append(Finding(
+            "verification_skipped_local", "info",
+            "Local preflight: the base policy sets verify_approvals, so approvals are checked against GitHub "
+            "reviews on the pull request. They were not checked here (no --github-repo, --pr and GITHUB_TOKEN). "
+            "Everything else was checked; CI still verifies approvals and fails when they are missing."))
+    elif policy.verify_approvals and platform is None:
         report.findings.append(Finding(
             "verification_skipped", "error",
             "The base policy sets verify_approvals, but this review was given no GitHub repository, pull request "
             "or token, so approvals were not checked against GitHub. Run it on a pull_request event (the Action "
-            "does) or pass --github-repo, --pr and GITHUB_TOKEN. Approvals are not trusted until they are verified."))
+            "does) or pass --github-repo, --pr and GITHUB_TOKEN; for a local preflight use --local. "
+            "Approvals are not trusted until they are verified."))
     report.findings.extend(authorship.findings_for(
         root, base_commit, head, directory, policy, before.hashed_events(), new_hashed, platform=platform))
     if policy.verify_approvals and platform is not None:

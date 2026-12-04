@@ -32,7 +32,7 @@ from decigraph.service.journal import JournalEvent
 from decigraph.service.policy import DecisionPolicy
 from decigraph.verify import Issue
 
-_APPROVING = ("approve", "accept", "supersede")
+_APPROVING = ("approve", "accept", "supersede", "correct")
 
 
 @dataclass

@@ -15,6 +15,16 @@ change is defined in [docs/semver-policy.md](docs/semver-policy.md).
   signed by that person's key. New `signing_keys` policy setting and `signer_mismatch` error; `Co-authored-by:` trailers
   vouch only for people named in `author_aliases`; a new schema-1.0 event that is the newest of its decision is an error;
   `review --base X` without `--head` also attributes the commits base..HEAD; info `actor_unchecked` is shown in the PR comment.
+- `decigraph correct ID --field summary|title|rationale|context --value ... --reason ...`: a journaled typo and
+  wording fix of an accepted decision by a person who may decide on it; approvals are re-collected. `review`
+  accepts such a text change only when `correct` events by permitted people lead from the base text to the head text.
+- `quorum_unreachable` warning (`doctor`, `validate`, `review`) when the policy can never gather its approvals;
+  plain-text path_approvers refusals that name the rule and the fix; the `validate` summary counts integrity errors.
+- `review --local` (implied off CI without `--github-repo`): `verification_skipped_local` (info) instead of the
+  CI-only `verification_skipped` error. `unlink --reason`: a reasoned unlink of a conflict by a permitted person is
+  info (`conflict_link_unlinked`). A late commit of honest work is info (`event_recorded_earlier`), not
+  `event_timestamp_skew`. `doctor` warns when a merge-queue repository's DeciGraph workflow lacks `merge_group`.
+  New `docs/pm-guide.md`.
 - `decigraph migrate` appends a journaled `migrate` event per rewritten file; `review` reports a pure schema migration
   as info (`schema_migrated`) and a migrate event over changed content as `migrate_not_pure`. MCP `search_decisions`
   returns `total` and `truncated` and accepts `limit` up to 1000.

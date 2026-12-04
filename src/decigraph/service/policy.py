@@ -22,12 +22,12 @@ _EMAIL = re.compile(r"^[^@\s]+@[^@\s]+$")
 _OPEN_TO_ALL = frozenset({"propose", "link", "unlink", "comment", "amend", "implement"})
 # "rescope" is changing the scope or review date of an accepted decision.
 # "unlink_conflict" is removing a conflicts_with link where either decision is accepted.
-_HUMAN_ONLY = frozenset({"approve", "reject", "deprecate", "confirm", "rescope", "unlink_conflict"})
+_HUMAN_ONLY = frozenset({"approve", "reject", "deprecate", "confirm", "rescope", "unlink_conflict", "correct"})
 _AGENT_IF_ALLOWED = frozenset({"accept", "supersede"})
 
 
 # Deciding actions that a path_approvers rule governs.
-_PATH_GOVERNED = frozenset({"accept", "approve", "reject", "deprecate", "supersede", "confirm"})
+_PATH_GOVERNED = frozenset({"accept", "approve", "reject", "deprecate", "supersede", "confirm", "correct", "unlink_conflict"})
 
 
 class PathApprovers(StrictModel):
@@ -396,7 +396,8 @@ class DecisionPolicy(StrictModel):
         if action in _OPEN_TO_ALL:
             return
         verb = {"rescope": "change the scope or review date of",
-                "unlink_conflict": "remove a conflicts_with link on"}.get(action, action)
+                "unlink_conflict": "remove a conflicts_with link on",
+                "correct": "correct the wording of"}.get(action, action)
         if actor.kind == ActorKind.HUMAN.value:
             if not self.is_approver(actor):
                 raise PolicyViolation(
@@ -454,9 +455,19 @@ class DecisionPolicy(StrictModel):
         identifier = (actor.id if actor.kind == ActorKind.HUMAN.value else actor.on_behalf_of or "").lower()
         for label, entries in self.required_lists(scope):
             if identifier not in entries:
+                who = identifier or actor.label()
+                if label == "lead_approvers":
+                    raise PolicyViolation(
+                        f"{who} is not one of the lead_approvers in {CONFIG_FILENAME} (path_approvers are in force), and this decision's scope "
+                        f"cannot be placed under any path (tags only, or a component missing from component_paths), "
+                        f"so only the lead approvers may {action} it. Fix: map the component under component_paths, "
+                        f"scope the decision to a path, or add {who} to lead_approvers in an onboarding pull "
+                        "request that a CODEOWNER approves (docs/pm-guide.md, 'When approvals are stuck')")
                 raise PolicyViolation(
-                    f"{identifier or actor.label()} is not listed under path_approvers for {label} in "
-                    f"{CONFIG_FILENAME}, so cannot {action} a decision whose scope touches it")
+                    f"{who} is not an approver for the path_approvers rule '{label}' in {CONFIG_FILENAME}, so cannot "
+                    f"{action} a decision whose scope touches {label}. Fix: ask one of its approvers to do it, or "
+                    f"add {who} to that rule's approvers in an onboarding pull request that a CODEOWNER approves "
+                    "(docs/pm-guide.md, 'When approvals are stuck')")
 
     def check_paths(self, action: str, actor: Actor, decision_paths: list[str]) -> None:
         """Raise PolicyViolation unless "actor" is listed for every path_approvers rule the paths touch."""

@@ -94,7 +94,7 @@ def test_legitimate_tightening_is_info_only(git_repo):
     write_config(git_repo, "allow_agent_accept: true\nrequired_approvals: 1\napprovers: []\nallow_self_approval: true\n")
     commit(git_repo, "Start")
     git(git_repo, "checkout", "-q", "-b", "feature")
-    write_config(git_repo, "allow_agent_accept: false\nrequired_approvals: 2\napprovers: [asha@example.com]\n"
+    write_config(git_repo, "allow_agent_accept: false\nrequired_approvals: 2\napprovers: [asha@example.com, ben@example.com, cara@example.com]\n"
                            "allow_self_approval: false\nverify_approvals: true\n")
     commit(git_repo)
     report = review.review(git_repo, "main", "HEAD")

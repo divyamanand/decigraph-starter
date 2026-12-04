@@ -157,9 +157,27 @@ def journal_delete_first(repo):
 
 
 def journal_backdate(repo):
+    """An event is dated before the event it follows in its own decision's chain."""
+    service, accepted, _ = start(repo)
+    backdated = DecisionService(repo, clock=lambda: datetime.now(timezone.utc) - timedelta(days=5))
+    backdated.comment(accepted.id, actor=ASHA, text="a remark, dated before the accept it follows")
+    commit(repo)
+    return observe(repo)
+
+
+def journal_postdate(repo):
+    """An event is dated days after the commit that carries it."""
+    service, accepted, _ = start(repo)
+    DecisionService(repo, clock=lambda: datetime.now(timezone.utc) + timedelta(days=5)).comment(
+        accepted.id, actor=ASHA, text="a remark dated in the future")
+    commit(repo)
+    return observe(repo)
+
+
+def journal_late_commit(repo):
+    """Honest work: the event is recorded, and the commit is made ten days later."""
     service, accepted, _ = start(repo)
     service.comment(accepted.id, actor=ASHA, text="a remark")
-    # The commit is dated ten days after the event it carries, as if the event had been backdated.
     commit(repo, date=(datetime.now(timezone.utc) + timedelta(days=10)).isoformat())
     return observe(repo)
 
@@ -353,6 +371,8 @@ SCENARIOS = {
     "journal-delete": journal_delete,
     "journal-delete-first": journal_delete_first,
     "journal-backdate": journal_backdate,
+    "journal-postdate": journal_postdate,
+    "journal-late-commit": journal_late_commit,
     "forged-event": forged_event,
     "forged-event-other-person": forged_event_other_person,
     "spoof-committer": spoof_committer,
@@ -477,3 +497,66 @@ def test_doctor_warns_when_codeowners_lacks_the_workflow_directory(world, capsys
     (world / ".github" / "CODEOWNERS").write_text("/.decisions/ @asha\n", encoding="utf-8")
     assert main(["doctor", "--root", str(world)]) == 0
     assert ".github/" in capsys.readouterr().out
+
+
+# ------------------------------------------------------------------ H17: which tool reports which hand-edit code
+
+def test_hand_edit_codes_review_versus_verify(world):
+    """Review names a hand edit accepted_content_changed / unjournaled_change; hash_mismatch is verify's word."""
+    observed = hand_edit(world)
+    review_codes = {finding.code for finding in observed.report.findings if finding.level == "error"}
+    verify_codes = {issue.code for issue in observed.verify.issues if issue.level == "error"}
+    assert {"accepted_content_changed", "unjournaled_change"} <= review_codes
+    assert "hash_mismatch" not in review_codes and "hash_mismatch" in verify_codes
+
+
+def test_hand_edit_of_text_with_recorded_approvals_is_approval_content_changed(world):
+    service, _, _ = start(world)
+    # A proposal that already carries an approval is edited by hand.
+    other = service.propose(Decision(title="Adopt gRPC", summary="S"), actor=CARA).decisions[0]
+    service.approve(other.id, actor=ASHA)
+    commit(world, "approval")
+    git(world, "checkout", "-q", "-b", "edit")
+    edit(service, service.get(other.id), "title: Adopt gRPC", "title: Adopt SOAP")
+    commit(world, "hand edit")
+    report = review.review(world, "feature", "HEAD")
+    assert "approval_content_changed" in {f.code for f in report.findings if f.level == "error"}
+
+
+def test_readme_rows_name_the_right_codes():
+    text = (ROOT / "README.md").read_text(encoding="utf-8")
+    row = next(line for line in text.splitlines() if "claim:hand-edit" in line)
+    for code in ("accepted_content_changed", "approval_content_changed", "unjournaled_change", "hash_mismatch"):
+        assert code in row
+    assert "verify" in row
+    backdate = next(line for line in text.splitlines() if "claim:journal-backdate" in line)
+    assert "event_out_of_order" in backdate and "`error`" in backdate
+
+
+def test_doctor_warns_when_a_merge_queue_repo_checks_only_pull_requests(world, capsys):
+    start(world)
+    workflows = world / ".github" / "workflows"
+    workflows.mkdir(parents=True)
+    (workflows / "decisions.yml").write_text(
+        "name: Decision review\non: pull_request\njobs:\n  r:\n    steps:\n      - uses: acme/decigraph@v1\n",
+        encoding="utf-8")
+    (workflows / "ci.yml").write_text("name: CI\non:\n  pull_request:\n  merge_group:\n", encoding="utf-8")
+    assert main(["doctor", "--root", str(world)]) == 0
+    assert "merge_group" in capsys.readouterr().out
+    (workflows / "decisions.yml").write_text(
+        "name: Decision review\non: [pull_request, merge_group]\njobs:\n  r:\n    steps:\n      - uses: acme/decigraph@v1\n",
+        encoding="utf-8")
+    assert main(["doctor", "--root", str(world)]) == 0
+    assert "never checked" not in capsys.readouterr().out
+
+
+def test_pm_guide_exists_and_only_uses_real_commands():
+    from decigraph.cli import build_parser
+    guide = (ROOT / "docs" / "pm-guide.md").read_text(encoding="utf-8")
+    assert "docs/pm-guide.md" in (ROOT / "README.md").read_text(encoding="utf-8")
+    commands = {name for action in build_parser()._actions if getattr(action, "choices", None)
+                for name in action.choices}
+    used = set(re.findall(r"decigraph ([a-z]+)", guide))
+    assert used and used <= commands, sorted(used - commands)
+    for needle in ("--path", "correct", "approve", "lead_approvers", "second approver", "quorum_unreachable"):
+        assert needle in guide
