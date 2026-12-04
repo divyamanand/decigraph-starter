@@ -114,13 +114,16 @@ def test_edit_on_top_of_a_legitimate_amend_is_a_mismatch(project):
     assert [f.level for f in finding(report, "hash_mismatch")] == ["error"]
 
 
-def test_legacy_event_without_hash_is_skipped(project):
+def test_new_legacy_event_cannot_hide_a_hand_edit(project):
+    # X5: review judges the newest hashed event of the whole merged tree, as verify does. A new hash-less (legacy)
+    # event no longer makes a hand edit invisible.
     repo, service, pg, *_ = project
     edit(service, pg, "title: Use PostgreSQL", "title: Use MySQL")
     write_event(repo, pg.id, after_hash=None, schema="1.0", chain=False)
     commit(repo)
     report = review.review(repo, "main", "HEAD")
-    assert not finding(report, "hash_mismatch") and not finding(report, "unjournaled_change")
+    assert [f.level for f in finding(report, "hash_mismatch")] == ["error"] and not finding(report, "unjournaled_change")
+    assert review.verify_worktree(repo).errors
 
 
 def test_legitimate_changes_have_no_hash_findings(project):

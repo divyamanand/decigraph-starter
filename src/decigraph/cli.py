@@ -444,6 +444,31 @@ def cmd_verify(args: argparse.Namespace) -> None:
         raise SystemExit(1)
 
 
+def cmd_repair(args: argparse.Namespace) -> None:
+    from decigraph import repair as repair_module
+    from decigraph.service.policy import DecisionPolicy
+    root = find_root(args.root)
+    if not (root / DIRECTORY).is_dir():
+        raise CliError(f"No decisions in {root} yet. Run: decigraph init")
+    items = repair_module.plan(root, DIRECTORY)
+    data: dict[str, Any] = {"items": [{"decision_id": i.decision_id, "title": i.title, "action": i.action,
+                                       "reason": i.reason, "kept_status": i.kept_status} for i in items],
+                            "dry_run": bool(args.dry_run)}
+    refused = [item for item in items if item.action == "refuse"]
+    if not items:
+        emit(args, data, "Nothing to repair: every decision file matches its newest journal event.")
+        return
+    lines = [repair_module.describe(item) for item in items]
+    if not args.dry_run:
+        actor = current_actor(root, agent_id=args.as_agent)
+        written = repair_module.apply(root, items, actor, DecisionPolicy.load(root / DIRECTORY), DIRECTORY)
+        data["events"] = [event.event_id for event in written]
+        lines.append(f"Recorded {len(written)} relink event(s). Review the result, then commit .decisions/journal.")
+    emit(args, data, "\n".join(lines))
+    if refused and not args.dry_run:
+        raise CliError("; ".join(f"'{item.title}': {item.reason}" for item in refused))
+
+
 GROUP_CAP = 10
 
 
@@ -740,6 +765,9 @@ def build_parser() -> argparse.ArgumentParser:
     sub.add_argument("--overlaps", action="store_true", help="also list accepted decisions with overlapping scope")
 
     add("verify", cmd_verify, "Check every decision against the journal's hashes and chains (whole history)")
+
+    sub = add("repair", cmd_repair, "Re-link decisions whose journal chain forked after a merge (records a journaled relink)")
+    sub.add_argument("--dry-run", action="store_true", help="show what would be re-linked; write nothing")
 
     add("doctor", cmd_doctor, "Show which protections are on (informational; always exits 0)")
 

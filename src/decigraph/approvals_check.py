@@ -64,7 +64,9 @@ def claims_from_events(events: Iterable[JournalEvent], decisions: dict) -> list[
     seen: set[tuple[str, str]] = set()
     claims = []
     for event in events:
-        if event.action not in SIGN_OFF_ACTIONS or event.actor.kind != "human":
+        relinked_to_accepted = event.action == "relink" and any(
+            change.kind == "decision" and change.after_status == "accepted" for change in event.changes)
+        if (event.action not in SIGN_OFF_ACTIONS and not relinked_to_accepted) or event.actor.kind != "human":
             continue
         for decision_id in event.decision_ids[:1]:
             if (decision_id, event.actor.id) in seen:

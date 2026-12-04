@@ -22,9 +22,9 @@ def test_tamper_fails_on_each_tampering_warning(code):
     assert report(Finding(code, "warning", "x")).failed("tamper")
 
 
-def test_tamper_fails_on_errors_but_not_on_plain_conflicts():
+def test_tamper_fails_on_errors_and_on_new_conflicts():
     assert report(Finding("hash_mismatch", "error", "x")).failed("tamper")
-    assert not report(Finding("accepted_decisions_conflict", "conflict", "x")).failed("tamper")
+    assert report(Finding("accepted_decisions_conflict", "conflict", "x")).failed("tamper")   # X4
 
 
 def test_tamper_ignores_agent_unconfirmed_and_other_warnings():

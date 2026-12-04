@@ -1,0 +1,147 @@
+"""X5: forked chains are info; `decigraph repair` re-links them; review and verify agree on merged trees."""
+import json
+import subprocess
+from datetime import datetime, timezone
+
+import pytest
+from decigraph import Decision, DecisionService, Scope, review
+from decigraph.cli import main
+from decigraph.service import Actor
+from conftest import git
+from forge import hash_of, write_event
+
+ASHA = Actor.human("asha@example.com", name="Asha Rao")
+BEN = Actor.human("ben@example.com", name="Ben Okoro")
+BEN_GIT = ("Ben Okoro", "ben@example.com")
+
+
+def commit(repo, message, author=None):
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "--allow-empty", "-m", message, author=author)
+
+
+def codes(report, *wanted):
+    return sorted((f.code, f.level) for f in report.findings if f.code in wanted)
+
+
+GRAPH = ("hash_mismatch", "chain_broken", "chain_forked", "relink_unjustified", "unjournaled_change",
+         "policy_violation", "event_out_of_order")
+
+
+def merged_after_accept_vs_reject(repo, keep):
+    """main has Asha's accept; the PR branch has Ben's (newer) reject; merge main into the PR and keep a side.
+
+    keep="reject" keeps the PR branch's file (the newest event wins: consistent); keep="accept" keeps main's
+    file (the older event: the merged file matches no newest event).
+    """
+    (repo / ".decisions").mkdir(exist_ok=True)
+    (repo / ".decisions" / ".gitignore").write_text("graph/index/\n.lock\n", encoding="utf-8")
+    pg = DecisionService(repo).propose(Decision(title="Use PostgreSQL", summary="S", scope=Scope(paths=["src/db"])),
+                                       actor=ASHA).decisions[0]
+    commit(repo, "base")
+    git(repo, "checkout", "-q", "-b", "side")
+    DecisionService(repo).accept(pg.id, actor=ASHA)
+    commit(repo, "accept")
+    git(repo, "checkout", "-q", "main")
+    git(repo, "merge", "-q", "--ff-only", "side")
+    git(repo, "checkout", "-q", "-b", "pr", "HEAD~1")
+    DecisionService(repo).reject(pg.id, actor=BEN, reason="no")
+    commit(repo, "reject", author=BEN_GIT)
+    merge = subprocess.run(["git", "-C", str(repo), "merge", "main", "-m", "merge main"], capture_output=True, text=True)
+    assert merge.returncode != 0, "the two decisions must conflict in git"
+    git(repo, "checkout", "--ours" if keep == "reject" else "--theirs", f".decisions/decisions/{pg.id}.md")
+    commit(repo, "resolve")
+    return pg
+
+
+def verify_codes(repo):
+    return sorted((i.code, i.level) for i in review.verify_worktree(repo).issues if i.code in GRAPH)
+
+
+def test_chain_forked_is_info_in_review_and_verify(git_repo):
+    merged_after_accept_vs_reject(git_repo, "reject")
+    assert verify_codes(git_repo) == [("chain_forked", "info")]
+    report = review.review(git_repo, "main", "HEAD")
+    assert codes(report, *GRAPH) == [("chain_forked", "info")]
+    for tier in ("errors", "conflicts", "warnings", "tamper"):
+        assert not report.failed(tier)
+
+
+def test_review_and_verify_agree_when_the_merge_kept_the_older_side(git_repo):
+    merged_after_accept_vs_reject(git_repo, "accept")
+    assert ("hash_mismatch", "error") in verify_codes(git_repo)
+    report = review.review(git_repo, "main", "HEAD")
+    assert ("hash_mismatch", "error") in codes(report, *GRAPH)       # review used to pass this silently
+    assert report.failed("errors")
+
+
+def test_repair_relinks_and_both_checks_pass(git_repo, monkeypatch, capsys):
+    pg = merged_after_accept_vs_reject(git_repo, "accept")
+    monkeypatch.chdir(git_repo)
+    assert main(["repair", "--dry-run"]) == 0
+    assert "relink" in capsys.readouterr().out.lower()
+    assert ("hash_mismatch", "error") in verify_codes(git_repo)                  # dry run changed nothing
+    assert main(["repair"]) == 0
+    assert verify_codes(git_repo) == [("chain_forked", "info")]
+    commit(git_repo, "repair")
+    report = review.review(git_repo, "main", "HEAD")
+    assert [c for c in codes(report, *GRAPH) if c[1] == "error"] == []
+    assert not report.failed("errors")
+    text = (git_repo / ".decisions" / "decisions" / f"{pg.id}.md").read_text(encoding="utf-8")
+    assert "status: accepted" in text                                              # the kept side stays
+    assert main(["repair"]) == 0 and "nothing to repair" in capsys.readouterr().out.lower()
+
+
+def test_repair_refuses_a_hand_edited_file(git_repo, monkeypatch, capsys):
+    pg = merged_after_accept_vs_reject(git_repo, "reject")
+    path = git_repo / ".decisions" / "decisions" / f"{pg.id}.md"
+    path.write_text(path.read_text(encoding="utf-8").replace("Use PostgreSQL", "Use PostgreSQL always"), encoding="utf-8")
+    monkeypatch.chdir(git_repo)
+    before = sorted(p.name for p in (git_repo / ".decisions" / "journal").iterdir())
+    assert main(["repair"]) == 1
+    assert "matches none" in capsys.readouterr().err
+    assert sorted(p.name for p in (git_repo / ".decisions" / "journal").iterdir()) == before
+
+
+def test_repair_refuses_an_unforked_decision(git_repo, monkeypatch, capsys):
+    (git_repo / ".decisions").mkdir()
+    pg = DecisionService(git_repo).propose(Decision(title="Use PostgreSQL", summary="S"), actor=ASHA).decisions[0]
+    commit(git_repo, "base")
+    path = git_repo / ".decisions" / "decisions" / f"{pg.id}.md"
+    path.write_text(path.read_text(encoding="utf-8").replace("Use PostgreSQL", "Use Mongo"), encoding="utf-8")
+    monkeypatch.chdir(git_repo)
+    assert main(["repair"]) == 1
+    assert "not forked" in capsys.readouterr().err
+
+
+def test_repair_that_decides_between_accept_and_reject_is_for_people_only(git_repo, monkeypatch, capsys):
+    merged_after_accept_vs_reject(git_repo, "accept")
+    monkeypatch.chdir(git_repo)
+    assert main(["repair", "--as-agent", "bot1"]) == 1
+    assert "human" in capsys.readouterr().err.lower()
+    assert ("hash_mismatch", "error") in verify_codes(git_repo)
+
+
+def test_a_hand_written_relink_on_an_unforked_decision_is_an_error(git_repo):
+    (git_repo / ".decisions").mkdir()
+    pg = DecisionService(git_repo).propose(Decision(title="Use PostgreSQL", summary="S"), actor=ASHA).decisions[0]
+    commit(git_repo, "base")
+    git(git_repo, "checkout", "-q", "-b", "feature")
+    path = git_repo / ".decisions" / "decisions" / f"{pg.id}.md"
+    path.write_text(path.read_text(encoding="utf-8").replace("Use PostgreSQL", "Use Mongo"), encoding="utf-8")
+    write_event(git_repo, pg.id, after_hash=hash_of(path), action="relink", actor=ASHA,
+                before_status="proposed", after_status="proposed")
+    commit(git_repo, "bless")
+    report = review.review(git_repo, "main", "HEAD")
+    assert ("relink_unjustified", "error") in codes(report, *GRAPH)
+    assert ("relink_unjustified", "error") in verify_codes(git_repo)
+
+
+def test_a_relink_naming_a_file_no_branch_wrote_is_an_error(git_repo, monkeypatch):
+    pg = merged_after_accept_vs_reject(git_repo, "reject")
+    path = git_repo / ".decisions" / "decisions" / f"{pg.id}.md"
+    path.write_text(path.read_text(encoding="utf-8").replace("Use PostgreSQL", "Use PostgreSQL always"), encoding="utf-8")
+    write_event(git_repo, pg.id, after_hash=hash_of(path), action="relink", actor=ASHA,
+                before_status="rejected", after_status="rejected")
+    commit(git_repo, "forged repair")
+    assert ("relink_unjustified", "error") in codes(review.review(git_repo, "main", "HEAD"), *GRAPH)

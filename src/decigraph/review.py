@@ -28,8 +28,8 @@ FAIL_LEVELS = {
     "errors": ("error",),
     "conflicts": ("error", "conflict"),
     "warnings": ("error", "conflict", "warning"),
-    # Every error, plus only the warnings listed in TAMPER_WARNING_CODES (see below).
-    "tamper": ("error",),
+    # Every error and every new conflict, plus only the warnings listed in TAMPER_CODE_DOCS (see below).
+    "tamper": ("error", "conflict"),
 }
 
 # The one place that defines which warnings `--fail-on tamper` treats as tampering. Anything not listed
@@ -37,9 +37,9 @@ FAIL_LEVELS = {
 TAMPER_CODE_DOCS = {
     "conflict_link_removed": "A conflicts_with link between two accepted decisions was removed, which can make a failure vanish.",
     "policy_changed": "The policy file changed in a way that is not a clear weakening; a person should read the diff.",
-    "chain_forked": "Two journal events follow the same earlier event, so history was branched or rewritten.",
     "legacy_event_added": "A journal event without hash-chain fields was added, bypassing the chain.",
     "actor_unchecked": "A recorded actor could not be checked against the policy or the platform.",
+    "event_timestamp_skew": "A journal event is dated outside the dates of the commit that added it (backdated or post-dated).",
 }
 TAMPER_WARNING_CODES = frozenset(TAMPER_CODE_DOCS)
 MARKER = "<!-- decigraph-review -->"
@@ -279,7 +279,17 @@ def _policy_findings(root: Path, base_commit: str, head: str | None, directory: 
     return base_policy, findings
 
 
-_CHECKED_ACTIONS = ("accept", "approve", "reject", "deprecate", "confirm", "supersede")
+_CHECKED_ACTIONS = ("accept", "approve", "reject", "deprecate", "confirm", "supersede", "relink")
+# A relink (decigraph repair) decides between versions the branches wrote, so it is judged as the action that
+# produced the kept status.
+_RELINK_AS = {"accepted": "accept", "rejected": "reject", "deprecated": "deprecate"}
+
+
+def _effective_action(event: JournalEvent, decision_id: str) -> str | None:
+    if event.action != "relink":
+        return event.action
+    change = verify.decision_change(event, decision_id)
+    return _RELINK_AS.get(change.after_status or "") if change is not None else None
 
 
 def _policy_violations(policy: DecisionPolicy, events: list[JournalEvent], after: State, before: State) -> list[Finding]:
@@ -295,8 +305,11 @@ def _policy_violations(policy: DecisionPolicy, events: list[JournalEvent], after
         if event.action not in _CHECKED_ACTIONS:
             continue
         for decision_id in event.decision_ids:
+            action = _effective_action(event, decision_id)
+            if action is None:
+                continue
             try:
-                policy.check(event.action, event.actor)
+                policy.check(action, event.actor)
             except PolicyViolation as error:
                 add(decision_id, f"{event.action} by {event.actor.display()} is not allowed: {error}")
             decision = after.decisions.get(decision_id)
@@ -375,10 +388,19 @@ def _pair_key(finding_ids: tuple[str, ...]) -> tuple[str, ...]:
 
 
 def _record_findings(identifier: str, decision: Decision, previous: Decision | None,
-                     new_events: list[verify.HashedEvent], current_hash: str | None, directory: str) -> list[Finding]:
-    """A decision file changed in this review: the newest new event that wrote it must vouch for these exact bytes."""
+                     new_events: list[verify.HashedEvent], current_hash: str | None, directory: str,
+                     all_events: list[verify.HashedEvent] | None = None, changed: bool = True) -> list[Finding]:
+    """A decision file changed (or got new events) in this review: the newest event that wrote it must vouch for it.
+
+    "Newest" is judged over ALL events of the merged tree, exactly as ``verify`` does, so the two always agree:
+    after a merge an older side's file is a hash_mismatch in both, until ``decigraph repair`` re-links it.
+    """
     path = f"{directory}/decisions/{identifier}.md"
     status = verify.check_record(new_events, identifier, current_hash)
+    if all_events is not None and status != "unjournaled":
+        status = verify.check_record(all_events, identifier, current_hash)
+    if status == "unjournaled" and not changed:
+        return []
     if status == "unjournaled":
         strict = decision.status == "accepted" or (previous is not None and previous.status == "accepted")
         return [Finding(
@@ -440,6 +462,10 @@ def review(root: str | Path, base: str, head: str | None = None, *, directory: s
     for issue in verify.check_chain(before.hashed_events(), new_hashed):
         title = report.titles.get(issue.decision_ids[0], issue.decision_ids[0])
         report.findings.append(Finding(issue.code, issue.level, f"'{title}': {issue.message}", issue.decision_ids))
+    report.findings.extend(Finding(issue.code, issue.level,
+                                   f"'{report.titles.get(issue.decision_ids[0], issue.decision_ids[0])}': {issue.message}",
+                                   issue.decision_ids)
+                           for issue in verify.check_relinks(after.hashed_events(), {e.event_id for e in new_events}))
     report.findings.extend(_policy_violations(policy, new_events, after, before))
     report.findings.extend(authorship.findings_for(
         root, base_commit, head, directory, policy, before.hashed_events(), new_hashed))
@@ -460,13 +486,15 @@ def review(root: str | Path, base: str, head: str | None = None, *, directory: s
         else:
             continue
         touched.add(identifier)
+    all_after = after.hashed_events()
     for identifier in sorted(after.decisions):
-        previous_hash = before.decision_hashes.get(identifier)
-        if previous_hash == after.decision_hashes.get(identifier):
+        changed = before.decision_hashes.get(identifier) != after.decision_hashes.get(identifier)
+        has_new_events = any(verify.decision_change(item.event, identifier) is not None for item in new_hashed)
+        if not changed and not has_new_events:
             continue
         report.findings.extend(_record_findings(
             identifier, after.decisions[identifier], before.decisions.get(identifier), new_hashed,
-            after.decision_hashes.get(identifier), directory))
+            after.decision_hashes.get(identifier), directory, all_after, changed))
     for identifier, decision in before.decisions.items():
         if identifier not in after.decisions:
             report.changes.append(DecisionChange(decision, "removed", decision.status, None, "unknown"))

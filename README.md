@@ -196,19 +196,20 @@ jobs:
 
 On each pull request it reviews the merged result and posts one comment, updated in place. The job needs `pull-requests: write` to post the comment; if you turn on `verify_approvals`, the token also needs `pull-requests: read` to read reviews (`write` already includes it).
 
-| It reports | Fails the check |
+| It reports | Fails the check (tiers that fail) |
 |---|---|
-| A new conflict between two accepted decisions | yes (`conflicts` and stricter) |
-| A new graph error: a dependency loop, a dangling link, a record with merge-conflict markers | yes |
-| Tampering errors: `hash_mismatch`, `chain_broken`, `journal_modified`, `journal_deleted`, `unjournaled_change` on an accepted decision, `decision_removed`, `policy_weakened`, `approval_unverified` | yes (every level except `never`) |
-| Tampering warnings: `conflict_link_removed`, `policy_changed`, `chain_forked`, `legacy_event_added`, `actor_unchecked` | yes with `tamper` and `warnings` |
-| A decision accepted by an agent and not confirmed | only with `warnings` |
-| Which accepted decisions govern the files the pull request changes | no |
-| Problems that already exist on the base branch | no |
+| A new conflict between two accepted decisions (`accepted_decisions_conflict`) | `conflicts`, `warnings`, `tamper` |
+| A new graph error: a dependency loop, a dangling link, a record with merge-conflict markers | `errors`, `conflicts`, `warnings`, `tamper` |
+| Tampering errors: `hash_mismatch`, `chain_broken`, `journal_modified`, `journal_deleted`, `unjournaled_change` on an accepted decision, `decision_removed`, `policy_weakened`, `approval_unverified`, `actor_commit_mismatch`, `commit_unsigned` | `errors`, `conflicts`, `warnings`, `tamper` |
+| Tampering warnings: `conflict_link_removed`, `policy_changed`, `legacy_event_added`, `actor_unchecked`, `event_timestamp_skew` | `warnings`, `tamper` |
+| A decision accepted by an agent and not confirmed (`unconfirmed_agent_decision`), a candidate conflict (`candidate_conflict`) | `warnings` |
+| Informational: `chain_forked` (two branches changed one decision; `decigraph repair` re-links it), `policy_strengthened` | none |
+| Which accepted decisions govern the files the pull request changes | none |
+| Problems that already exist on the base branch | none |
 
 Two branches can each be valid and still form a loop once merged; the check runs on the merge result, so it catches that. Inputs: `base`, `fail-on`, `comment`, `python-version`, `github-token`.
 
-`fail-on` values: `never`, `errors`, `conflicts`, `warnings`, and `tamper` (every error plus the tampering warnings listed above, but not ordinary agent-unconfirmed warnings). The **Action defaults to `tamper`**; the **CLI (`decigraph review`) keeps `conflicts`** so existing scripts do not start failing after an upgrade. The tier is defined by one explicit list of finding codes in `src/decigraph/review.py`.
+`fail-on` values: `never`, `errors`, `conflicts`, `warnings`, and `tamper` (every error, every new conflict, and the tampering warnings listed above, but not ordinary agent-unconfirmed warnings). The **Action defaults to `tamper`**; the **CLI (`decigraph review`) keeps `conflicts`** so existing scripts do not start failing after an upgrade. The tier is defined by one explicit list of finding codes in `src/decigraph/review.py`.
 
 ### Making it a real gate
 
