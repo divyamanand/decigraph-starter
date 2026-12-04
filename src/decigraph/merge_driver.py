@@ -1,0 +1,169 @@
+"""``decigraph merge-driver``: a Git merge driver for decision and edge files (H33).
+
+Two branches that make the same link, or record different commits against the same decision, change the same file
+and Git reports add/add or content conflicts that nobody can resolve by hand without losing a record. The driver
+merges those two cases losslessly and leaves every other conflict to Git:
+
+* edge files with the same id (the id is a digest of source, relation and target): the same relationship, so the
+  result keeps the earlier ``created_at``/``created_by`` and joins differing notes;
+* decision files whose two versions differ only in ``implementation`` (and its ``revision``/``updated_at``): the
+  result is the union of the commits and pull requests, the furthest status and both notes. Lists are sorted so the
+  result is the same whichever side is "ours".
+
+Anything else (a title edited on one branch and accepted on the other, say) is a real disagreement: the driver exits
+1 and Git leaves the usual conflict. Installed by ``decigraph init`` and ``decigraph doctor --fix`` (``.gitattributes``
+plus ``git config merge.decigraph.driver``). After such a merge the decision file matches no single journal event, so
+run ``decigraph repair``: it recognises the driver's result (the driver leaves a local note under
+``graph/index/merges/``) and records two ``merge`` journal events, one chained to each branch's event.
+"""
+from __future__ import annotations
+
+import json
+import subprocess
+from pathlib import Path
+
+from decigraph.graph.models import Edge
+from decigraph.graph.repository import serialize_edge
+from decigraph.integrity import content_hash
+from decigraph.repositories.markdown import parse_markdown, render_markdown
+from decigraph.schema import Decision
+
+DRIVER_NAME = "decigraph"
+DRIVER_COMMAND = "decigraph merge-driver %O %A %B %P"
+ATTRIBUTE_LINES = ("decisions/dec_*.md merge=decigraph", "graph/edges/edge_*.json merge=decigraph")
+NOTES_DIR = "graph/index/merges"
+_STATUS_RANK = {"not_started": 0, "blocked": 1, "in_progress": 2, "implemented": 3}
+_VOLATILE = {"implementation", "revision", "updated_at"}
+
+
+def _join_notes(a: str, b: str) -> str:
+    a, b = a.strip(), b.strip()
+    if a == b or not b or b in a:
+        return a
+    if not a or a in b:
+        return b
+    return "\n\n".join(sorted((a, b)))
+
+
+def merge_edges(ours: str, theirs: str) -> str | None:
+    """Same relationship on both sides: keep the earliest creation, join the notes. None when they are not the same edge."""
+    try:
+        left, right = Edge.model_validate(json.loads(ours)), Edge.model_validate(json.loads(theirs))
+    except Exception:
+        return None
+    if left.edge_id != right.edge_id:
+        return None
+    first, second = sorted((left, right), key=lambda e: (e.created_at is None, e.created_at and e.created_at.timestamp(),
+                                                         e.created_by or ""))
+    merged = first.model_copy(update={"note": _join_notes(first.note, second.note)})
+    return serialize_edge(merged)
+
+
+def merge_decisions(ours: str, theirs: str) -> str | None:
+    """Union of the implementation records when nothing else differs; None when the sides really disagree."""
+    try:
+        left, right = parse_markdown(ours), parse_markdown(theirs)
+    except Exception:
+        return None
+    if left.id != right.id:
+        return None
+    if left.model_dump(mode="json", exclude=_VOLATILE) != right.model_dump(mode="json", exclude=_VOLATILE):
+        return None
+    a, b = left.implementation, right.implementation
+    status = max((a.status, b.status), key=lambda value: _STATUS_RANK[getattr(value, "value", value)])
+    implementation = {
+        "status": status,
+        "commits": sorted(set(a.commits) | set(b.commits)),
+        "pull_requests": sorted(set(a.pull_requests) | set(b.pull_requests)),
+        "notes": _join_notes(a.notes, b.notes),
+    }
+    base = left.model_dump(mode="python")
+    merged = Decision.model_validate({**base, "implementation": implementation,
+                                      "updated_at": max(left.updated_at, right.updated_at),
+                                      "revision": max(left.revision, right.revision)})
+    text = render_markdown(merged)
+    for side, original in ((left, ours), (right, theirs)):
+        if text == render_markdown(side):                 # one side already holds everything: keep its exact bytes
+            return original
+    bumped = Decision.model_validate({**merged.model_dump(mode="python"), "revision": max(left.revision, right.revision) + 1})
+    return render_markdown(bumped)
+
+
+def merge_text(path: str, ours: str, theirs: str) -> str | None:
+    name = path.replace("\\", "/")
+    if "/graph/edges/" in "/" + name and name.endswith(".json"):
+        return merge_edges(ours, theirs)
+    if name.endswith(".md"):
+        return merge_decisions(ours, theirs)
+    return None
+
+
+def run(base_file: str, ours_file: str, theirs_file: str, path: str, cwd: Path | None = None) -> int:
+    """Git calls this as ``decigraph merge-driver %O %A %B %P``: write the merge into ours_file, exit 0, or exit 1."""
+    ours = Path(ours_file).read_text(encoding="utf-8")
+    theirs = Path(theirs_file).read_text(encoding="utf-8")
+    merged = merge_text(path, ours, theirs)
+    if merged is None:
+        return 1
+    Path(ours_file).write_text(merged, encoding="utf-8", newline="\n")
+    if merged != ours and merged != theirs and Path(path).name.startswith("dec_"):
+        _leave_note(Path(path), content_hash(merged), [content_hash(ours), content_hash(theirs)], cwd)
+    return 0
+
+
+def _leave_note(path: Path, result: str, parents: list[str], cwd: Path | None) -> None:
+    """Local (git-ignored) evidence for ``decigraph repair``: which two file versions this result was merged from."""
+    try:
+        folder = (cwd or Path.cwd()) / path.parent.parent / NOTES_DIR
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / f"{path.stem}.json").write_text(
+            json.dumps({"result": result, "parents": sorted(parents)}, indent=2) + "\n", encoding="utf-8")
+    except OSError:
+        pass
+
+
+def read_note(base_dir: Path, decision_id: str) -> dict | None:
+    try:
+        payload = json.loads((Path(base_dir) / NOTES_DIR / f"{decision_id}.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return payload if isinstance(payload, dict) else None
+
+
+# ------------------------------------------------------------------ installation
+
+def _git_config(root: Path, *args: str) -> subprocess.CompletedProcess:
+    return subprocess.run(["git", "-C", str(root), "config", *args], capture_output=True, text=True)
+
+
+def attributes_missing(attributes: Path) -> list[str]:
+    try:
+        have = {line.strip() for line in attributes.read_text(encoding="utf-8").splitlines()}
+    except OSError:
+        have = set()
+    return [line for line in ATTRIBUTE_LINES if line not in have]
+
+
+def installed(root: Path, directory: str = ".decisions") -> dict:
+    configured = _git_config(root, "--get", f"merge.{DRIVER_NAME}.driver")
+    return {"attributes": not attributes_missing(Path(root) / directory / ".gitattributes"),
+            "git_config": configured.returncode == 0 and "merge-driver" in configured.stdout}
+
+
+def install(root: Path, directory: str = ".decisions", command: str = DRIVER_COMMAND) -> list[str]:
+    """Add the .gitattributes lines and the (local) git config; returns what it changed."""
+    root, done = Path(root), []
+    attributes = root / directory / ".gitattributes"
+    missing = attributes_missing(attributes)
+    if missing:
+        existing = attributes.read_text(encoding="utf-8") if attributes.exists() else ""
+        if existing and not existing.endswith("\n"):
+            existing += "\n"
+        attributes.parent.mkdir(parents=True, exist_ok=True)
+        attributes.write_text(existing + "\n".join(missing) + "\n", encoding="utf-8", newline="\n")
+        done.append(f"added merge rules to {directory}/.gitattributes")
+    if (root / ".git").exists() and not installed(root, directory)["git_config"]:
+        if _git_config(root, f"merge.{DRIVER_NAME}.driver", command).returncode == 0:
+            _git_config(root, f"merge.{DRIVER_NAME}.name", "DeciGraph decision and edge merge")
+            done.append(f"set git config merge.{DRIVER_NAME}.driver (this clone only; other clones run `decigraph doctor --fix`)")
+    return done

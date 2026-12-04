@@ -64,7 +64,9 @@ Who may run it: a **person** (never an agent, and there is no MCP tool for it) w
 | You see | Meaning | What to do |
 |---|---|---|
 | `accepted_content_changed`, `unjournaled_change`, `approval_content_changed` | An accepted decision (or an approved proposal) was edited by hand | Revert the edit; use `correct`, `amend` (proposals) or `supersede` |
-| `hash_mismatch`, `chain_broken` (from `verify`) | A file or journal event does not match the journal | After merging two branches, run `decigraph repair`; otherwise revert |
+| `hash_mismatch`, `chain_broken` (from `verify`) | A file or journal event does not match the journal | After merging two branches, run `decigraph repair` (the Git merge driver, installed by `init` or `decigraph doctor --fix`, merges same-link and implement-record conflicts for you; `repair` then records the merge); otherwise revert |
+| `repository_busy` (CLI exit 75) | Another writer held the lock for the whole wait; nothing was written | Run the same command again |
+| `merge_unjustified` | A `merge` journal event does not match the file versions it claims to combine | Re-run `decigraph repair` after a clean merge; never hand-write `merge` events |
 | `journal_modified`, `journal_deleted` | An existing journal event was changed or removed | Never edit `.decisions/journal/`; add events through commands |
 | `actor_commit_mismatch` | An event names a person who did not author the commit | Commit as yourself; ask an owner to map your alias |
 | `policy_violation` | Someone not allowed (or not listed for that path) decided | Ask a listed approver |
@@ -91,3 +93,7 @@ Run the same check before you push: `decigraph review --base main --head HEAD` (
 Everything that adds approvers goes through a pull request approved by a CODEOWNER: it is how the project keeps its owners honest.
 
 **CODEOWNERS with a team.** If `.github/CODEOWNERS` names `@your-org/decision-owners` (a team) rather than people, the check has to ask GitHub who is in that team, and the default `GITHUB_TOKEN` of a workflow cannot read teams. Without a token that can (a fine-grained token or GitHub App token with read access to organisation members, passed to the Action as `github-token`), the check fails closed with `team_unresolved` and the owner approval is not counted. Either supply that token, or list the people individually in CODEOWNERS for `/.decisions/`. `decigraph doctor` does not test the token.
+
+## Importing many decisions at once
+
+`decigraph import decisions.json` (or a folder of `.json` files) proposes every decision in the file as **proposed**; nobody is approved and nothing is accepted by the import. Each item needs at least `title` and `summary`; `scope`, `context`, `rationale`, `alternatives` and `consequences` are optional. Review of the pull request lists the first 50 changes and then a count, and says once how many proposals wait for a person. Accept them in batches with `decigraph list --status proposed` and `decigraph accept`.

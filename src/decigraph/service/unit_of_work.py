@@ -33,7 +33,9 @@ def _remove_quietly(path: Path) -> None:
 
 
 class UnitOfWork:
-    def __init__(self) -> None:
+    def __init__(self, *, bulk: bool = False) -> None:
+        # bulk: thousands of new files at once. One os.sync() at the end replaces an fsync per file.
+        self._bulk = bulk
         self._writes: dict[Path, str] = {}
         self._deletes: list[Path] = []
         self._committed = False
@@ -64,7 +66,8 @@ class UnitOfWork:
                 with open(temp, "w", encoding="utf-8", newline="\n") as handle:
                     handle.write(content)
                     handle.flush()
-                    os.fsync(handle.fileno())
+                    if not self._bulk:
+                        os.fsync(handle.fileno())
             for target in [*self._writes, *self._deletes]:
                 if target.exists() and target not in backups:
                     backup = _temp_path(target.parent)
@@ -97,3 +100,5 @@ class UnitOfWork:
             raise
         for backup in backups.values():
             _remove_quietly(backup)
+        if self._bulk and hasattr(os, "sync"):
+            os.sync()

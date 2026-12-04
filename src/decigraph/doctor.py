@@ -152,7 +152,10 @@ def inspect(root: Path, verify_approvals: bool, policy=None, decisions=None) -> 
         warnings += signing_warnings
         warnings += policy.config_warnings() + reachability.policy_problems(policy)
         warnings += [text for _, text in reachability.decision_problems(policy, list(decisions or []))]
+    from decigraph import merge_driver
+    driver = merge_driver.installed(Path(root))
     return {
+        "merge_driver": "installed" if all(driver.values()) else "missing",
         "codeowners": "present" if covered else "absent",
         "codeowners_source": owners.source,
         "verify_approvals": verify_approvals,
@@ -175,6 +178,8 @@ def to_text(data: dict) -> str:
         "Recommended fail-on for the Action: tamper (errors plus tampering warnings; the Action default)",
         "This clone is shallow: " + {True: "yes (review needs full history; the Action fetches it)",
                              False: "no", None: "unknown"}[data["shallow_clone"]],
+        "Git merge driver for parallel branches: " + ("installed" if data["merge_driver"] == "installed"
+                                                      else "not installed (run `decigraph doctor --fix`)"),
         f"DeciGraph version: {data['version']}" + (" (editable install: runs from a source checkout)"
                                                     if data["editable_install"] else ""),
     ]
