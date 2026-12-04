@@ -162,6 +162,7 @@ class DecisionService:
         with self._lock:
             before = self._begin("supersede", actor, old_id)
             old = self._require(before[0], old_id)
+            self._policy.check_paths("supersede", actor, old.scope.paths)
             self._require_status("supersede", old, {"accepted"})
             now = self._clock()
             if isinstance(new, Decision):
@@ -173,6 +174,7 @@ class DecisionService:
                     raise PolicyViolation(
                         "This project does not let anyone approve their own proposals: propose the replacement, "
                         "have someone else accept it, then supersede with its ID")
+                self._policy.check_paths("supersede", actor, new.scope.paths)
                 if any(existing.id == new.id for existing in before[0]):
                     raise DecisionAlreadyExists(f"Decision {new.id} already exists")
                 approvals = []
@@ -189,6 +191,7 @@ class DecisionService:
                 written = [replacement]
             else:
                 replacement = self._require(before[0], new)
+                self._policy.check_paths("supersede", actor, replacement.scope.paths)
                 if replacement.id == old.id:
                     raise InvalidAction("A decision cannot supersede itself")
                 self._require_status("supersede with", replacement, {"accepted"})
@@ -678,6 +681,7 @@ class DecisionService:
         with self._lock:
             before = self._begin(action, actor, decision_id)
             current = self._require(before[0], decision_id)
+            self._policy.check_paths(action, actor, current.scope.paths)
             if expected_revision is not None and current.revision != expected_revision:
                 raise RevisionConflict(
                     f"Decision {current.id} revision mismatch; current={current.revision}, expected={expected_revision}")
