@@ -32,6 +32,18 @@ change is defined in [docs/semver-policy.md](docs/semver-policy.md).
   `path_approvers`, the agent rules or an earlier sign-off of yours rule out. When a proposal's scope is broad,
   the "already covering the same scope" list (capped at 8, then "and N more") ranks decisions that govern the same
   scope before ones merely nested inside it.
+- Wave 10 AA4/AA5 (H41, H42, H43): a person's `related_to` waiver now replaces a non-counting edge (proposer's or agent's)
+  on the same pair instead of printing "Nothing to change." (journaled; the event note says what it replaced). ADR/RFC
+  number prefixes and the Status/Context/Decision/Consequences template headings no longer count as shared words, so a
+  bulk ADR import stops flooding `triage_required`. New `decigraph triage waive (--from-import BATCH | --all-pairs-in FILE |
+  --query TEXT) -m reason`: one journaled, human-only bulk waiver event for the candidate pairs among the chosen decisions,
+  shown by review as one `bulk_triage_waiver` info finding with a count (`bulk_triage_waiver_not_counted` warning if an agent
+  wrote it); it binds those pairs only. `decigraph import` now truly ignores `status`/approvals (a legacy `status: accepted`
+  imports as proposed, original author/date kept in a `legacy:` line of `context`), accepts readable ids (`ADR-007`, a stable
+  `dec_` id is generated), documents the schema in `--help` and the README, and its errors list the valid fields.
+  `decigraph correct` treats case, punctuation/ellipsis, whitespace and article/stopword-only edits as typo-class;
+  numbers, negations, replaced words and added or removed content words still send the decision back to `proposed`, and
+  the message names the signal and the way on (second approver or supersede).
 - `decigraph correct` is sized (H24). A pure typo fix keeps the one-approver flow. A larger change (over 10% of a
   field and more than 3 characters) or a meaning signal (changed number, negation, `sync`/`async`-style prefix flip,
   a different word, more than two words added or removed) sends the decision back to `proposed` so a second person

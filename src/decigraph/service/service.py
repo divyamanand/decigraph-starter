@@ -384,13 +384,15 @@ class DecisionService:
             result = self._apply("correct", actor, now, before=before, put_decisions=[revised], note=note)
             if revised.status == "proposed":
                 needed = max(self._policy.required_approvals, 2 if second_approver else 1)
-                why = ("; this correction may change the meaning (" + "; ".join(assessment.signals[:3]) + ")"
-                       if assessment.signals else
-                       f"; this correction is larger than a typo fix ({assessment.describe()})" if second_approver else "")
+                triggers = assessment.triggers()
+                lead = "may change the meaning" if assessment.signals else "is larger than a typo fix"
+                why = (f"; sent back to proposed because this correction {lead}: " + "; ".join(triggers[:3])
+                       if second_approver and triggers else "")
+                how = (" The decision stays proposed until another person approves it (decigraph approve as a second "
+                       "approver), or supersede it with `decigraph supersede`.")
                 result.warnings.append(ValidationIssue(
                     "awaiting_approvals", "warning",
-                    f"1 of {needed} approvals recorded for the corrected text{why}; the decision "
-                    "is proposed again until another person approves it (decigraph approve)", (revised.id,)))
+                    f"1 of {needed} approvals recorded for the corrected text{why}.{how}", (revised.id,)))
             return result
 
     def implement(self, decision_id: str, *, actor: Actor, commits: Iterable[str] = (),
@@ -445,11 +447,16 @@ class DecisionService:
             edge = Edge(source_id=source.id, relation=relation, target_id=target.id,
                         note=note, created_by=actor.label(), created_at=now)
             existing = next((item for item in before.edges if item.edge_id == edge.edge_id), None)
+            replaced = ""
             if existing is not None:
-                return ActionResult(action="link", decisions=[], edges=[existing], removed_edges=[],
-                                    event=None, warnings=[])
-            self._refuse_cycle(before.edges, edge)
-            result = self._apply("link", actor, now, before=before, put_edges=[edge], note=note)
+                replaced = self._replaceable_waiver(existing, edge, actor, (source, target))
+                if not replaced:
+                    return ActionResult(action="link", decisions=[], edges=[existing], removed_edges=[],
+                                        event=None, warnings=[])
+            else:
+                self._refuse_cycle(before.edges, edge)
+            result = self._apply("link", actor, now, before=before, put_edges=[edge],
+                                 note=(f"{note} [replaces a non-counting link: {replaced}]" if replaced else note))
             if self._policy.required_triage and relation.value in ("related_to", "depends_on"):
                 # H25: say so when this link will not settle a triage_required finding, instead of looking like it did.
                 from decigraph import candidates
@@ -462,6 +469,85 @@ class DecisionService:
                         "(related_to with an \"independent: why\" note), or it is linked conflicts_with or superseded.",
                         (source.id, target.id)))
             return result
+
+    BULK_WAIVER_MARK = "[bulk-waiver n="
+
+    def waive_candidate_pairs(self, decision_ids: Iterable[str], *, actor: Actor, note: str) -> ActionResult:
+        """H41: one human, journaled bulk triage waiver for every candidate-conflict pair AMONG ``decision_ids``.
+
+        One ``link`` event carries a related_to edge per pair, so each pair counts exactly like a person's own
+        `decigraph link A related_to B -m "independent: ..."` (review judges it per pair: human, proposed neither
+        decision). Pairs the actor proposed one end of are left out; an existing non-counting related_to edge is
+        replaced; a pair that is already settled is not touched. Pairs that show up later are not covered.
+        """
+        from decigraph import candidates
+        if actor.kind != ActorKind.HUMAN.value:
+            raise PolicyViolation("Only a person can waive triage; an agent's waiver would not count in review")
+        if not isinstance(note, str) or not note.strip():
+            raise InvalidAction("A bulk triage waiver needs a reason (-m \"independent: why\")")
+        with self._lock:
+            before = self._begin("link", actor)
+            decisions = list({item.id: item for item in (before.get(reference) for reference in decision_ids)}.values())
+            accepted = [item.model_copy(update={"status": "accepted"}) for item in decisions]
+            pairs: dict[frozenset[str], tuple[Decision, Decision]] = {}
+            by_id = {item.id: item for item in decisions}
+            for item in candidates.heuristic_checker(decisions, accepted, set()):
+                if item.code == candidates.CONFLICT_CODE and len(item.decision_ids) == 2:
+                    left, right = (by_id[i] for i in item.decision_ids)
+                    pairs[frozenset((left.id, right.id))] = (left, right)
+            existing = {edge.edge_id: edge for edge in before.edges}
+            escalated = {frozenset((e.source_id, e.target_id)) for e in before.edges
+                         if e.relation.value in ("conflicts_with", "supersedes")}
+            now = self._clock()
+            text = note.strip()
+            put: list[Edge] = []
+            skipped_own = already = 0
+            for left, right in pairs.values():
+                if candidates.waiver_problem("related_to", text, actor, (left, right)) is not None:
+                    skipped_own += 1
+                    continue
+                edge = Edge(source_id=left.id, relation=RelationType.RELATED_TO, target_id=right.id, note=text,
+                            created_by=actor.label(), created_at=now)
+                old = existing.get(edge.edge_id)
+                if old is not None and not self._replaceable_waiver(old, edge, actor, (left, right)):
+                    already += 1
+                    continue
+                if old is None and frozenset((left.id, right.id)) in escalated:
+                    already += 1
+                    continue
+                put.append(edge)
+            if not put:
+                warning = ValidationIssue(
+                    "bulk_waiver_empty", "warning",
+                    f"Nothing waived: {len(pairs)} candidate pair(s) among the {len(decisions)} decision(s); "
+                    f"{skipped_own} proposed by you or by someone you act for, {already} already settled.", ())
+                return ActionResult(action="link", decisions=[], edges=[], removed_edges=[], event=None,
+                                    warnings=[warning])
+            result = self._apply("link", actor, now, before=before, put_edges=put,
+                                 note=f"{self.BULK_WAIVER_MARK}{len(put)}] {text}")
+            if skipped_own or already:
+                result.warnings.append(ValidationIssue(
+                    "bulk_waiver_partial", "warning",
+                    f"{len(put)} pair(s) waived; {skipped_own} left out because you proposed one of the decisions "
+                    f"(someone else has to waive those), {already} were already settled.", ()))
+            return result
+
+    def _replaceable_waiver(self, existing: Edge, edge: Edge, actor: Actor, ends) -> str:
+        """H41: why ``existing`` (same pair, same relation) does not settle triage although this new link would;
+        "" when the existing edge already counts, or the new one would not either (then there is nothing to do)."""
+        from decigraph import candidates
+        relation = edge.relation.value
+        if relation not in ("related_to", "depends_on"):
+            return ""
+        if candidates.waiver_problem(relation, edge.note, actor, ends) is not None:
+            return ""
+        touching = [event for event in self.journal.list_all()
+                    if any(change.kind == "edge" and change.record_id == edge.edge_id for change in event.changes)]
+        creator = max(touching, key=lambda event: (event.timestamp, event.event_id)).actor if touching else None
+        problem = candidates.waiver_problem(relation, existing.note, creator, ends)
+        if problem is None:
+            return ""
+        return problem + (f"; by {creator.label()}" if creator is not None else "")
 
     def unlink(self, source_id: str, relation: RelationType | str, target_id: str, *,
                actor: Actor, reason: str = "") -> ActionResult:

@@ -442,7 +442,30 @@ def triage_self_waiver(repo):
     return observe(repo)
 
 
+def correct_wording_only(repo):
+    """`correct` changes only case, punctuation and an article of the rationale: typo-class, one approver."""
+    service, accepted, _ = start(repo, config="approvers: [asha@example.com, cara@example.com]\n")
+    service.correct(accepted.id, actor=ASHA, reason="wording", rationale="The MATURE...")
+    commit(repo)
+    return observe(repo)
+
+
+def triage_bulk_waiver(repo):
+    """Asha proposes and accepts two conflicting decisions; Cara waives both pairs in one bulk waiver."""
+    service, accepted, _ = start(repo, config="required_triage: true\n")
+    ids = [accepted.id]
+    for title in ("Use MongoDB instead of PostgreSQL", "Use MySQL instead of PostgreSQL"):
+        other = service.propose(Decision(title=title, summary="S", scope=Scope(paths=["src/db"])), actor=ASHA).decisions[0]
+        service.accept(other.id, actor=ASHA)
+        ids.append(other.id)
+    service.waive_candidate_pairs(ids, actor=CARA, note="independent: legacy import")
+    commit(repo)
+    return observe(repo)
+
+
 SCENARIOS = {
+    "correct-wording-only": correct_wording_only,
+    "triage-bulk-waiver": triage_bulk_waiver,
     "hand-edit": hand_edit,
     "deletion": deletion,
     "journal-edit": journal_edit,

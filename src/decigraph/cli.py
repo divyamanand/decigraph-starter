@@ -14,6 +14,7 @@ from pydantic import ValidationError
 
 from decigraph import (__version__, doctor as doctor_module, merge_driver, export, gitio, overlap, quorum as quorum_module,
                        review as review_module, serialize, trace)
+from decigraph import importer
 from decigraph import verify as verify_module
 from decigraph.diagnose import describe_validation_error
 from decigraph.identity import current_actor
@@ -262,12 +263,10 @@ def cmd_propose(args: argparse.Namespace) -> None:
 def _decisions_from_payload(items: list, where: str) -> list[Decision]:
     decisions = []
     for position, item in enumerate(items, 1):
-        if not isinstance(item, dict):
-            raise CliError(f"{where}: item {position} is not an object with at least title and summary")
         try:
-            decisions.append(Decision.model_validate(item))
+            decisions.append(importer.decision_from_item(item, where, position))
         except ValueError as error:
-            raise CliError(f"{where}: item {position}: {describe_validation_error(error) if hasattr(error, 'errors') else error}") from None
+            raise CliError(str(error)) from None
     return decisions
 
 
@@ -395,6 +394,46 @@ def cmd_link(args: argparse.Namespace) -> None:
     # H25: never say "Linked." when review will ignore the link as a triage waiver.
     ignored = any(item.code == "waiver_not_counted" for item in result.warnings)
     report_result(args, result, "Link recorded, but it does NOT count as a triage waiver." if ignored else "Linked.")
+def cmd_triage(args: argparse.Namespace) -> None:
+    """H41: one journaled bulk waiver of every candidate-conflict pair among the chosen decisions."""
+    service = open_service(args)
+    actor = current_actor(service.repository_root, agent_id=args.as_agent)
+    chosen = [bool(args.from_import), bool(args.all_pairs_in), bool(args.query)]
+    if sum(chosen) != 1:
+        raise CliError("Choose exactly one of --from-import BATCH, --all-pairs-in FILE or --query TEXT")
+    everything = service.list(DecisionQuery(statuses={"proposed", "accepted"}, limit=1_000_000))
+    if args.from_import:
+        try:
+            ids, titles = importer.batch_references(args.from_import)
+        except (OSError, ValueError) as error:
+            raise CliError(f"{args.from_import}: cannot read the import batch ({error})") from None
+        wanted, wanted_titles = set(ids), {title for title in titles}
+        selected = [d for d in everything if d.id in wanted or d.title.strip() in wanted_titles]
+    elif args.all_pairs_in:
+        try:
+            text = Path(args.all_pairs_in).read_text(encoding="utf-8")
+        except OSError as error:
+            raise CliError(f"{args.all_pairs_in}: {error}") from None
+        try:
+            payload = json.loads(text)
+            references = [str(item) for item in payload] if isinstance(payload, list) else [str(payload)]
+        except ValueError:
+            references = [line.strip() for line in text.splitlines() if line.strip() and not line.startswith("#")]
+        selected = [service.get(reference) for reference in references]
+    else:
+        selected = [d for d in service.search(args.query, DecisionQuery(statuses={"proposed", "accepted"}, limit=1_000_000))]
+    if not selected:
+        raise CliError("No decisions matched; nothing to waive")
+    result = service.waive_candidate_pairs([d.id for d in selected], actor=actor, note=args.message)
+    count = len(result.edges)
+    data = {"waived_pairs": count, "decisions": len(selected), "event": result.event.event_id if result.event else None,
+            "warnings": [{"code": w.code, "message": w.message} for w in result.warnings]}
+    text = (f"Waived triage for {count} candidate pair(s) among {len(selected)} decision(s) in one journaled event."
+            " New pairs that appear later still need triage." if count else "Nothing waived.")
+    text += "".join(f"\n  warning: {w.message}" for w in result.warnings)
+    emit(args, data, text)
+
+
 cmd_unlink = _single("unlink", "Unlinked.", lambda s, a, actor: s.unlink(a.source, a.relation, a.target, actor=actor, reason=a.reason or ""))
 cmd_implement = _single("implement", "Implementation recorded.", lambda s, a, actor: s.implement(
     a.id, actor=actor, commits=a.commit or [], pull_requests=a.pr or [], status=a.status, notes=a.notes))
@@ -908,6 +947,9 @@ def build_parser() -> argparse.ArgumentParser:
         sub.add_argument(name)
 
     sub = add("import", cmd_import, "Bulk-import decisions from a JSON file (a list) or a folder of JSON files, as proposals")
+    sub.formatter_class = argparse.RawDescriptionHelpFormatter
+    sub.description = ("Bulk-import decisions as PROPOSALS (status and approvals in the input are ignored).\n\n"
+                       + importer.schema_help())
     sub.add_argument("source", metavar="FILE_OR_DIR")
     sub.add_argument("--skip-existing", action="store_true", help="leave out decisions whose id already exists instead of refusing")
 
@@ -973,6 +1015,14 @@ def build_parser() -> argparse.ArgumentParser:
         sub.add_argument(f"--{name}", help=f"corrected {name} (shortcut for --field {name} --value ...)")
     sub.add_argument("--reason", "--note", "-m", required=True, help="why the text changes (recorded in the journal; --note is the same flag)")
     expected_revision_flag(sub)
+
+    sub = add("triage", cmd_triage, "Waive triage for many candidate pairs at once (a person, one journaled event)")
+    sub.add_argument("action", nargs="?", choices=("waive",), default="waive")
+    sub.add_argument("--independent", action="store_true", help="(default) the pairs are independent of each other")
+    sub.add_argument("--from-import", metavar="BATCH", help="the import file or folder whose decisions are waived")
+    sub.add_argument("--all-pairs-in", metavar="FILE", help="a file of decision ids (one per line, or a JSON list)")
+    sub.add_argument("--query", help="every decision matching this search text")
+    sub.add_argument("--message", "-m", required=True, help='why the pairs are independent ("independent: ...")')
 
     sub = add("comment", cmd_comment, "Add a remark to a decision's history")
     sub.add_argument("id")
