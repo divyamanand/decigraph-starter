@@ -41,7 +41,7 @@ PAIRS = {
     "data-residency": (("Keep customer data inside the EU", "Storage and processing stay in European regions."),
                        ("Host the analytics warehouse in us-east-1", "Events are shipped to Virginia for processing.")),
 }
-KNOWN_MISSES = {"data-residency"}
+KNOWN_MISSES: set = set()   # data-residency is caught since H40 (region lexicon)
 
 UNRELATED = [
     ("Use structured JSON logging", "Log lines are JSON objects with a request id."),

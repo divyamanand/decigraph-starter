@@ -27,11 +27,13 @@ same-slot  both titles read "<choice verb> X for Y" (use, adopt, choose, select,
 
 contradiction  see ``decigraph.contradiction``: negation/polarity, antonym pairs (sync/async, enable/disable,
            keep/replace, true/false ...), different members of one technology category, different numbers for one
-           subject, near-duplicate wording. Recall on the author-written fixtures is 12 of 13 (tests/
-           test_contradiction_fixture.py), 31 of 33 (tests/test_contradiction_h9.py, 2 false positives in 1,824
-           unrelated pairs) and 68 of 75 with 0 false positives in 300 consistent pairs
-           (tests/test_contradiction_recall.py, held-out half 33 of 37); the fixtures were written by the same author
-           as the lexicon, so expect lower recall in the wild. What is still missed is listed in the contradiction module docstring.
+           subject, near-duplicate wording. Recall on the author-written fixtures is 13 of 13 (tests/
+           test_contradiction_fixture.py), 32 of 33 (tests/test_contradiction_h9.py, 2 false positives in 1,824
+           unrelated pairs) and, on tests/test_contradiction_recall.py + test_contradiction_h40.py (290 contradicting pairs,
+           408 consistent pairs, 0 false positives), 264 of 290 with 70 of 81 on the held-out split; the pairs written
+           before H40 tuning and never tuned on (h40-sealed4) are caught 33 of 44 (75%; the pre-H40 detector 64%). The
+           fixtures were written by the same author as the lexicon, so expect lower recall in the wild (round-5
+           reviewers measured 40-60% on their own probes before H40). What is still missed is listed in the contradiction module docstring.
 
 rejected alternative  the new decision's title or summary picks (not negated, not "instead of") something that the
            accepted decision recorded under its ``alternatives``. Message: "it proposes 'X', which accepted 'Y' recorded as a
@@ -166,12 +168,23 @@ def _decision_text(decision: Decision) -> str:
     return ". ".join([decision.title, decision.summary, decision.context, decision.rationale])
 
 
-def replacement_hits(text: str, subject: set[str]) -> set[str]:
-    """Subject words that follow replacement language inside one sentence of ``text``."""
+def replacement_hits(text: str, subject: set[str], other_text: str = "") -> set[str]:
+    """Subject words that follow replacement language inside one sentence of ``text``.
+
+    A statement limited with "for X" ("do not use async handlers for CPU-bound work") is skipped when ``other_text`` (the
+    other decision) never mentions X: it limits itself to something the other decision does not cover (H40).
+    """
     hits: set[str] = set()
+    other_words = {contradiction.title_stem(w) for w in _words(other_text)}
     for sentence in _SENTENCE_END.split(text.lower()):
         for match in _REPLACEMENT.finditer(sentence):
-            hits |= subject & set(_words(sentence[match.end():]))
+            tail = sentence[match.end():]
+            found = subject & set(_words(tail))
+            if found and other_text and " for " in tail:
+                limit = {contradiction.title_stem(w) for w in _words(tail.rsplit(" for ", 1)[1]) if w not in _FILLER and len(w) > 1}
+                if limit and not (limit & other_words):
+                    continue
+            hits |= found
     return hits
 
 
@@ -180,7 +193,7 @@ def _same_slot(left: str, right: str) -> bool:
     if not first or not second:
         return False
     return (overlap.jaccard(first[1], second[1]) >= SAME_SLOT_PURPOSE_SIMILARITY
-            and not (first[0] & second[0]))
+            and not ({contradiction.family(w) for w in first[0]} & {contradiction.family(w) for w in second[0]}))
 
 
 def _pair(left: Decision, right: Decision) -> frozenset[str]:
@@ -243,7 +256,7 @@ def heuristic_checker(to_check: list[Decision], accepted: list[Decision],
             duplicate = duplicates.get(other.id)
             if duplicate is not None:
                 reasons.append("the titles are " + ("identical" if duplicate.kind == "exact" else "near duplicates"))
-            hits = replacement_hits(text, subject_words(other.title))
+            hits = replacement_hits(text, subject_words(other.title), _decision_text(other))
             if hits:
                 reasons.append("its text uses replacement or negation language about " + ", ".join(sorted(hits)))
             # Folder strictly inside folder (api/public in api): different sub-areas, so a different technology

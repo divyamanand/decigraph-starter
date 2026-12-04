@@ -88,7 +88,7 @@ PAIRS = {
     "eu-residency": (("Keep customer data inside the EU", "Storage and processing stay in European regions."),
                      ("Host the analytics warehouse in us-east-1", "Events are shipped to Virginia for processing.")),
 }
-KNOWN_MISSES = {"eu-residency", "pii-logging"}
+KNOWN_MISSES = {"pii-logging"}   # eu-residency is caught since H40 (region lexicon)
 
 UNRELATED_DECISIONS = [
     ("Use structured JSON logging for the API", "Log lines carry a request id."),
