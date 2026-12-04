@@ -8,3 +8,7 @@
 - Round-1 reviewer working dirs are under the session scratchpad and are not committed.
 - W3 added optional `proposed_for` to decision schema 1.3 without a version bump; older clients reject unknown keys and so cannot read new records. Needs a unit: bump to 1.4, teach `migrate` the 1.3->1.4 step, keep 1.3 readable (G3). Do this after wave 2 merges to avoid schema.py conflicts.
 - W3 note: identity.py detects only CLAUDECODE, CURSOR_AGENT and DECIGRAPH_AGENT; AI_AGENT (named by reviewers) is not detected. Decide whether to add (G1).
+- B4 reports self-approval twice (existing policy_violation plus new self_approval); dedupe in A9 (G1).
+- B7 gaps: review does not yet flag path_approvers violations found in the journal; rescope via `amend` is not governed (links to owner decision F20) (G1).
+- B4: CODEOWNERS team entries (@org/team) cannot be expanded and fail closed; document (G1).
+- Builders sharing one editable install can pollute subprocess tests; run `pip install -e .` from the main checkout before each integration run (verified each time).
