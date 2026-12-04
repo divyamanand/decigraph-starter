@@ -1,0 +1,13 @@
+# Loop prompt (paste into Claude Code as-is)
+
+/loop Continue the DeciGraph production-readiness program. Follow docs/program/OBJECTIVE.md (FROZEN: never edit it) and append to docs/program/CHECKPOINTS.md. One iteration =
+
+1. MEASURE: run the full suite (git state, test counts, coverage on new modules), list which of the 21 plan units are merged on the dev branch, read the last checkpoint row and any open reviewer findings.
+2. DIVERGENCE CHECK: for every change since the last checkpoint, name the goal (G1-G6) it serves. If none, revert it or move it to docs/program/FOLLOWUPS.md. Fix any broken step before building more.
+3. BUILD: pick the next unblocked units (dependency order from the plan). Run builder agents in parallel, one per unit, each in its own git worktree: failing test first, then code, full suite green before commit. Record each design decision in .decisions/ via the decigraph CLI first (agents propose; never approve). Merge finished units onto claude/happy-mccarthy-blv1kb and push. No PR.
+4. REVIEW: when at least one new unit has landed, launch a panel of independent reviewer teams (general-purpose agents, each in its own isolated temp dir, each building a different small project with its own sub-agents, e.g. Python API, TS frontend, monorepo, data pipeline, agent-swarm repo, Go service, docs-heavy repo). Each team installs decigraph from this branch, records its real decisions, runs concurrent agents, tries to forge or bypass at least one control, and returns a JSON report: score 1-10, blockers, practicality notes, repro steps. Reviewers must not read this repo's tests to tailor their attack.
+5. CONVERT: turn every blocker and repro into a deterministic failing test (opinion is never the gate). Add the fix as a new unit.
+6. CHECKPOINT: append one row to CHECKPOINTS.md: units merged, test counts, reviewer scores (min/median), distance to each Definition-of-Done item, divergence found and fixed.
+7. DECIDE: stop (do not reschedule) and report to me if: Definition of Done is met (two consecutive reviewer rounds, all >=9, no code change between), OR 3 consecutive checkpoints show no improvement in min reviewer score or merged units, OR an owner-only gate is needed (PyPI publish, branch protection, merge to main), OR the next step would break my CampX rules (no GitHub Actions dispatch or re-run; no load tests on shared systems; do not start a11y-auditor, perf-auditor, api-fuzzer, leak-hunter or security-scanner without my permission). Otherwise schedule the next iteration and keep going without asking me anything.
+
+Rules: never print or commit credentials; no force-push; keep each iteration's agent count to what the unit graph and reviewer panel need; report outcomes faithfully, including failing tests.
