@@ -470,11 +470,25 @@ def cmd_status(args: argparse.Namespace) -> None:
     emit(args, data, "\n".join(lines))
 
 
+def _platform_info(args: argparse.Namespace, root: Path):
+    """GitHub coordinates for approval verification, or None when none were given."""
+    repo, pr = getattr(args, "github_repo", None), getattr(args, "pr", None)
+    if repo is None and pr is None:
+        return None
+    if repo is None or pr is None:
+        raise CliError("--github-repo and --pr must be given together")
+    from decigraph.approvals_check import PlatformInfo
+    from decigraph.platform_github import DEFAULT_API_URL
+    head_sha = args.github_head_sha or gitio.run(root, "rev-parse", "--verify", f"{args.head or 'HEAD'}^{{commit}}").strip()
+    return PlatformInfo(repo, pr, os.environ.get("GITHUB_TOKEN", ""), head_sha,
+                        args.github_api_url or DEFAULT_API_URL)
+
+
 def cmd_review(args: argparse.Namespace) -> None:
     root = find_root(args.root)
     if not gitio.is_repository(root):
         raise CliError(f"{root} is not a Git repository")
-    report = review_module.review(root, args.base, args.head)
+    report = review_module.review(root, args.base, args.head, platform=_platform_info(args, root))
     markdown = review_module.to_markdown(report, fail_on=args.fail_on)
     if args.markdown_out:
         Path(args.markdown_out).write_text(markdown, encoding="utf-8", newline="\n")
@@ -685,6 +699,12 @@ def build_parser() -> argparse.ArgumentParser:
             sub.add_argument("--format", choices=("markdown", "github", "json"), default="markdown")
             sub.add_argument("--fail-on", choices=tuple(review_module.FAIL_LEVELS), default="conflicts")
             sub.add_argument("--markdown-out", metavar="FILE", help="also write the Markdown report here")
+            sub.add_argument("--github-repo", metavar="OWNER/NAME",
+                             help="verify approvals against this GitHub repository (token from $GITHUB_TOKEN)")
+            sub.add_argument("--pr", type=int, metavar="N", help="pull request number for --github-repo")
+            sub.add_argument("--github-head-sha", metavar="SHA",
+                             help="the pull request's head commit (default: the reviewed commit)")
+            sub.add_argument("--github-api-url", metavar="URL", help="GitHub API origin (default: api.github.com)")
         else:
             sub.add_argument("head", nargs="?")
             sub.set_defaults(format="markdown", fail_on="never", markdown_out=None)
