@@ -439,10 +439,12 @@ def review(root: str | Path, base: str, head: str | None = None, *, directory: s
     for identifier, decision in before.decisions.items():
         if identifier not in after.decisions:
             report.changes.append(DecisionChange(decision, "removed", decision.status, None, "unknown"))
+            accepted_at_base = decision.status == "accepted"
             report.findings.append(Finding(
-                "decision_removed", "warning",
-                f"'{decision.title}' was deleted. Deprecate or supersede decisions instead so their history is kept.",
-                (identifier,)))
+                "decision_removed", "error" if accepted_at_base else "warning",
+                f"'{decision.title}' was deleted" + (" although it was accepted" if accepted_at_base else "")
+                + ". Deprecate or supersede decisions instead so their history is kept.",
+                (identifier,), f"{directory}/decisions/{identifier}.md"))
     report.touched = set(touched)
     report.edges_added = [edge for identifier, edge in after.edges.items() if identifier not in before.edges]
     report.edges_removed = [edge for identifier, edge in before.edges.items() if identifier not in after.edges]
