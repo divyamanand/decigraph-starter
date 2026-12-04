@@ -680,7 +680,8 @@ class DecisionService:
             current = self._require(before[0], decision_id)
             if expected_revision is not None and current.revision != expected_revision:
                 raise RevisionConflict(
-                    f"Decision {current.id} revision mismatch; current={current.revision}, expected={expected_revision}")
+                    f"Decision {current.short_id} changed since revision {expected_revision} (now {current.revision}); "
+                    "re-read and retry")
             now = self._clock()
             update = changes(current, now)
             try:

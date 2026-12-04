@@ -260,10 +260,10 @@ def _single(name: str, done: str, call: Callable) -> Callable[[argparse.Namespac
     return handler
 
 
-cmd_accept = _single("accept", "Recorded.", lambda s, a, actor: s.accept(a.id, actor=actor, note=a.note or ""))
-cmd_approve = _single("approve", "Approval recorded.", lambda s, a, actor: s.approve(a.id, actor=actor, note=a.note or ""))
-cmd_reject = _single("reject", "Rejected.", lambda s, a, actor: s.reject(a.id, actor=actor, reason=a.reason))
-cmd_deprecate = _single("deprecate", "Deprecated.", lambda s, a, actor: s.deprecate(a.id, actor=actor, reason=a.reason))
+cmd_accept = _single("accept", "Recorded.", lambda s, a, actor: s.accept(a.id, actor=actor, note=a.note or "", expected_revision=a.expected_revision))
+cmd_approve = _single("approve", "Approval recorded.", lambda s, a, actor: s.approve(a.id, actor=actor, note=a.note or "", expected_revision=a.expected_revision))
+cmd_reject = _single("reject", "Rejected.", lambda s, a, actor: s.reject(a.id, actor=actor, reason=a.reason, expected_revision=a.expected_revision))
+cmd_deprecate = _single("deprecate", "Deprecated.", lambda s, a, actor: s.deprecate(a.id, actor=actor, reason=a.reason, expected_revision=a.expected_revision))
 cmd_comment = _single("comment", "Comment added.", lambda s, a, actor: s.comment(a.id, actor=actor, text=a.message))
 cmd_link = _single("link", "Linked.", lambda s, a, actor: s.link(a.source, a.relation, a.target, actor=actor, note=a.note or ""))
 cmd_unlink = _single("unlink", "Unlinked.", lambda s, a, actor: s.unlink(a.source, a.relation, a.target, actor=actor))
@@ -320,8 +320,20 @@ def cmd_amend(args: argparse.Namespace) -> None:
         fields["review_by"] = date.fromisoformat(args.review_by) if args.review_by else None
     if not fields:
         raise CliError("Nothing to amend: pass at least one field to change")
-    report_result(args, service.amend(args.id, actor=actor, note=args.note or "", **fields), "Amended.",
-                  extra=extra, extra_lines=extra_lines)
+    seen = service.get(args.id).revision          # read before the lock is taken
+    result = service.amend(args.id, actor=actor, note=args.note or "", expected_revision=args.expected_revision,
+                           **fields)
+    extra["overwrote"] = None
+    if result.event is not None:
+        acted_on = result.decisions[0].revision - 1
+        extra_lines.append(f"  revision {result.decisions[0].revision}")
+        if acted_on != seen:
+            writer = next((item.actor.label() for item in reversed(service.history(args.id))
+                           if any(c.after_revision == acted_on and c.record_id == result.decisions[0].id
+                                  for c in item.changes)), "unknown")
+            extra["overwrote"] = {"revision": acted_on, "by": writer}
+            print(f"note: overwrote revision {acted_on} written by {writer}", file=sys.stderr)
+    report_result(args, result, "Amended.", extra=extra, extra_lines=extra_lines)
 
 
 def cmd_log(args: argparse.Namespace) -> None:
@@ -571,6 +583,10 @@ def build_parser() -> argparse.ArgumentParser:
         sub.set_defaults(handler=handler)
         return sub
 
+    def expected_revision_flag(sub: argparse.ArgumentParser) -> None:
+        sub.add_argument("--expected-revision", type=int, metavar="N",
+                         help="refuse if the decision is no longer at revision N (see 'decigraph show')")
+
     def content_flags(sub: argparse.ArgumentParser, *, optional_lists: bool = False) -> None:
         default = None if optional_lists else []
         sub.add_argument("--title")
@@ -616,6 +632,7 @@ def build_parser() -> argparse.ArgumentParser:
         sub = add(name, handler, help_text)
         sub.add_argument("id")
         sub.add_argument("--note", "-m")
+        expected_revision_flag(sub)
     for name, handler, help_text in (
         ("reject", cmd_reject, "Reject a proposed decision"),
         ("deprecate", cmd_deprecate, "Retire a decision that no longer applies"),
@@ -623,6 +640,7 @@ def build_parser() -> argparse.ArgumentParser:
         sub = add(name, handler, help_text)
         sub.add_argument("id")
         sub.add_argument("--reason", "-m", required=True)
+        expected_revision_flag(sub)
     sub = add("confirm", cmd_confirm, "Confirm decisions that an AI agent accepted")
     sub.add_argument("ids", nargs="*", metavar="id")
     sub.add_argument("--all", action="store_true", help="confirm every agent decision that is waiting")
@@ -640,6 +658,7 @@ def build_parser() -> argparse.ArgumentParser:
     sub.add_argument("--add-path", action="append", metavar="PATH",
                      help="add to the scope paths instead of replacing them (--path replaces)")
     sub.add_argument("--note", "-m")
+    expected_revision_flag(sub)
 
     sub = add("comment", cmd_comment, "Add a remark to a decision's history")
     sub.add_argument("id")

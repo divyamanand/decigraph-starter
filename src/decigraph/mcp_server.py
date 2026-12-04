@@ -328,6 +328,8 @@ def amend_decision(
     tags: list[str] | None = None,
     review_by: str | None = None,
     note: str = "",
+    expected_revision: Annotated[int | None, Field(
+        description="Refuse if the decision is no longer at this revision (as read from get_decision)")] = None,
 ) -> dict[str, Any]:
     """Correct a proposal that has not been accepted yet. Changing it drops approvals already given.
 
@@ -353,7 +355,8 @@ def amend_decision(
             fields["review_by"] = date.fromisoformat(review_by) if review_by else None
         if not fields:
             raise ToolError("Nothing to amend: pass at least one field to change")
-        return serialize.result(service.amend(id, actor=_actor(service, ctx), note=note, **fields))
+        return serialize.result(service.amend(id, actor=_actor(service, ctx), note=note,
+                                             expected_revision=expected_revision, **fields))
     return _guard(run)
 
 
