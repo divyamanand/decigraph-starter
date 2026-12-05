@@ -555,6 +555,14 @@ def _is_own_proposal(decision: Decision, actor) -> bool:
     return proposer == actor.label() or (bool(principal) and principal == actor.principal())
 
 
+def _withdraws_own_proposal(event: JournalEvent, decision_id: str, decision: Decision | None) -> bool:
+    """A reject or deprecate of a decision that was still a proposal, by the person who proposed it."""
+    if event.action not in ("reject", "deprecate") or event.actor.kind != "human" or decision is None:
+        return False
+    change = verify.decision_change(event, decision_id)
+    return change is not None and change.before_status == "proposed" and _is_own_proposal(decision, event.actor)
+
+
 def _principal(by: str, events: list[JournalEvent]) -> str:
     label = by.lower()
     principal_of = {event.actor.label(): event.actor.principal() for event in events}
@@ -600,6 +608,8 @@ def _policy_violations(policy: DecisionPolicy, events: list[JournalEvent], after
             action = _effective_action(event, decision_id)
             if action is None:
                 continue
+            if _withdraws_own_proposal(event, decision_id, after.decisions.get(decision_id)):
+                continue                  # AF5: anyone may withdraw their own proposal, approver or not
             try:
                 policy.check(action, event.actor)
             except PolicyViolation as error:
@@ -714,6 +724,8 @@ def _path_violations(policy: DecisionPolicy, events: list[JournalEvent], after: 
                     continue
                 action_name = "rescope"
             elif action in _CHECKED_ACTIONS:
+                if _withdraws_own_proposal(event, decision_id, after.decisions.get(decision_id)):
+                    continue
                 action_name = action
                 scope = scope_at(position, event, decision_id)
                 if scope is None:
@@ -1440,8 +1452,18 @@ def _bulk_action_findings(new_events: list[JournalEvent]) -> list[Finding]:
     """A bulk accept or approve in this change: one warning per person and action with the number of decisions.
 
     Not a tamper warning: it fails ``--fail-on warnings`` only. It says a batch was decided as one act."""
+    # AF5: a normal quorum (each decision approved or accepted by several different people in this change) is not
+    # one person deciding a batch alone, so those events do not count towards a bulk act.
+    deciders: dict[str, set[str]] = {}
+    for event in new_events:
+        if event.action in ("accept", "approve"):
+            for decision_id in event.decision_ids:
+                deciders.setdefault(decision_id, set()).add(event.actor.principal())
+    alone = [event for event in new_events
+             if event.action not in ("accept", "approve")
+             or any(len(deciders.get(decision_id, ())) < 2 for decision_id in event.decision_ids)]
     return [Finding("bulk_action", "warning", verify.bulk_message(item), count=item.count)
-            for item in verify.bulk_actions(new_events)]
+            for item in verify.bulk_actions(alone)]
 
 
 def _env_actor_findings(new_events: list[JournalEvent]) -> list[Finding]:

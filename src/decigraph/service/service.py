@@ -1125,7 +1125,18 @@ class DecisionService:
                 return False
         return True
 
-    def _begin(self, action: str, actor: Actor, *references: str) -> LazyGraph:
+    @staticmethod
+    def _withdraws_own_proposal(action: str, actor: Actor, decision: Decision) -> bool:
+        """AF5: a person may reject or deprecate a PROPOSAL they made themselves even if they are no longer an approver."""
+        if action not in ("reject", "deprecate") or actor.kind != ActorKind.HUMAN.value or decision.status != "proposed":
+            return False
+        proposer = (decision.proposed_by or "").lower()
+        principal = (decision.proposed_for or "").lower()
+        if not principal and proposer.startswith("human:"):
+            principal = proposer[len("human:"):]
+        return proposer == actor.label() or (bool(principal) and principal == actor.principal())
+
+    def _begin(self, action: str, actor: Actor, *references: str, own_withdrawal: bool = False) -> LazyGraph:
         """Start of every write action: permission check, then the graph as a write needs it.
 
         When the action names decisions that do not exist, "does not exist" is reported
@@ -1138,7 +1149,9 @@ class DecisionService:
             if references:
                 graph = self._open_graph()
                 for reference in references:
-                    graph.get(reference)
+                    found = graph.get(reference)
+                    if own_withdrawal and len(references) == 1 and self._withdraws_own_proposal(action, actor, found):
+                        return graph
             raise
         return self._open_graph()
 
@@ -1465,9 +1478,10 @@ class DecisionService:
         action's own state rules (inside "changes", which raises InvalidAction).
         """
         with self._lock:
-            before = self._begin(action, actor, decision_id)
+            before = self._begin(action, actor, decision_id, own_withdrawal=True)
             current = before.get(decision_id)
-            self._policy.check_scope(action, actor, current.scope)
+            if not self._withdraws_own_proposal(action, actor, current):
+                self._policy.check_scope(action, actor, current.scope)
             if expected_revision is not None and current.revision != expected_revision:
                 raise RevisionConflict(
                     f"Decision {current.short_id} changed since revision {expected_revision} (now {current.revision}); "

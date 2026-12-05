@@ -590,6 +590,16 @@ class DecisionPolicy(StrictModel):
                         "request that a CODEOWNER approves (docs/pm-guide.md, 'When approvals are stuck')")
                 blocking = [other for other, others in self.required_lists(scope)
                             if other != "lead_approvers" and identifier not in others]
+                if not scope.paths and not scope.components and scope.tags:
+                    names = ", ".join(f"'{other}'" for other in blocking)
+                    raise PolicyViolation(
+                        f"{who} cannot {action} this decision: it has no path or component (tags only), so it cannot be "
+                        f"placed under any path_approvers rule and the rule is 'one of the lead_approvers, or, when "
+                        f"lead_approvers is not set, a person listed in every path_approvers rule' in {CONFIG_FILENAME}"
+                        f" ({who} is missing from {names}). Fix: ask one of the lead_approvers (set lead_approvers "
+                        "first if there are none), scope the decision to a path, or add "
+                        f"{who} in an onboarding pull request that a CODEOWNER approves "
+                        "(docs/pm-guide.md, 'When approvals are stuck')")
                 if len(blocking) > 1 or len(self.required_lists(scope)) > 1:
                     names = ", ".join(f"'{other}'" for other in blocking)
                     lead = (f"one of the lead_approvers ({', '.join(self.lead_approvers)})" if self.lead_approvers
