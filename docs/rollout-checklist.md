@@ -1,6 +1,6 @@
 # Rollout checklist: from "records decisions" to "enforces them"
 
-One page. Without these, DeciGraph **detects** tampering in a pull request but does not **block** it, and who a person or agent is stays **advisory**: a rogue agent running as the user's Git identity looks exactly like the user. `decigraph doctor --strict` exits 1 and lists each machine-checkable item below that is missing (`approvers`, `verify_approvals`, `require_signed_commits`, CODEOWNERS for `.decisions/`, the merge driver); plain `decigraph doctor` still always exits 0.
+One page. Without these, DeciGraph **detects** tampering in a pull request but does not **block** it, and who a person or agent is stays **advisory**: a rogue agent running as the user's Git identity looks exactly like the user. `decigraph doctor --strict` exits 1 and lists each machine-checkable item below that is missing (`approvers`, `verify_approvals`, `require_signed_commits`, CODEOWNERS for `.decisions/` and for `.github/`, the merge driver); plain `decigraph doctor` still always exits 0.
 
 ## 1. Make the check a gate (GitHub settings, not DeciGraph settings)
 - [ ] Add the sample workflow (README, "Making it a real gate"; pin the Action to a release or commit SHA) and make its job a **required check** in branch protection, with `fail-on: tamper`.
@@ -12,12 +12,12 @@ One page. Without these, DeciGraph **detects** tampering in a pull request but d
 - [ ] `verify_approvals: true` and `identities` (git e-mail to GitHub login) for every approver: an approval counts only if that account also approved the pull request.
 - [ ] `require_signed_commits: true` and `signing_keys` (one key fingerprint per person), so a commit can carry only its signer's events. Import the keys on the CI runner from the base branch: [ci-signing.md](ci-signing.md).
 - [ ] `author_aliases` for GitHub noreply or second addresses (`12345+ben@users.noreply.github.com: ben@example.com`), or `actor_commit_mismatch` fires on honest commits. An agent that commits as `noreply@anthropic.com` needs the same mapping (or a `trusted_committers` bot with signing); a person's GitHub approval does not excuse events in a commit by an unlisted author.
-- [ ] Turning these on is tightening and passes review; adding people is the onboarding path (a CODEOWNER approves the policy-only pull request).
+- [ ] Turning these on is tightening, but `review` still flags a changed `config.yaml` as `policy_changed` (a tamper-tier finding) until a CODEOWNER approves that pull request: make it a small policy-only pull request, have a CODEOWNER approve it, and expect the check to stay red until then. Adding people (the onboarding path) works the same way.
 
 ## 3. Make merging safe
 - [ ] Merge strategy: **rebase** or **merge commit** (or a merge queue with `merge_group:` in the workflow: its run reports `verification_skipped_merge_group` as info, because approvals were verified by each pull request's own `pull_request` run, which must stay the required check; [ci-signing.md](ci-signing.md)). **No squash** for branches that carry decision events: a squash puts several people's events under one author. If you must squash, list one trusted bot under `trusted_committers` (it also needs a good signature when signing is on).
 - [ ] Install the merge driver in every clone: `decigraph doctor --fix` (also run by `decigraph init`). After a merge run `decigraph repair`.
-- [ ] Approvers: each `path_approvers` rule lists **at least one more person than `required_approvals`** (a third approver for a two-approval rule), so what a member proposes can still gather approvals. `decigraph doctor` warns `quorum_unreachable` otherwise.
+- [ ] Approvers: each `path_approvers` rule lists **at least one more person than `required_approvals`** (a third approver for a two-approval rule), so what a member proposes can still gather approvals. `decigraph doctor` warns `quorum_unreachable` for a rule with fewer people than `required_approvals`, and also for a rule with exactly that many people when `allow_self_approval` is false (what one of them proposes can never gather enough approvals).
 - [ ] A **triage rota**: with `required_triage: true` an unresolved candidate conflict blocks the merge; name who triages (a person who proposed neither decision runs `decigraph link A related_to B -m "independent: why"`, or links `conflicts_with` / supersedes).
 
 ## 4. Agents

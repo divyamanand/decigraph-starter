@@ -48,7 +48,7 @@ def policy_problems(policy: DecisionPolicy) -> list[str]:
         if why:
             found.append(f"quorum_unreachable: approvers lists {why}. " + FIX.format(where="approvers"))
     for rule in policy.path_approvers:
-        why = _shortfall(policy, _pool(policy, rule.approvers), exact_is_ok=True)
+        why = _shortfall(policy, _pool(policy, rule.approvers))
         if why:
             found.append(f"quorum_unreachable: the path_approvers rule for {rule.path} has {why}. "
                          + FIX.format(where=f"the approvers of {rule.path}"))

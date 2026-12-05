@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+import dataclasses
 import json
 import os
 import re
@@ -35,7 +36,9 @@ _CONFIG_TEMPLATE = """# DeciGraph settings for this repository.
 # until a person confirms them.
 allow_agent_accept: {allow_agent_accept}
 
-# How many people must approve a proposal before it is accepted.
+# How many people must approve a proposal before it is accepted. (default: 1; written commented out unless you
+# chose another number, so adding the key later never repeats it. Change a key by editing its line, never by
+# appending a second copy: a key written twice is a policy_invalid error.)
 required_approvals: {required_approvals}
 
 # Optional settings are written commented out so that adding one later never repeats a key (a key written twice
@@ -204,7 +207,9 @@ def cmd_init(args: argparse.Namespace) -> None:
     if not config.exists():
         config.write_text(_CONFIG_TEMPLATE.format(
             allow_agent_accept="true" if args.allow_agent_accept else "false",
-            required_approvals=args.required_approvals), encoding="utf-8", newline="\n")
+            required_approvals=args.required_approvals).replace(
+                *(("\nrequired_approvals: 1\n", "\n# required_approvals: 1\n") if args.required_approvals == 1 else ("", ""))),
+            encoding="utf-8", newline="\n")
     ignore = base / ".gitignore"
     if not ignore.exists():
         ignore.write_text(_IGNORE, encoding="utf-8", newline="\n")
@@ -495,18 +500,59 @@ def _bulk_sign_off(name: str, done: str, call: Callable) -> Callable[[argparse.N
             chosen = [d.id for d in found]
             if not chosen:
                 raise CliError("No decisions matched the selection; nothing to " + name)
+        held: list = []
+        unchecked = 0
+        if name == "accept" and chosen and not args.include_conflicts:
+            held, unchecked = _hold_back_conflicts(service, [d for d in found if d.status == "proposed"],
+                                                   include_legacy=args.include_legacy)
+        held_ids = {item.reference for item in held}
         result = service.sign_off_many(
-            name, [*ids, *chosen], actor=actor, note=args.note or "",
+            name, [*ids, *(i for i in chosen if i not in held_ids)], actor=actor, note=args.note or "",
             skip_legacy=() if args.include_legacy else chosen)
-        _report_sign_off(args, result)
+        if held:
+            result = dataclasses.replace(result, skipped=[*result.skipped, *held])
+        _report_sign_off(args, result, unchecked=unchecked)
     handler.__name__ = f"cmd_{name}"
     return handler
 
 
 _UUID_IN_REASON = re.compile(r"dec_[0-9a-f]{32}")
+CONFLICT_CHECK_MAX = 1000     # H62: above this many chosen decisions the conflict look-up is left to `decigraph review`
 
 
-def _report_sign_off(args: argparse.Namespace, result) -> None:
+def _hold_back_conflicts(service, proposals: list, *, include_legacy: bool) -> tuple[list, int]:
+    """H62: chosen proposals that the candidate check flags against an accepted decision (or each other), so a bulk
+    accept does not sign off contradictions silently. Returns (skipped entries, number of decisions not checked)."""
+    from decigraph import candidates, importer
+    from decigraph.service.results import SkippedDecision
+    ready = [d for d in proposals if include_legacy or importer.legacy_skip_reason(d) is None]
+    if not ready:
+        return [], 0
+    if len(ready) > CONFLICT_CHECK_MAX:
+        return [], len(ready)
+    accepted = service.list(DecisionQuery(statuses={"accepted"}, limit=1_000_000))
+    pretend = [d.model_copy(update={"status": "accepted"}) for d in ready]
+    pool = {d.id: d for d in accepted}
+    pool.update({d.id: d for d in pretend})
+    linked = {frozenset((e.source_id, e.target_id)) for e in service.edges.list_all()}
+    titles = {d.id: d for d in pool.values()}
+    held: dict[str, SkippedDecision] = {}
+    for finding in candidates.heuristic_checker(pretend, list(pool.values()), linked):
+        if finding.code not in (candidates.CONFLICT_CODE, candidates.DUPLICATE_CODE) or len(finding.decision_ids) != 2:
+            continue
+        new, other = finding.decision_ids
+        if new in held:
+            continue
+        mine, theirs = titles[new], titles[other]
+        held[new] = SkippedDecision(new, mine.title, (
+            f"may conflict with '{theirs.title}' ({theirs.short_id}), which is "
+            f"{'accepted' if theirs.id not in {d.id for d in ready} else 'chosen in this same batch'}: "
+            f"not accepted in bulk (decide with `decigraph link {mine.short_id} conflicts_with {theirs.short_id}`, "
+            f"supersede, or `link ... related_to -m \"independent: why\"`; or use --include-conflicts)"))
+    return list(held.values()), 0
+
+
+def _report_sign_off(args: argparse.Namespace, result, unchecked: int = 0) -> None:
     accepted = [d for d in result.decisions if d.status == "accepted"]
     waiting = [d for d in result.decisions if d.status != "accepted"]
     groups: dict[str, list] = {}
@@ -521,7 +567,7 @@ def _report_sign_off(args: argparse.Namespace, result) -> None:
                          if w.code != "awaiting_approvals"]}
     verb = "Accepted" if result.action == "accept" else "Recorded your approval on"
     lines = [f"{verb} {len(result.decisions)} decision(s) in one step (one journal event each)."
-             if result.decisions else f"Nothing was {result.action}ed."]
+             if result.decisions else f"Nothing was {'accepted' if result.action == 'accept' else 'approved'}."]
     unscoped = [d for d in accepted if overlap.scope_less(d)]
     data["accepted_without_scope"] = len(unscoped)
     if unscoped:
@@ -536,6 +582,10 @@ def _report_sign_off(args: argparse.Namespace, result) -> None:
         for reason, items in sorted(groups.items(), key=lambda pair: -len(pair[1])):
             sample = ", ".join(f"{item.title or item.reference} ({item.reference[:12]})" for item in items[:3])
             lines.append(f"  {len(items)} x {reason}" + (f"\n      e.g. {sample}" if sample else ""))
+    if unchecked:
+        data["not_checked_for_conflicts"] = unchecked
+        lines.append(f"Not checked for conflicts: {unchecked} decisions (more than {CONFLICT_CHECK_MAX} in one bulk "
+                     "accept); `decigraph review` lists the candidate conflicts among them.")
     emit(args, data, "\n".join(lines))
     if not result.decisions and result.skipped:
         raise SystemExit(1)
@@ -1189,6 +1239,9 @@ def build_parser() -> argparse.ArgumentParser:
         sub.add_argument("--include-legacy", action="store_true",
                          help="also take imported decisions whose legacy status was Rejected / Deprecated / Superseded "
                               "(skipped by default when chosen with the options above)")
+        sub.add_argument("--include-conflicts", action="store_true",
+                         help="also take proposals the candidate check flags as possibly conflicting with an accepted "
+                              "decision (skipped and listed by default when chosen with the options above)")
         sub.add_argument("--note", "-m")
         expected_revision_flag(sub)
     for name, handler, help_text in (

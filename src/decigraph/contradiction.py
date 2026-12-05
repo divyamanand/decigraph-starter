@@ -1001,8 +1001,12 @@ def strip_boilerplate(text: str) -> str:
 
 
 def claim_text(decision) -> str:
-    parts = (strip_title_prefix(decision.title), strip_boilerplate(decision.summary),
-             strip_boilerplate(getattr(decision, "rationale", "") or ""))
+    return _claim_text(decision.title, decision.summary, getattr(decision, "rationale", "") or "")
+
+
+@lru_cache(maxsize=65536)
+def _claim_text(title: str, summary: str, rationale: str) -> str:
+    parts = (strip_title_prefix(title), strip_boilerplate(summary), strip_boilerplate(rationale))
     return ". ".join(part for part in parts if part and part.strip())
 
 

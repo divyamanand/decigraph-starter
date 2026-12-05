@@ -135,11 +135,15 @@ class JournalIndex:
 
     # ---------------------------------------------------------------------- queries
 
-    def previous_hash(self, decision_id: str) -> tuple[bool, str | None]:
-        """(trusted, hash): the head hash after confirming it against its file. trusted=False means: scan instead."""
+    def previous_hash(self, decision_id: str, *, refresh: bool = True) -> tuple[bool, str | None]:
+        """(trusted, hash): the head hash after confirming it against its file. trusted=False means: scan instead.
+
+        ``refresh=False`` skips the directory listing the first time (the caller has just refreshed: bulk writers ask for
+        thousands of heads in a row and must not list the whole folder each time, H62)."""
         for attempt in (0, 1):
             if attempt == 0:
-                self.refresh()
+                if refresh or not self.loaded:
+                    self.refresh()
             else:
                 self.rebuild()
             name = self.heads.get(decision_id)
