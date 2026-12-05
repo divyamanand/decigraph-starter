@@ -1,0 +1,30 @@
+{
+  "action": "propose",
+  "actor": {
+    "id": "b3-builder",
+    "kind": "agent",
+    "name": null,
+    "on_behalf_of": "noreply@anthropic.com"
+  },
+  "changes": [
+    {
+      "after_hash": "sha256:54ed4694629277426726b4f7e1eefd92bd3684b61b460b1e534e1d56af87e176",
+      "after_revision": 1,
+      "after_status": "proposed",
+      "before_revision": null,
+      "before_status": null,
+      "change": "created",
+      "kind": "decision",
+      "record_id": "dec_b77f70d81b2748b7890197d48ddae6e5"
+    }
+  ],
+  "decision_ids": [
+    "dec_b77f70d81b2748b7890197d48ddae6e5"
+  ],
+  "edge_ids": [],
+  "event_id": "evt_4f90ca1e04424b1ca355e287399093d5",
+  "note": "",
+  "prev_hash": null,
+  "schema_version": "1.1",
+  "timestamp": "2026-12-05T02:30:08.700120Z"
+}

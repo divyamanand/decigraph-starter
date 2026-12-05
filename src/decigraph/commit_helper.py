@@ -23,6 +23,7 @@ from decigraph.service.journal import JournalEvent
 from decigraph.service.policy import DecisionPolicy
 
 DIRECTORY = ".decisions"
+CONFIG_NAME = "config.yaml"
 
 
 class CommitRefused(Exception):
@@ -44,6 +45,7 @@ class Plan:
     remaining: list[str]
     left_alone: list[str] = field(default_factory=list)      # untracked files outside .decisions/: never swept in
     held: list[dict] = field(default_factory=list)           # unknown proposers: their events stay uncommitted
+    policy_files: list[str] = field(default_factory=list)    # new, untracked config.yaml/.gitattributes/.gitignore
 
 
 def signing_conflict(policy: DecisionPolicy, committer_email: str | None) -> str | None:
@@ -139,6 +141,14 @@ def plan(root: Path, policy: DecisionPolicy, *, as_me: bool = False, paths: list
         else:
             others.append(path)
 
+    # H74: the rules (config.yaml) and the merge/ignore settings go into the FIRST commit, ahead of the events they
+    # govern; otherwise history holds decisions with no committed policy and later tightening cannot grandfather them.
+    policy_files = sorted(path for code, path in changes if code == "??" and path in
+                          {base + name for name in (CONFIG_NAME, ".gitattributes", ".gitignore")})
+    if paths:
+        policy_files = []
+    others = [path for path in others if path not in policy_files]
+
     groups: dict[str, PersonCommit] = {}
     held: list[dict] = []
     held_records: set[str] = set()
@@ -212,8 +222,11 @@ def plan(root: Path, policy: DecisionPolicy, *, as_me: bool = False, paths: list
         remaining = picked
     if held and not groups:
         raise CommitRefused("; ".join(entry["fix"] for entry in held) + " Nothing was committed.")
+    if not groups and policy_files:         # no event commit to put them ahead of: they stay with the other changes
+        remaining = sorted(remaining + policy_files)
+        policy_files = []
     return Plan(people=sorted(groups.values(), key=lambda g: (g.first, g.email)), remaining=remaining,
-                left_alone=left_alone, held=held)
+                left_alone=left_alone, held=held, policy_files=policy_files)
 
 
 def _message(person: PersonCommit) -> str:
@@ -241,9 +254,12 @@ def run(root: Path, policy: DecisionPolicy, *, final_message: str | None = None,
     data = {"commits": [{"author": f"{p.name} <{p.email}>", "events": len(p.events), "files": p.files}
                         for p in result.people],
             "remaining": result.remaining, "left_alone": result.left_alone, "held": result.held, "dry_run": dry_run,
-            "final_commit": None}
+            "final_commit": None, "policy_files": result.policy_files, "policy_commit": None}
     if dry_run:
         return data
+    if result.policy_files and result.people:
+        data["policy_commit"] = _commit(root, result.policy_files,
+                                        "Record the decision policy (config.yaml and Git settings)", None)
     for person, entry in zip(result.people, data["commits"]):
         entry["commit"] = _commit(root, person.files, _message(person), (person.name, person.email))
     if result.remaining and final_message:
@@ -261,6 +277,10 @@ def to_text(data: dict) -> str:
     for entry in data["commits"]:
         lines.append(f"  {entry.get('commit', '(dry run)')}  {entry['author']}  {entry['events']} event(s), "
                      f"{len(entry['files'])} file(s)")
+    if data.get("policy_files"):
+        lines.append(("Would commit" if data["dry_run"] else f"First commit {data.get('policy_commit')}:")
+                     + " the policy files " + ", ".join(data["policy_files"])
+                     + " (new in this repository), so the rules are on record before the events they govern.")
     if data["final_commit"]:
         lines.append(f"Final commit {data['final_commit']}: the other changes.")
     elif data["remaining"]:

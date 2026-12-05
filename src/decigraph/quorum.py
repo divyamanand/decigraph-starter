@@ -102,16 +102,17 @@ def _known_at(versions: list, moment: datetime) -> list:
 
 def accept_anchor(history: list[JournalEvent], decision_id: str) -> datetime | None:
     """When the decision's CURRENT accepted run began: the event that brought it to accepted from another status
-    (or a ``correct`` event, which re-approves the corrected text). Later events that merely leave it accepted
-    (implement, relink, comment, link, a further approve) do not move the anchor; leaving accepted and being accepted
-    again starts a new run. None when the journal never accepts it."""
+    Later events that merely leave it accepted (implement, relink, comment, link, a further approve, and a wording-only
+    ``correct``, which leaves the decision accepted) do not move the anchor; leaving accepted (a meaning-changing
+    ``correct`` sends it back to proposed) and being accepted again starts a new run. None when the journal never
+    accepts it."""
     anchor: datetime | None = None
     previous: str | None = None
     for event in history:
         present, after = _status_after(event, decision_id)
         if not present or after is None:
             continue
-        if after == "accepted" and (previous != "accepted" or event.action == "correct"):
+        if after == "accepted" and previous != "accepted":
             anchor = event.timestamp
         elif after != "accepted":
             anchor = None
