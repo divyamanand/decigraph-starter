@@ -80,3 +80,64 @@ def test_plain_repair_after_a_second_merge_does_not_keep_accepted_over_a_reject(
     assert code != 0 and "--keep-over-rejection" in out.out + out.err, (out.out, out.err)
     assert ("status_regression", "error") in {(i.code, i.level) for i in review.verify_worktree(git_repo).issues}
     assert pg.id
+
+
+@pytest.mark.parametrize("flag", ["dec_90fd", "dec_0c39", "dec_1234567", "0c39"])
+def test_keep_over_rejection_needs_eight_hex_characters_after_dec_prefix(git_repo, monkeypatch, capsys, flag):
+    swarm(git_repo, monkeypatch)
+    capsys.readouterr()
+    code = main(["repair", "--keep-over-rejection", flag])
+    err = capsys.readouterr().err
+    assert code != 0 and "at least 8" in err and "after dec_" in err, err
+
+
+def test_a_keep_over_rejection_override_is_a_visible_warning_naming_both_people(git_repo, monkeypatch, capsys):
+    pg = swarm(git_repo, monkeypatch)
+    assert main(["repair", "--keep-over-rejection", pg.id[:12]]) == 0
+    commit(git_repo, "repair 2 (override)")
+    report = review.review(git_repo, "main", "HEAD")
+    found = [f for f in report.findings if f.code == "rejection_overridden"]
+    assert len(found) == 1 and found[0].level == "warning" and found[0].new, report.findings
+    assert "Cara Diaz" in found[0].message and "Ben Okoro" in found[0].message, found[0].message
+    comment = review.to_markdown(report)
+    assert "| warning |" in comment and "Ben Okoro" in comment, comment
+    assert report.failed("warnings") and not report.failed("tamper")
+
+
+def test_a_review_without_an_override_has_no_rejection_overridden(git_repo, monkeypatch):
+    swarm(git_repo, monkeypatch)
+    report = review.review(git_repo, "main", "HEAD")
+    assert not [f for f in report.findings if f.code == "rejection_overridden"]
+
+
+def accept_vs_reject_keep_reject(repo, monkeypatch):
+    (repo / ".decisions").mkdir(exist_ok=True)
+    (repo / ".decisions" / ".gitignore").write_text("graph/index/\n.lock\n", encoding="utf-8")
+    (repo / ".decisions" / "config.yaml").write_text(CONFIG, encoding="utf-8")
+    pg = DecisionService(repo).propose(
+        Decision(title="Cache sessions", summary="Sessions are cached.", scope=Scope(paths=["src/s"])),
+        actor=ASHA).decisions[0]
+    commit(repo, "base", "asha")
+    git(repo, "checkout", "-q", "-b", "rej", "main")
+    DecisionService(repo).reject(pg.id, actor=BEN, reason="no")
+    commit(repo, "reject", "ben")
+    git(repo, "checkout", "-q", "-b", "acc", "main")
+    DecisionService(repo).accept(pg.id, actor=CARA)
+    commit(repo, "accept", "cara")
+    git(repo, "checkout", "-q", "rej")
+    if merge(repo, "acc"):
+        git(repo, "checkout", "--ours", "--", f".decisions/decisions/{pg.id}.md")
+        commit(repo, "merge keep reject")
+    as_person(repo, monkeypatch, "cara")
+    assert main(["repair"]) == 0
+    commit(repo, "repair")
+    return pg
+
+
+def test_a_dropped_accept_after_repair_is_one_recorded_merge_choice_in_the_comment(git_repo, monkeypatch):
+    accept_vs_reject_keep_reject(git_repo, monkeypatch)
+    report = review.review(git_repo, "main", "HEAD")
+    found = [f for f in report.findings if f.code == "merge_choice_recorded"]
+    assert len(found) == 1 and found[0].level == "warning" and "accept by Cara Diaz" in found[0].message, report.findings
+    comment = review.to_markdown(report)
+    assert comment.count("recorded merge choice") == 1, comment

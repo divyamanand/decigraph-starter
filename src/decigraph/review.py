@@ -1398,6 +1398,50 @@ def _bulk_waiver_findings(new_events: list[JournalEvent]) -> list[Finding]:
     return found
 
 
+def _merge_choice_findings(after: State, new_events: list[JournalEvent], titles: dict[str, str]) -> list[Finding]:
+    """What a ``decigraph repair`` in this change recorded, visible in the PR comment (warnings, not just info).
+
+    ``rejection_overridden``: a person kept a file over another person's reject (``--keep-over-rejection``); the
+    message names both. ``merge_choice_recorded``: the relink dropped another branch's accept, deprecate or implement;
+    one finding per decision, listing what was dropped, so the comment says once what the merge choice discarded.
+    """
+    relinks = [event for event in new_events if event.action == verify.RELINK and event.actor.kind == "human"
+               and event.decision_ids]
+    if not relinks:
+        return []
+    events = after.hashed_events()
+    groups = verify.group_by_primary(events)
+    found: list[Finding] = []
+    for event in relinks:
+        identifier = event.decision_ids[0]
+        title = titles.get(identifier, identifier)
+        group = groups.get(identifier, [])
+        overridden = bool(verify._KEPT_OVER_REJECTION.search(event.note or ""))
+        if overridden:
+            rejecters = sorted({item.event.actor.display() for item in group
+                                if item.event.action == "reject" and item.event.actor.kind == "human"})
+            who = ", ".join(rejecters) or "a person"
+            found.append(Finding(
+                "rejection_overridden", "warning",
+                f"'{title}': {event.actor.display()} recorded keeping this decision over {who}'s rejection "
+                f"(`decigraph repair --keep-over-rejection`, event {event.event_id}). One person overruled another "
+                "person's reject; a second approver should confirm that this is intended.", (identifier,)))
+        current = after.decision_hashes.get(identifier)
+        if "dropped" not in (event.note or "") or not verify.has_fork(group):
+            continue
+        dropped = [item for item in verify.dropped_changes(group, identifier, current, recorded=True)
+                   if item.event.action in ("accept", "deprecate", "implement", "supersede")
+                   or (item.event.action == "reject" and not overridden)]
+        if dropped:
+            found.append(Finding(
+                "merge_choice_recorded", "warning",
+                f"'{title}': recorded merge choice: {event.actor.display()} kept one branch's file and the merge "
+                "dropped " + "; ".join(f"{item.event.action} by {item.event.actor.display()} (event {item.event.event_id})"
+                                       for item in dropped)
+                + ". Re-apply it with decigraph if it is still wanted.", (identifier,)))
+    return found
+
+
 def _bulk_action_findings(new_events: list[JournalEvent]) -> list[Finding]:
     """A bulk accept or approve in this change: one warning per person and action with the number of decisions.
 
@@ -1708,6 +1752,7 @@ def review(root: str | Path, base: str, head: str | None = None, *, directory: s
                            for issue in [*verify.check_relinks(after.hashed_events(), {e.event_id for e in new_events}),
                                          *verify.check_merges(after.hashed_events(), {e.event_id for e in new_events})])
     report.findings.extend(_regression_findings(before, after, report.titles))
+    report.findings.extend(_merge_choice_findings(after, new_events, report.titles))
     report.findings.extend(_policy_violations(policy, new_events, after, before))
     report.findings.extend(_quorum_findings(root, base_commit, directory, policy, before, after, new_events))
     report.findings.extend(_path_violations(policy, new_events, after, before))

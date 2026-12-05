@@ -1148,10 +1148,10 @@ def cmd_repair(args: argparse.Namespace) -> None:
     if not (root / DIRECTORY).is_dir():
         raise CliError(f"No decisions in {root} yet. Run: decigraph init")
     for name in getattr(args, "keep_over_rejection", None) or ():
-        if len(name.strip()) < repair_module.MIN_KEEP_PREFIX:
+        if not repair_module.keep_name_ok(name):
             raise CliError(
                 f"--keep-over-rejection needs the id (or an unambiguous prefix) of the decision, at least "
-                f"{repair_module.MIN_KEEP_PREFIX} characters (for example dec_3fa9c1d2); '{name}' would match every "
+                f"{repair_module.MIN_KEEP_PREFIX} hex characters after dec_ (for example dec_3fa9c1d2); '{name}' would match every "
                 "decision. Name one decision per flag: the id is in the refusal message of `decigraph repair`.")
     items = repair_module.plan(root, DIRECTORY, acknowledge=bool(getattr(args, "acknowledge", False)),
                                keep_over_rejection=tuple(getattr(args, "keep_over_rejection", None) or ()))
