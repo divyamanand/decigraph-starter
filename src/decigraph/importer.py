@@ -47,6 +47,7 @@ def schema_help() -> str:
         f"  optional: {', '.join(FIELDS_OPTIONAL)}\n"
         "    id            a dec_<32 hex> id, or any readable id such as \"ADR-007\" (a dec_ id is generated from it)\n"
         "    scope         {\"paths\": [...], \"components\": [...], \"tags\": [...], \"repository\": \"...\"}\n"
+        "                  (no paths or components: the existing files/folders the text names are used; the rest are listed)\n"
         "    alternatives  [{\"name\": ..., \"description\": ..., \"rejected_reason\": ...}]\n"
         "    consequences  [\"text\", ...]    sources [{\"kind\": \"document\", \"title\": ..., \"url\": ...}]\n"
         "    review_by     YYYY-MM-DD\n"
@@ -465,3 +466,62 @@ def markdown_item(text: str, stem: str = "") -> dict | None:
 def _plain_keep(line: str) -> str:
     """A line with markdown emphasis removed but link text kept (for matching 'Supersedes ...' prefixes)."""
     return re.sub(r"[*_`]+", "", line)
+
+
+# ------------------------------------------------------------------ inferred scope (H57)
+
+_PATH_TOKEN = re.compile(r"(?<![\w./:@~-])((?:[A-Za-z0-9_.@+-]+/)*[A-Za-z0-9_@+-][A-Za-z0-9_.@+-]*/?)(?![\w@-])")
+MAX_INFERRED_PATHS = 6
+
+
+def infer_paths(text: str, root: Path | str) -> list[str]:
+    """Paths of EXISTING files and folders of the repository that ``text`` names (``src/orders/store.py``, ``src/orders/``).
+
+    A token counts only when it looks like a path (a ``/`` inside it, or a file name with an extension) and exists under
+    ``root``; URLs, absolute and parent-relative paths, and ``.git``/``.decisions`` never do. At most ``MAX_INFERRED_PATHS``,
+    in the order of first mention (a folder replaces files inside it that were found earlier).
+    """
+    root = Path(root)
+    found: list[str] = []
+    for match in _PATH_TOKEN.finditer(text or ""):
+        token = match.group(1).rstrip(".,;:")
+        folder = token.endswith("/")
+        token = token.rstrip("/")
+        if not token or token.startswith(("/", "../")) or ".." in token.split("/") or "//" in token:
+            continue
+        if "/" not in token and not re.search(r"\.[A-Za-z0-9]{1,6}$", token):
+            continue
+        if token.split("/", 1)[0] in (".git", ".decisions", "node_modules"):
+            continue
+        try:
+            target = root / token
+            if not target.exists() or (folder and not target.is_dir()):
+                continue
+            target.resolve().relative_to(root.resolve())
+        except (OSError, ValueError):
+            continue
+        if token not in found:
+            found.append(token)
+        if len(found) >= MAX_INFERRED_PATHS:
+            break
+    return found
+
+
+def with_inferred_scope(decisions: list[Decision], root: Path | str) -> tuple[list[Decision], int]:
+    """The decisions with no path or component scope, given the existing paths their text names (H57).
+
+    Returns (decisions, how many got a scope). A decision that already names a path or component is left alone.
+    """
+    result: list[Decision] = []
+    inferred = 0
+    for decision in decisions:
+        if decision.scope.paths or decision.scope.components:
+            result.append(decision)
+            continue
+        text = "\n".join([decision.title, decision.summary, decision.context, decision.rationale, *decision.consequences])
+        found = infer_paths(text, root)
+        if found:
+            inferred += 1
+            decision = decision.model_copy(update={"scope": decision.scope.model_copy(update={"paths": found})})
+        result.append(decision)
+    return result, inferred

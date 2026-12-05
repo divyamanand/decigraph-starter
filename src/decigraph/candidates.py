@@ -45,6 +45,12 @@ rejected alternative  the new decision's title or summary picks (not negated, no
     fires a category, antonym, value or rejected-alternative signal. Found through an index of title words, so it costs
     little at thousands of decisions; at most five per decision. Polarity and duplicate signals are not used across paths.
 
+H57 (scope-agnostic topical pass): when the new or the accepted decision has NO path and no component (tags only, nothing, an
+    imported ADR), or the folder/file names of the two scopes share a word that is also a shared title topic word
+    ("services/orders-v2" / "src/orders"), ONE shared strong title word is enough and every rule above applies as for
+    overlapping scopes: ``candidate_conflict`` (``triage_required`` under required_triage). Measured: false positives on the
+    408 + 330 + 130 consistent pairs with no scope are 0, 2, 3 (one path: 0, 2, 4); recall 240 of 290 (one path 264).
+
 ``superseded_repeat`` (warning): a new decision repeats the title of a SUPERSEDED decision.
 ``triage_required`` (error): with ``required_triage: true`` in config.yaml every ``candidate_conflict`` becomes
     this error until the pair is linked (conflicts_with, supersedes, depends_on, or a related_to/depends_on waiver by a person who proposed neither decision).
@@ -110,6 +116,7 @@ CROSS_PATH_CODE = "cross_path_candidate"
 # plane" in swarm/ops). Warning only, never triage_required: the scopes say they are separate.
 CROSS_PATH_MIN_SHARED = 2
 CROSS_PATH_MAX_PER_DECISION = 5
+_TOPICAL_EXAMINED = 60                # topic neighbours looked at per decision (one shared word each is a wide net)
 _CROSS_PATH_MAX_POSTINGS = 40          # a title word used by more accepted decisions than this is not a topic
 _CROSS_PATH_SIGNALS = ("different ", "opposite choices", "it proposes")   # not polarity or duplicates: too noisy across paths
 _WEAK_TITLE_WORDS = frozenset("""service services api apis data model models system systems app application layer module
@@ -229,7 +236,8 @@ class _TopicIndex:
             if len(shape) >= 2:
                 self.skeleton.setdefault(shape, []).append(item)
 
-    def neighbours(self, new: Decision, skip: set[str]) -> list[tuple[Decision, list[str]]]:
+    def neighbours(self, new: Decision, skip: set[str], min_shared: int = CROSS_PATH_MIN_SHARED,
+                   limit: int = CROSS_PATH_MAX_PER_DECISION * 3) -> list[tuple[Decision, list[str], int]]:
         mine = _strong_title_words(new.title)
         counts: dict[str, int] = {}
         found: dict[str, Decision] = {}
@@ -249,9 +257,25 @@ class _TopicIndex:
                 if item.id != new.id and item.id not in skip:
                     counts[item.id] = max(counts.get(item.id, 0), CROSS_PATH_MIN_SHARED)
                     found[item.id] = item
-        ranked = sorted((identifier for identifier, count in counts.items() if count >= CROSS_PATH_MIN_SHARED),
+        ranked = sorted((identifier for identifier, count in counts.items() if count >= min_shared),
                         key=lambda identifier: (-counts[identifier], identifier))
-        return [(found[i], sorted(mine & self.strong[i])) for i in ranked[:CROSS_PATH_MAX_PER_DECISION * 3]]
+        return [(found[i], sorted(mine & self.strong[i]), counts[i]) for i in ranked[:limit]]
+
+
+def _pair_reasons(new: Decision, other: Decision, text: str, duplicate: str | None, nested: bool = False) -> list[str]:
+    """Every rule that fires for ``new`` against the accepted ``other`` (``duplicate``: "exact", "near" or None)."""
+    reasons: list[str] = []
+    if duplicate is not None:
+        reasons.append("the titles are " + ("identical" if duplicate == "exact" else "near duplicates"))
+    hits = replacement_hits(text, subject_words(other.title), _decision_text(other))
+    if hits:
+        reasons.append("its text uses replacement or negation language about " + ", ".join(sorted(hits)))
+    # Folder strictly inside folder (api/public in api): different sub-areas, so a different technology
+    # choice is not a conflict. Same path, glob, shared component or a file child still are.
+    if not nested and _same_slot(new.title, other.title):
+        reasons.append("both choose something for the same purpose, but different things")
+    reasons.extend(contradiction.contradiction_reasons(new, other, categories=not nested))
+    return reasons
 
 
 def heuristic_checker(to_check: list[Decision], accepted: list[Decision],
@@ -272,20 +296,10 @@ def heuristic_checker(to_check: list[Decision], accepted: list[Decision],
             key = _pair(new, other)
             if key in linked or key in seen or other.status != "accepted":
                 continue
-            reasons: list[str] = []
             duplicate = duplicates.get(other.id)
-            if duplicate is not None:
-                reasons.append("the titles are " + ("identical" if duplicate.kind == "exact" else "near duplicates"))
-            hits = replacement_hits(text, subject_words(other.title), _decision_text(other))
-            if hits:
-                reasons.append("its text uses replacement or negation language about " + ", ".join(sorted(hits)))
-            # Folder strictly inside folder (api/public in api): different sub-areas, so a different technology
-            # choice is not a conflict. Same path, glob, shared component or a file child still are.
             nested = overlap.nested_only(new.scope.paths, new.scope.components,
                                          other.scope.paths, other.scope.components)
-            if not nested and _same_slot(new.title, other.title):
-                reasons.append("both choose something for the same purpose, but different things")
-            reasons.extend(contradiction.contradiction_reasons(new, other, categories=not nested))
+            reasons = _pair_reasons(new, other, text, duplicate.kind if duplicate is not None else None, nested)
             if not reasons:
                 continue
             seen.add(key)
@@ -311,22 +325,58 @@ def heuristic_checker(to_check: list[Decision], accepted: list[Decision],
 
 def _cross_path_findings(new: Decision, topics: _TopicIndex, overlapping: set[str], linked: set[frozenset[str]],
                          seen: set[frozenset[str]]) -> list[CandidateFinding]:
+    """Topic neighbours outside the overlapping scope (H29, H49, H57).
+
+    * the new or the accepted decision names NO path or component (tags only, nothing: an imported ADR), or the folder and
+      file names of the two scopes share a subject word ("src/orders" / "services/orders-v2"): the scope cannot say they are
+      apart, so ONE shared title topic word is enough and every rule of an overlapping pair applies -> ``candidate_conflict``
+      (``triage_required`` under required_triage);
+    * otherwise two strong shared title words and a category/antonym/value/rejected-alternative signal ->
+      ``cross_path_candidate`` (warning only).
+    """
     found: list[CandidateFinding] = []
-    for other, shared in topics.neighbours(new, overlapping):
+    text = _decision_text(new)
+    names = overlap.scope_name_tokens(new)
+    for other, shared, count in topics.neighbours(new, overlapping, min_shared=1, limit=_TOPICAL_EXAMINED):
         key = _pair(new, other)
         if key in linked or key in seen:
             continue
-        reasons = [reason for reason in contradiction.contradiction_reasons(new, other)
-                   if reason.startswith(_CROSS_PATH_SIGNALS)]
-        if not reasons:
+        blind = overlap.scope_less(new) or overlap.scope_less(other)
+        linked_names = names & overlap.scope_name_tokens(other) & set(shared)
+        named = bool(linked_names) and not blind
+        if blind or named:
+            if overlap.normalise_title(new.title) == overlap.normalise_title(other.title):
+                kind = "exact"
+            else:
+                kind = "near" if overlap.jaccard(overlap.near_tokens(new.title), overlap.near_tokens(other.title)) >= overlap.NEAR_DUPLICATE_THRESHOLD else None
+            reasons = _pair_reasons(new, other, text, kind)
+            if not reasons:
+                continue
+            seen.add(key)
+            why = ("one of them names no path or component, so its scope cannot tell them apart" if blind
+                   else "their folder names share " + ", ".join(sorted(linked_names)))
+            found.append(CandidateFinding(
+                CONFLICT_CODE, "warning",
+                f"'{new.title}' ({_paths(new)}) may conflict with accepted '{other.title}' ({other.short_id}, {_paths(other)}): "
+                + "; ".join(reasons) + f"; the scopes do not overlap, but the titles share {', '.join(shared)} and {why}. If they "
+                f"conflict, run `decigraph link {new.short_id} conflicts_with {other.short_id}`; if one replaces the other, "
+                "supersede it. If they are unrelated, a person who proposed neither decision records that with "
+                f"`decigraph link {new.short_id} related_to {other.short_id} -m \"independent: why\"` (with "
+                "required_triage on, this pair blocks the merge as triage_required until someone does).", (new.id, other.id)))
+        elif count >= CROSS_PATH_MIN_SHARED:
+            reasons = [reason for reason in contradiction.contradiction_reasons(new, other)
+                       if reason.startswith(_CROSS_PATH_SIGNALS)]
+            if not reasons:
+                continue
+            seen.add(key)
+            found.append(CandidateFinding(
+                CROSS_PATH_CODE, "warning",
+                f"'{new.title}' ({_paths(new)}) may conflict with accepted '{other.title}' ({other.short_id}, {_paths(other)}): "
+                + "; ".join(reasons) + f". The scopes do not overlap, but the titles share {', '.join(shared)}. If they "
+                f"conflict, run `decigraph link {new.short_id} conflicts_with {other.short_id}` (or supersede); if they "
+                "govern different things, no action is needed (this warning never blocks a merge).", (new.id, other.id)))
+        else:
             continue
-        seen.add(key)
-        found.append(CandidateFinding(
-            CROSS_PATH_CODE, "warning",
-            f"'{new.title}' ({_paths(new)}) may conflict with accepted '{other.title}' ({other.short_id}, {_paths(other)}): "
-            + "; ".join(reasons) + f". The scopes do not overlap, but the titles share {', '.join(shared)}. If they "
-            f"conflict, run `decigraph link {new.short_id} conflicts_with {other.short_id}` (or supersede); if they "
-            "govern different things, no action is needed (this warning never blocks a merge).", (new.id, other.id)))
         if len(found) >= CROSS_PATH_MAX_PER_DECISION:
             break
     return found

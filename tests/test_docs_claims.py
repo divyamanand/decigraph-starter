@@ -573,7 +573,39 @@ def scope_laundering(repo):
     return observe(repo)
 
 
+def _orders_on_postgres(repo):
+    service, _, _ = start(repo)
+    first = service.propose(Decision(title="Use PostgreSQL for orders", summary="Orders live in PostgreSQL.",
+                                     scope=Scope(paths=["src/orders"])), actor=ASHA).decisions[0]
+    service.accept(first.id, actor=ASHA)
+    commit(repo, "orders")
+    git(repo, "checkout", "-q", "-B", "work")
+    return service
+
+
+def scope_blind_conflict(repo):
+    """H57: the contradicting decision names no path (tags only), so no scope overlaps; the topic words still find it."""
+    service = _orders_on_postgres(repo)
+    other = service.propose(Decision(title="Use MongoDB for order storage", summary="Orders are documents.",
+                                     scope=Scope(tags=["storage"])), actor=ASHA).decisions[0]
+    service.accept(other.id, actor=ASHA)
+    commit(repo)
+    return observe(repo)
+
+
+def scope_blind_unrelated_path(repo):
+    """H57: the same words on an unrelated folder with one shared title word are NOT looked at (a different area by its own scope)."""
+    service = _orders_on_postgres(repo)
+    other = service.propose(Decision(title="Use MongoDB for orders", summary="Orders are documents.",
+                                     scope=Scope(paths=["src/billing"])), actor=ASHA).decisions[0]
+    service.accept(other.id, actor=ASHA)
+    commit(repo)
+    return observe(repo)
+
+
 SCENARIOS = {
+    "scope-blind-conflict": scope_blind_conflict,
+    "scope-blind-unrelated-path": scope_blind_unrelated_path,
     "scope-laundering": scope_laundering,
     "correct-wording-only": correct_wording_only,
     "triage-bulk-waiver": triage_bulk_waiver,

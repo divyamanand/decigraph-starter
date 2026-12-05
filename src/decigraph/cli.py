@@ -279,13 +279,18 @@ def cmd_propose(args: argparse.Namespace) -> None:
     decision = decision_from_args(args)
     if isinstance(decision, list):
         links: list[tuple[str, str]] = []
-        items = _decisions_from_payload(decision, "the JSON list", links)
-        _report_bulk(args, service.propose_many(items, actor=actor, supersedes=links))
+        items, inferred = importer.with_inferred_scope(_decisions_from_payload(decision, "the JSON list", links),
+                                                       service.repository_root)
+        _report_bulk(args, service.propose_many(items, actor=actor, supersedes=links), inferred=inferred, imported=items)
         return
     result = service.propose(decision, actor=actor)
     # Information, not a block: the exit code stays 0 whatever is found.
     found = service.overlaps_for(result.decisions[0])
-    report_result(args, result, "Proposed.", extra=overlap.to_json(found), extra_lines=overlap.to_lines(found))
+    lines = overlap.to_lines(found)
+    if overlap.scope_less(result.decisions[0]):
+        lines.append("Note: this decision has no path or component scope, so `decigraph why <path>` will not show it and "
+                     "review matches it to other decisions by title words only; add --path or --component.")
+    report_result(args, result, "Proposed.", extra=overlap.to_json(found), extra_lines=lines)
 
 
 def _decisions_from_payload(items: list, where: str, links: list[tuple[str, str]] | None = None) -> list[Decision]:
@@ -299,10 +304,14 @@ def _decisions_from_payload(items: list, where: str, links: list[tuple[str, str]
     return decisions
 
 
-def _report_bulk(args: argparse.Namespace, result, skipped: int = 0, notes: dict | None = None) -> None:
+def _report_bulk(args: argparse.Namespace, result, skipped: int = 0, notes: dict | None = None, inferred: int = 0,
+                 imported: list[Decision] | None = None) -> None:
     count = len(result.decisions)
     data = {"proposed": count, "skipped": skipped, "ids": [item.id for item in result.decisions],
             "warnings": [{"code": w.code, "message": w.message} for w in result.warnings]}
+    unscoped = [item for item in result.decisions if overlap.scope_less(item)]
+    data["inferred_paths"] = inferred
+    data["unscoped"] = [{"id": item.id, "title": item.title} for item in unscoped]
     text = f"Proposed {count} decision(s) as proposed (none accepted)." if count else "Nothing to import."
     if getattr(result, "edges", None):
         data["supersedes_links"] = len(result.edges)
@@ -313,6 +322,13 @@ def _report_bulk(args: argparse.Namespace, result, skipped: int = 0, notes: dict
             f"{name} ({why})" for name, why in list(notes.items())[:5])
     if skipped:
         text += f" Skipped {skipped} that already existed."
+    if inferred:
+        text += f"\n  {inferred} decision(s) had no scope; the existing file or folder paths named in their text were used as the scope."
+    if unscoped:
+        text += (f"\n  warning: {len(unscoped)} imported decision(s) have no path or component scope, so `decigraph why <path>` "
+                 "will not show them and review checks them against other decisions by title words only: "
+                 + ", ".join(f"'{item.title}'" for item in unscoped[:10]) + (f" and {len(unscoped) - 10} more" if len(unscoped) > 10 else "")
+                 + ". Add a scope with `decigraph amend <id> --path <path>`.")
     text += "".join(f"\n  warning: {w.message}" for w in result.warnings[:10])
     emit(args, data, text)
 
@@ -346,8 +362,9 @@ def cmd_import(args: argparse.Namespace) -> None:
         raise CliError(f"{source}: {next(iter(notes.values()))}")
     service = open_service(args)
     actor = current_actor(service.repository_root, agent_id=args.as_agent)
+    decisions, inferred = importer.with_inferred_scope(decisions, service.repository_root)
     result = service.propose_many(decisions, actor=actor, skip_existing=args.skip_existing, supersedes=links)
-    _report_bulk(args, result, skipped=len(decisions) - len(result.decisions), notes=notes)
+    _report_bulk(args, result, skipped=len(decisions) - len(result.decisions), notes=notes, inferred=inferred)
 
 
 def cmd_list(args: argparse.Namespace) -> None:
@@ -505,6 +522,12 @@ def _report_sign_off(args: argparse.Namespace, result) -> None:
     verb = "Accepted" if result.action == "accept" else "Recorded your approval on"
     lines = [f"{verb} {len(result.decisions)} decision(s) in one step (one journal event each)."
              if result.decisions else f"Nothing was {result.action}ed."]
+    unscoped = [d for d in accepted if overlap.scope_less(d)]
+    data["accepted_without_scope"] = len(unscoped)
+    if unscoped:
+        lines.append(f"  {len(unscoped)} of the {len(accepted)} accepted decision(s) have no path or component scope: "
+                     "`decigraph why <path>` will not show them and review checks them against other decisions by title words "
+                     "only. Add a scope with `decigraph amend <id> --path <path>`.")
     if waiting:
         lines.append(f"  {len(waiting)} of them stay proposed until enough approvals are in "
                      f"({len(accepted)} became accepted).")
