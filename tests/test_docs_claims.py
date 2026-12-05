@@ -454,12 +454,41 @@ def correct_meaning_approved(repo):
 
 
 def status_resurrect(repo):
+    """The merge repro: Cara rejects the proposal on one branch, Asha amends it on another, the merge conflict is
+    resolved with the amended (newer) side. verify used to stay quiet and `repair --acknowledge` kept `proposed`."""
+    service, _, proposed = start(repo)
+    service.reject(proposed.id, actor=CARA, reason="no")
+    commit(repo, "reject")
+    git(repo, "checkout", "-q", "main")
+    git(repo, "checkout", "-q", "-b", "amendment")
+    DecisionService(repo).amend(proposed.id, actor=ASHA, summary="Adopt GraphQL v2")
+    commit(repo, "amend")
+    merged = subprocess.run(["git", "-C", str(repo), "merge", "feature", "-m", "merge"], capture_output=True, text=True)
+    assert merged.returncode != 0
+    git(repo, "checkout", "--ours", f".decisions/decisions/{proposed.id}.md")
+    commit(repo, "resolve")
+    observed = observe(repo)
+    assert main(["repair", "--acknowledge", "--root", str(repo)]) == 1     # refuses without --keep-over-rejection
+    return observed
+
+
+def status_resurrect_hand_edit(repo):
     """A deprecated decision's status line is edited back to `accepted` (what keeping the older side of a merge does)."""
     def retire(repo_, service_):
         found = [d for d in service_.list() if d.title == "Use PostgreSQL"][0]
         service_.deprecate(found.id, actor=ASHA, reason="gone")
     service, accepted, _ = start(repo, extra=retire)
     edit(service, accepted, "status: deprecated", "status: accepted")
+    commit(repo)
+    return observe(repo)
+
+
+def journal_duplicate_event(repo):
+    """An event file copied under a second name."""
+    import shutil
+    start(repo)
+    first = journal_files(repo)[0]
+    shutil.copy(first, first.with_name("20990101T000000000000Z_" + first.name.split("_", 1)[1]))
     commit(repo)
     return observe(repo)
 
@@ -642,6 +671,8 @@ SCENARIOS = {
     "correct-meaning-flip": correct_meaning_flip,
     "correct-meaning-approved": correct_meaning_approved,
     "status-resurrect": status_resurrect,
+    "status-resurrect-hand-edit": status_resurrect_hand_edit,
+    "journal-duplicate-event": journal_duplicate_event,
     "correct-one-approver": correct_one_approver,
     "edge-hand-added": edge_hand_added,
     "triage-self-waiver": triage_self_waiver,

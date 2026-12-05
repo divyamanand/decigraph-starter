@@ -54,6 +54,10 @@ _WORD = re.compile(r"[A-Za-z0-9_']+|[^\sA-Za-z0-9_']")
 _STOPWORDS = frozenset({"the", "a", "an", "is", "are", "was", "were", "be", "been", "of",
                         "in", "on", "at", "to", "for", "with", "by", "from", "and", "or", "but", "as",
                         "that", "this", "it"})
+# H66: swapping one joining word for another (and/or, in/at, to/from, before/after, with/without, if/unless) changes
+# what the sentence says; only ADDING or REMOVING stopwords is wording.
+_JOINING = frozenset({"and", "or", "in", "at", "on", "to", "from", "before", "after", "with", "without", "if",
+                      "unless", "for", "by", "but", "into", "onto", "over", "under", "until", "while", "than"})
 _CORE = re.compile(r"[A-Za-z0-9_']+")
 _NEGATIONS = frozenset({"not", "no", "never", "without", "cannot", "dont", "doesnt", "wont", "isnt", "arent",
                         "nor", "neither", "none", "nothing", "nobody", "forbid", "forbidden", "disallow"})
@@ -200,6 +204,10 @@ def _word_signals(old: str, new: str) -> list[str]:
         if tag == "equal":
             continue
         gone, came = old_words[i1:i2], new_words[j1:j2]
+        swapped = ([f"a joining word was swapped ({a} -> {b})" for a, b in zip(gone, came)
+                    if a.lower() != b.lower() and a.lower() in _JOINING and b.lower() in _JOINING]
+                   if tag == "replace" and len(gone) == len(came) else [])
+        signals += swapped
         if not (tag == "replace" and len(gone) == len(came)):
             gone, came = [w for w in gone if w not in _STOPWORDS], [w for w in came if w not in _STOPWORDS]
             if not gone and not came:
@@ -209,6 +217,8 @@ def _word_signals(old: str, new: str) -> list[str]:
         for left, right in pairs:
             if left in _STOPWORDS and right in _STOPWORDS:
                 continue
+            if left.lower() in _JOINING and right.lower() in _JOINING:
+                continue            # reported above as a swapped joining word
             if any(ch.isdigit() for ch in left + right):
                 signals.append(f"a number changed ({left} -> {right})")
             elif _negation_flip(left.lower(), right.lower()):

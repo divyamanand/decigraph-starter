@@ -91,6 +91,34 @@ def _status_after(event: JournalEvent, decision_id: str) -> tuple[bool, str | No
     return False, None
 
 
+def _known_at(versions: list, moment: datetime) -> list:
+    """The committed config versions in force at ``moment`` (oldest first). Commit dates have one-second resolution,
+    so a version committed in the SAME second as the event cannot be ordered against it: the event is judged by the
+    version committed strictly before that second (an accept recorded in the second of the commit that tightens the
+    rules is grandfathered). Without an earlier version the same-second one applies."""
+    earlier = [found for when, found in versions if when < moment.replace(microsecond=0)]
+    return earlier or [found for when, found in versions if when <= moment]
+
+
+def accept_anchor(history: list[JournalEvent], decision_id: str) -> datetime | None:
+    """When the decision's CURRENT accepted run began: the event that brought it to accepted from another status
+    (or a ``correct`` event, which re-approves the corrected text). Later events that merely leave it accepted
+    (implement, relink, comment, link, a further approve) do not move the anchor; leaving accepted and being accepted
+    again starts a new run. None when the journal never accepts it."""
+    anchor: datetime | None = None
+    previous: str | None = None
+    for event in history:
+        present, after = _status_after(event, decision_id)
+        if not present or after is None:
+            continue
+        if after == "accepted" and (previous != "accepted" or event.action == "correct"):
+            anchor = event.timestamp
+        elif after != "accepted":
+            anchor = None
+        previous = after
+    return anchor
+
+
 def required_history(root: str | Path, directory: str = ".decisions", ref: str = "HEAD") -> Callable[[datetime], int]:
     """A function: moment -> the ``required_approvals`` the committed config.yaml had then (default 1).
 
@@ -121,7 +149,7 @@ def required_history(root: str | Path, directory: str = ".decisions", ref: str =
 
     def required_at(moment: datetime) -> int:
         moment = moment if moment.tzinfo else moment.replace(tzinfo=timezone.utc)
-        known = [found for when, found in versions if when <= moment]
+        known = _known_at(versions, moment)
         return known[-1] if known else (1 if versions else 0)
     return required_at
 
@@ -152,7 +180,7 @@ def policy_history(root: str | Path, directory: str = ".decisions", ref: str = "
 
     def policy_at(moment: datetime) -> DecisionPolicy | None:
         moment = moment if moment.tzinfo else moment.replace(tzinfo=timezone.utc)
-        known = [found for when, found in versions if when <= moment]
+        known = _known_at(versions, moment)
         if known:
             return known[-1]
         return DecisionPolicy() if (versions and defaults_before_first) else None
@@ -241,13 +269,10 @@ def check_accepted(decisions: dict[str, Decision], events: list[JournalEvent],
             recorded = {signoff.by.lower() for signoff in decision.approvals}
             counted = {label for label in recorded & journalled_humans if _may_count(label, actors, decision, policy)}
             required = policy.required_approvals
-            accepted_then = None
-            if policy_at is not None and decision_id not in strict:
-                accepted_then = max((event.timestamp for event in history
-                                     if _status_after(event, decision_id)[1] == "accepted"), default=None)
+            accepted_then = accept_anchor(history, decision_id) if policy_at is not None and decision_id not in strict \
+                else None
             if required_at is not None and decision_id not in strict:
-                accepted_at = max((event.timestamp for event in history
-                                   if _status_after(event, decision_id)[1] == "accepted"), default=None)
+                accepted_at = accept_anchor(history, decision_id)
                 then = min(required, required_at(accepted_at)) if accepted_at is not None else required
                 if 0 < then < required:
                     required = then

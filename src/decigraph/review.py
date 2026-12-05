@@ -63,6 +63,9 @@ class State:
     decision_hashes: dict[str, str] = field(default_factory=dict)
     event_hashes: dict[str, str] = field(default_factory=dict)
     edge_hashes: dict[str, str] = field(default_factory=dict)
+    # event id -> every journal file that holds it, for an id found in more than one file (a copied event).
+    duplicate_events: dict[str, list[str]] = field(default_factory=dict)
+    event_paths: dict[str, str] = field(default_factory=dict)
     # Where the parse cache for this repository lives (None: parse every file).
     cache_root: Path | None = None
 
@@ -153,6 +156,9 @@ def _absorb(state: State, kind: str, shown_path: str, text: str) -> None:
             state.edge_hashes[edge.edge_id] = content_hash(text)
         else:
             event = JournalEvent.model_validate(json.loads(text))
+            if event.event_id in state.event_paths:
+                state.duplicate_events.setdefault(event.event_id, [state.event_paths[event.event_id]]).append(shown_path)
+            state.event_paths.setdefault(event.event_id, shown_path)
             state.events.append(event)
             state.event_hashes[event.event_id] = content_hash(text)
     except Exception:
@@ -211,6 +217,9 @@ def verify_worktree(root: str | Path, directory: str = ".decisions") -> verify.V
                                    statuses=_statuses(state))
     for path in state.conflicted:
         result.issues.append(verify.Issue("conflict_markers", "error", verify.conflict_message(path), path=path))
+    for event_id, paths in sorted(state.duplicate_events.items()):
+        result.issues.append(verify.Issue("journal_duplicate_event", "error", verify.duplicate_event_message(event_id, paths),
+                                          path=paths[-1]))
     result.issues.extend(verify.approval_issues(state.decisions))
     # H23: the quorum cross-check (approvals vs journal, approvers, no self-approval, agent-accept ban).
     result.issues.extend(quorum.check_accepted(
@@ -1459,6 +1468,11 @@ def review(root: str | Path, base: str, head: str | None = None, *, directory: s
     for path in after.conflicted:
         report.findings.append(Finding("conflict_markers", "error", verify.conflict_message(path), path=path,
                                        new=path not in known_conflicted))
+
+    for event_id, paths in sorted(after.duplicate_events.items()):
+        report.findings.append(Finding(
+            "journal_duplicate_event", "error", verify.duplicate_event_message(event_id, paths), path=paths[-1],
+            new=event_id not in before.duplicate_events))
 
     for path, blob in sorted(after.stray.items()):
         report.findings.append(Finding(
