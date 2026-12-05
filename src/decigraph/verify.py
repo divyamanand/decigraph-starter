@@ -495,6 +495,52 @@ def dropped_message(title: str, item: HashedEvent) -> str:
             "dropped. Re-apply it with decigraph if it is still wanted.")
 
 
+BULK_MARK = "[bulk: true n="
+BULK_SAME_SECOND = 5     # this many accepts/approves by one person in one second look like a loop even without the marker
+
+
+@dataclass(frozen=True)
+class BulkAction:
+    who: str            # actor display name
+    action: str         # accept or approve
+    count: int          # how many decisions
+    marked: bool        # recorded by a bulk command (the note says so), as opposed to merely simultaneous
+
+
+def bulk_actions(events: list[JournalEvent]) -> list[BulkAction]:
+    """Accepts and approves made in bulk: events a bulk command marked, plus runs of events by one person in one second.
+
+    Each decision has its own journal event, so a batch looks like individual review; this makes it visible. A
+    person's own note follows the marker, so the marker is read from the start of the note.
+    """
+    marked: dict[tuple[str, str], list[JournalEvent]] = {}
+    seconds: dict[tuple[str, str, int], list[JournalEvent]] = {}
+    for event in events:
+        if event.action not in ("accept", "approve"):
+            continue
+        key = (event.actor.display(), event.action)
+        if event.note.startswith(BULK_MARK):
+            marked.setdefault(key, []).append(event)
+        else:
+            seconds.setdefault((*key, int(event.timestamp.timestamp())), []).append(event)
+    found = [BulkAction(who, action, len(group), True) for (who, action), group in sorted(marked.items())]
+    loose: dict[tuple[str, str], int] = {}
+    for (who, action, _), group in seconds.items():
+        if len(group) >= BULK_SAME_SECOND:
+            loose[(who, action)] = loose.get((who, action), 0) + len(group)
+    found += [BulkAction(who, action, count, False) for (who, action), count in sorted(loose.items())]
+    return found
+
+
+def bulk_message(item: BulkAction) -> str:
+    verb = "accepted" if item.action == "accept" else "approved"
+    how = ("with one bulk command (--all-ready, --query, --tag or several ids)" if item.marked
+           else f"within the same second ({item.count} journal events, no bulk marker: a script or a loop)")
+    return (f"{item.who} {verb} {item.count} decision(s) {how}. Each has its own journal event, but that is one act, not "
+            f"{item.count} separate readings; a pull request approval on GitHub covers the whole change, not each "
+            "decision. A reviewer should read the decisions themselves, not the count.")
+
+
 @dataclass
 class VerifyResult:
     issues: list[Issue] = field(default_factory=list)
@@ -588,6 +634,8 @@ def verify_history(events: list[HashedEvent], decision_hashes: dict[str, str],
                 "unjournaled_record", "error",
                 f"'{title}' has no journal event. Every decision file must be backed by at least one journal event; "
                 "its events were deleted or it was written by hand.", (decision_id,)))
+    for item in bulk_actions([hashed.event for hashed in events]):
+        result.issues.append(Issue("bulk_action", "info", bulk_message(item)))
     named = {change.record_id for item in events for change in item.event.changes if change.kind == "decision"}
     for decision_id in sorted(named - set(decision_hashes)):
         if recorded_hash(events, decision_id, index):

@@ -29,6 +29,7 @@ One page. Without these, DeciGraph **detects** tampering in a pull request but d
 ## 5. Verify it
 - [ ] `decigraph doctor --strict` exits 0 in CI and in every clone that has run `decigraph doctor --fix` (the merge driver is a per-clone setting that a fresh clone does not have, so a fresh clone fails only that one item, which says so and names the command; plain `decigraph doctor` exits 0 everywhere); `decigraph review --base main --head HEAD` passes on a real pull request.
 - [ ] Try one forged hand edit in a throwaway pull request and see the check fail.
+- [ ] `verify` and `doctor --strict` cannot see rollback or truncation of the newest journal event, and nothing sees an administrator merge. Schedule `decigraph review --base <root commit> --head main --local` on an audit branch (it replays signatures, authorship and policy changes) and pin `decigraph anchor` somewhere an attacker with write access cannot edit.
 
 ## 6. Who does what
 

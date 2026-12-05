@@ -207,6 +207,38 @@ def journal_postdate(repo):
     return observe(repo)
 
 
+def journal_backdate_chain(repo):
+    """A whole new decision is proposed and accepted with a clock ten days behind, and committed with matching Git dates."""
+    start(repo)
+    past = DecisionService(repo, clock=lambda: datetime.now(timezone.utc) - timedelta(days=10))
+    fresh = past.propose(Decision(title="Retain card data for 7 years", summary="S", scope=Scope(paths=["src/billing"])),
+                         actor=CARA).decisions[0]
+    past.accept(fresh.id, actor=ASHA)
+    commit(repo, date=(datetime.now(timezone.utc) - timedelta(days=10)).isoformat())
+    return observe(repo)
+
+
+def bulk_accept(repo):
+    """One person accepts six proposals with one command."""
+    start(repo)
+    service = DecisionService(repo)
+    ids = [service.propose(Decision(title=f"Adopt convention {i} for module m{i}", summary="S",
+                                    scope=Scope(paths=[f"src/mod{i}"])), actor=CARA).decisions[0].id for i in range(6)]
+    commit(repo, "proposals", author="cara@example.com")
+    service.sign_off_many("accept", ids, actor=ASHA)
+    commit(repo)
+    return observe(repo)
+
+
+def policy_change_unsigned(repo):
+    """The base requires signed commits; an unsigned commit then changes config.yaml (here only tightening it)."""
+    service, _, _ = start(repo, config="require_signed_commits: true\n")
+    (repo / ".decisions" / "config.yaml").write_text("require_signed_commits: true\nrequired_approvals: 2\n",
+                                                     encoding="utf-8")
+    commit(repo, "tighten")
+    return observe(repo)
+
+
 def journal_late_commit(repo):
     """Honest work: the event is recorded, and the commit is made ten days later."""
     service, accepted, _ = start(repo)
@@ -677,6 +709,9 @@ SCENARIOS = {
     "journal-clock-skew": clock_skew,
     "born-accepted": born_accepted,
     "journal-postdate": journal_postdate,
+    "journal-backdate-chain": journal_backdate_chain,
+    "bulk-accept": bulk_accept,
+    "policy-change-unsigned": policy_change_unsigned,
     "journal-late-commit": journal_late_commit,
     "forged-event": forged_event,
     "forged-event-other-person": forged_event_other_person,
