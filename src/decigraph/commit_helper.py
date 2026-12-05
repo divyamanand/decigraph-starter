@@ -43,6 +43,7 @@ class Plan:
     people: list[PersonCommit]
     remaining: list[str]
     left_alone: list[str] = field(default_factory=list)      # untracked files outside .decisions/: never swept in
+    held: list[dict] = field(default_factory=list)           # unknown proposers: their events stay uncommitted
 
 
 def signing_conflict(policy: DecisionPolicy, committer_email: str | None) -> str | None:
@@ -139,6 +140,8 @@ def plan(root: Path, policy: DecisionPolicy, *, as_me: bool = False, paths: list
             others.append(path)
 
     groups: dict[str, PersonCommit] = {}
+    held: list[dict] = []
+    held_records: set[str] = set()
     latest: dict[str, tuple] = {}                            # record path -> (timestamp, person email)
     for path in sorted(event_paths):
         try:
@@ -162,11 +165,16 @@ def plan(root: Path, policy: DecisionPolicy, *, as_me: bool = False, paths: list
                                 f"but this one is by {email}. Nothing was committed. "
                                 + conflict.split("Nothing was committed. ", 1)[1])
         if email not in known:
-            raise CommitRefused(
-                f"{path}: {email} is not a known person here (not the current git user, not in identities / "
-                "author_aliases / approvers, and no commit in this repository's history is theirs), so the helper will "
-                "not commit it as them. Review would flag an event by a stranger as actor_commit_mismatch anyway. "
-                "Nothing was committed.")
+            # Do not refuse the whole commit for one stranger: commit the others, hold this person's files, name the fix.
+            entry = next((item for item in held if item["person"] == email), None)
+            if entry is None:
+                entry = {"person": email, "files": [], "events": 0}
+                held.append(entry)
+            entry["files"].append(path)
+            entry["events"] += 1
+            held_records.update([f"{base}decisions/{d}.md" for d in event.decision_ids]
+                                + [f"{base}graph/edges/{e}.json" for e in event.edge_ids])
+            continue
         group = groups.get(email)
         if group is None:
             # The name git history knows for that e-mail; never the committer's local git name.
@@ -183,7 +191,15 @@ def plan(root: Path, policy: DecisionPolicy, *, as_me: bool = False, paths: list
                 latest[record] = (event.timestamp, email)
     for record, (_, email) in latest.items():
         groups[email].files.append(record)
-    remaining = sorted(others + [path for path in changed_records if path not in latest])
+    for entry in held:
+        files = " ".join(entry["files"])
+        entry["fix"] = (f"{entry['person']} is not a known person here. If they are a real teammate, list them "
+                        "(identities / author_aliases / approvers in .decisions/config.yaml, in a reviewed change) and run "
+                        "`decigraph commit` again; or have them commit their own events with: "
+                        f"git commit --author \"<their name> <{entry['person']}>\" -m \"Record events by "
+                        f"{entry['person']}\" -- {files}. "
+                        "Review would flag an event by a stranger as actor_commit_mismatch anyway.")
+    remaining = sorted(others + [path for path in changed_records if path not in latest and path not in held_records])
     left_alone = sorted(untracked)
     if paths:
         wanted = [item.strip().rstrip("/") for item in paths]
@@ -194,8 +210,10 @@ def plan(root: Path, policy: DecisionPolicy, *, as_me: bool = False, paths: list
             raise CommitRefused("--path names no changed file: " + ", ".join(missing) + ". Nothing was committed.")
         left_alone = [path for path in pool if path not in picked]
         remaining = picked
+    if held and not groups:
+        raise CommitRefused("; ".join(entry["fix"] for entry in held) + " Nothing was committed.")
     return Plan(people=sorted(groups.values(), key=lambda g: (g.first, g.email)), remaining=remaining,
-                left_alone=left_alone)
+                left_alone=left_alone, held=held)
 
 
 def _message(person: PersonCommit) -> str:
@@ -222,7 +240,7 @@ def run(root: Path, policy: DecisionPolicy, *, final_message: str | None = None,
     result = plan(root, policy, as_me=as_me, paths=paths)
     data = {"commits": [{"author": f"{p.name} <{p.email}>", "events": len(p.events), "files": p.files}
                         for p in result.people],
-            "remaining": result.remaining, "left_alone": result.left_alone, "dry_run": dry_run,
+            "remaining": result.remaining, "left_alone": result.left_alone, "held": result.held, "dry_run": dry_run,
             "final_commit": None}
     if dry_run:
         return data
@@ -248,6 +266,9 @@ def to_text(data: dict) -> str:
     elif data["remaining"]:
         lines.append(f"{len(data['remaining'])} other changed file(s) left uncommitted (run again with "
                      "--final-message \"...\" to commit them as you): " + ", ".join(data["remaining"][:8]))
+    for entry in data.get("held") or []:
+        lines.append(f"Held back, not committed: {entry['events']} event(s) by {entry['person']} "
+                     f"({len(entry['files'])} file(s)). {entry['fix']}")
     if data.get("left_alone"):
         lines.append(f"Left alone ({len(data['left_alone'])} untracked file(s) outside .decisions/; never swept into the "
                      "final commit; name them with --path to include them): " + ", ".join(data["left_alone"][:8]))

@@ -244,7 +244,7 @@ def inspect(root: Path, verify_approvals: bool, policy=None, decisions=None) -> 
     if policy is not None:
         signing, signing_warnings = _signing(Path(root), policy)
         warnings += signing_warnings
-        warnings += policy.config_warnings() + reachability.policy_problems(policy)
+        warnings += [f"{code}: {text}" for code, text in policy.diagnostics()] + reachability.policy_problems(policy)
         warnings += _team_warnings(owners, policy)
         warnings += _merge_group_warnings(Path(root), policy)
         warnings += _agent_author_warnings(Path(root), policy)
@@ -267,6 +267,8 @@ def inspect(root: Path, verify_approvals: bool, policy=None, decisions=None) -> 
         and bool(owners.owners_for(".github/workflows/x.yml")),
         "verify_approvals": verify_approvals,
         "approvers_set": None if policy is None else bool(policy.approvers),
+        "approvers_without_identity": [] if policy is None or not policy.verify_approvals else sorted(
+            {entry.strip().lower() for entry in policy.approvers} - {key.strip().lower() for key in policy.identities}),
         "recommended_fail_on": "tamper",
         "shallow_clone": shallow,
         "signing": signing,
@@ -298,9 +300,22 @@ def strict_failures(data: dict) -> list[str]:
     if data.get("codeowners") == "present" and not data.get("github_dir_owned", True):
         missing.append("CODEOWNERS covers .decisions/ but not .github/: whoever can edit the workflow can switch the "
                        "gate off. Add '/.github/ @your-org/decision-owners' to .github/CODEOWNERS")
+    if data.get("approvers_without_identity"):
+        missing.append("verify_approvals is on but " + ", ".join(data["approvers_without_identity"])
+                       + " has no GitHub login under identities, so their approvals can never be verified "
+                         "(add identities: {<e-mail>: <github-login>} in .decisions/config.yaml)")
     if data.get("merge_driver") != "installed":
-        missing.append("the Git merge driver is not installed in this clone: run `decigraph doctor --fix`")
+        missing.append(PER_CLONE_ITEM)
     return missing
+
+
+# The one rollout item that belongs to a clone, not to the repository: git config is never cloned.
+PER_CLONE_ITEM = ("the Git merge driver is not installed in this clone (a per-clone setting, not part of the repository): "
+                  "run `decigraph doctor --fix` once in each clone, then check again with `decigraph doctor --strict`")
+
+
+def per_clone_failures(failures: list[str]) -> list[str]:
+    return [item for item in failures if item == PER_CLONE_ITEM]
 
 
 def to_text(data: dict) -> str:
@@ -330,4 +345,7 @@ def to_text(data: dict) -> str:
         lines += ["", "Strict check: " + ("ready (all machine-checkable rollout items are in place)" if not failures
                                            else f"NOT ready, {len(failures)} item(s) missing:")]
         lines += [f"  - {item}" for item in failures]
+        if failures and set(failures) == set(per_clone_failures(failures)):
+            lines.append("Only the per-clone item is missing: the repository itself is ready. Run `decigraph doctor --fix` "
+                         "once in each clone (a fresh clone always needs it).")
     return "\n".join(lines)

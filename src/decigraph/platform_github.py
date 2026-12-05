@@ -87,7 +87,14 @@ def _http_failure(error: urllib.error.HTTPError) -> PlatformError:
         403: "the token lacks permission to read this pull request",
         404: "repository or pull request not found, or the token cannot see it",
     }.get(status, "unexpected response")
-    return PlatformError(f"GitHub API error: HTTP {status} ({meaning})")
+    extra = ""
+    if status == 403:
+        needs = headers.get("X-Accepted-GitHub-Permissions")
+        extra = (f". GitHub answered that it needs: {needs[:120]}" if needs else "") + (
+            ". Fix: give the workflow (or job) `permissions: pull-requests: read` (and `contents: read`); for a pull request from a fork pass a token "
+            "that has pull-requests: read as the Action's github-token input; with SSO "
+            "enforced, authorise the token for the organisation")
+    return PlatformError(f"GitHub API error: HTTP {status} ({meaning}){extra}")
 
 
 def _parse(reviews: list, head_sha: str) -> ApproverReport:

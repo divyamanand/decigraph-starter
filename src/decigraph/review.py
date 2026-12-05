@@ -452,7 +452,10 @@ def _policy_findings(root: Path, base_commit: str, head: str | None, directory: 
             "policy_weakened", "error",
             f"This change weakens the approval rules in {path}: " + "; ".join(weaker)
             + ". It was reviewed against the base branch's rules. Weaken them in a separate, "
-              "reviewed change that does not also record decisions.", path=path))
+              "reviewed change that does not also record decisions. A weakening never passes on approval alone, "
+              "not even a CODEOWNER's: after the CODEOWNERs approve this policy-only pull request, an administrator "
+              "merges it with the failing check overridden; later pull requests are then judged by the new rules.",
+            path=path))
     elif onboarding:
         unresolved_teams: list[str] = []
         approver = _owner_approval(root, base_commit, directory, platform, base_policy, unresolved_teams)
@@ -1331,9 +1334,37 @@ def _quorum_reach_findings(root: Path, base_commit: str, head: str | None, direc
              for text in reachability.policy_problems(head_policy)]
     base_scopes = {text for _, text in reachability.decision_problems(
         base_policy, list(after.decisions.values()))}
-    found += [Finding("quorum_unreachable", "warning", text, (decision.id,), new=text not in base_scopes or decision.id in added)
-              for decision, text in reachability.decision_problems(head_policy, list(after.decisions.values()))]
+    for decision, text in reachability.decision_problems(head_policy, list(after.decisions.values())):
+        retire = f"decigraph reject {decision.id} --reason \"cannot reach quorum\""
+        if text in base_scopes and decision.id not in added:
+            # H68: a proposal the base already could not satisfy is one info line, not a new warning on every pull request
+            found.append(Finding("stuck_proposal", "info", f"Stuck proposal: {text} To retire it: `{retire}`.",
+                                 (decision.id,), new=False))
+        else:
+            found.append(Finding("quorum_unreachable", "warning", f"{text} If it should not wait for that, retire it: "
+                                 f"`{retire}`.", (decision.id,), new=True))
+    found += _narrowing_findings(base_policy, head_policy, after, path, added)
     return found
+
+
+def _narrowing_findings(base_policy: DecisionPolicy, head_policy: DecisionPolicy, after: State, path: str,
+                        added: set[str]) -> list[Finding]:
+    """policy_narrows_in_flight (warning): proposals the base rules could decide that the head's rules cannot."""
+    if base_policy.path_approvers == head_policy.path_approvers and base_policy.approvers == head_policy.approvers:
+        return []
+    from decigraph import reachability
+    stranded = [decision for decision in after.decisions.values() if decision.status == "proposed"
+                and decision.id not in added and reachability.eligible(base_policy, decision) >= base_policy.required_approvals
+                and reachability.eligible(head_policy, decision) < head_policy.required_approvals]
+    if not stranded:
+        return []
+    names = "; ".join(f"'{decision.title}'" for decision in stranded[:5]) + (
+        f" and {len(stranded) - 5} more" if len(stranded) > 5 else "")
+    return [Finding("policy_narrows_in_flight", "warning",
+                    f"This change narrows who may decide, and {len(stranded)} proposal(s) already waiting can no longer "
+                    f"gather {head_policy.required_approvals} approval(s) from the people the new rules allow: {names}. "
+                    "Widen the rule again, or retire them (decigraph reject <id>) before merging.",
+                    tuple(decision.id for decision in stranded), path=path)]
 
 
 LARGE_CHANGE = 300      # H62: above this many touched decisions, overlap is summarised per component (not pair by pair)
@@ -1521,10 +1552,14 @@ def review(root: str | Path, base: str, head: str | None = None, *, directory: s
     report.findings.extend(_path_violations(policy, new_events, after, before))
     # H54: a weak setting the base already has is not "introduced here"; one that only the head's config has is.
     head_policy = _parse_policy(_config_text(root, head, directory)) or policy
-    already_weak = set(policy.config_warnings())
-    for warning in dict.fromkeys([*policy.config_warnings(), *head_policy.config_warnings()]):
-        report.findings.append(Finding("approvers_empty", "warning", warning, path=f"{directory}/{CONFIG_FILENAME}",
-                                       new=warning not in already_weak))
+    already_weak = set(policy.diagnostics())
+    for code, warning in dict.fromkeys([*policy.diagnostics(), *head_policy.diagnostics()]):
+        if code == "approver_without_identity":
+            continue            # doctor, validate and `doctor --strict` say it; turning verify_approvals on stays a clean tightening
+        # a path rule naming someone outside approvers fails at the first approve: an error in the config PR itself
+        level = "error" if code == "path_approver_not_listed" else "warning"
+        report.findings.append(Finding(code, level, warning, path=f"{directory}/{CONFIG_FILENAME}",
+                                       new=(code, warning) not in already_weak))
     if (before.decisions or before.events) and not after.decisions and not after.events:
         report.findings.append(Finding(
             "decisions_removed", "error",
