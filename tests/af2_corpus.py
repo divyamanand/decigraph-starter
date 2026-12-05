@@ -71,3 +71,38 @@ NEGATIVES = [
     ("Deploy with blue-green releases", "Production releases use a blue-green switch.", "Release candidates are tagged on main", "RC tags are created on the main branch."),
     ("Allow guest checkout without an account", "Shoppers may check out as guests.", "Do not allow guest checkout without an account", "Every shopper must have an account."),
 ]
+
+# Second held-out set, written AFTER the first one had been looked at and BEFORE any lexicon was added (a fresh check that the
+# folding table generalises instead of memorising HELD_OUT).
+HELD_OUT_2 = [
+    ("Use DynamoDB for session storage", "Session records are stored in DynamoDB.", "Sessions persist in Dynamo", "Session state is kept in a DynamoDB table."),
+    ("Require code review before merging", "Every merge needs a reviewed pull request.", "No merge without a peer review", "Pull requests must be reviewed by a colleague before they merge."),
+    ("Use Sentry for error tracking", "Application errors are reported to Sentry.", "Track application errors in Sentry", "Exceptions are sent to Sentry."),
+    ("Adopt trunk-based development", "Developers commit to main in small steps.", "Work trunk-based, short-lived branches only", "Teams integrate into main daily; branches live for hours."),
+    ("Use Protobuf for event payloads", "Event payloads are encoded as Protobuf.", "Encode events as protobuf messages", "Messages on the event channel use Protobuf encoding."),
+    ("Serve static assets from a CDN", "Images and scripts come from the CDN.", "Put static files behind a CDN", "Static content is delivered by a content delivery network."),
+    ("Use PostgreSQL row level security for tenants", "Tenant isolation uses PostgreSQL row level security.", "Isolate tenants with Postgres RLS", "Row level security in Postgres separates tenant data."),
+    ("Use Prometheus for metrics", "Service metrics are scraped by Prometheus.", "Collect service metrics with Prometheus", "Prometheus scrapes metrics from every service."),
+    ("Run database migrations with Flyway", "Schema changes are applied by Flyway.", "Apply schema migrations using Flyway", "Flyway runs the database migrations."),
+    ("Store uploaded files in S3", "Customer uploads are stored in S3.", "Keep customer uploads in an S3 bucket", "Uploaded documents live in Amazon S3."),
+    ("Use JWT for API authentication", "APIs authenticate callers with JWT bearer tokens.", "Authenticate API calls with JSON web tokens", "API requests carry a JWT bearer token."),
+    ("Adopt Kotlin for Android development", "New Android code is written in Kotlin.", "Write Android apps in Kotlin", "Android development uses Kotlin."),
+    ("Use Helm charts for deployments", "Kubernetes deployments are packaged as Helm charts.", "Package Kubernetes releases as Helm charts", "Deployments are described with Helm."),
+    ("Use Slack for incident communication", "Incidents are coordinated in a Slack channel.", "Coordinate incidents through Slack", "A dedicated Slack channel is opened for each incident."),
+    ("Send SMS codes for password reset", "Password reset sends a code by SMS.", "Reset passwords with an SMS code", "A reset code is texted to the user."),
+    ("Use Cloudflare for DNS", "DNS zones are hosted at Cloudflare.", "Host our DNS zones on Cloudflare", "Cloudflare serves the DNS."),
+]
+NEGATIVES_2 = [
+    ("Use DynamoDB for session storage", "Session records are stored in DynamoDB.", "DynamoDB tables use on-demand capacity", "Dynamo capacity is billed on demand."),
+    ("Require code review before merging", "Every merge needs a reviewed pull request.", "Pull requests are squashed when merged", "Merges squash all commits into one."),
+    ("Use Sentry for error tracking", "Application errors are reported to Sentry.", "Sentry alerts page the on-call engineer", "A Sentry alert rule pages on-call."),
+    ("Serve static assets from a CDN", "Images and scripts come from the CDN.", "CDN cache lifetime is one day", "Assets are cached for a day at the edge."),
+    ("Use Prometheus for metrics", "Service metrics are scraped by Prometheus.", "Prometheus retention is 15 days", "Metrics are kept for 15 days."),
+    ("Store uploaded files in S3", "Customer uploads are stored in S3.", "Uploads are limited to 25 MB", "A file may not exceed 25 MB."),
+    ("Use JWT for API authentication", "APIs authenticate callers with JWT bearer tokens.", "JWT signing keys rotate every quarter", "The signing key is replaced each quarter."),
+    ("Adopt Kotlin for Android development", "New Android code is written in Kotlin.", "Android builds run on every pull request", "CI builds the Android app per PR."),
+    ("Use Helm charts for deployments", "Kubernetes deployments are packaged as Helm charts.", "Helm releases are named after the service", "Each Helm release carries the service name."),
+    ("Use Slack for incident communication", "Incidents are coordinated in a Slack channel.", "Incident reviews happen within five days", "A post-incident review is held in five working days."),
+    ("Send SMS codes for password reset", "Password reset sends a code by SMS.", "Password length must be at least 12 characters", "Passwords shorter than twelve characters are refused."),
+    ("Use Cloudflare for DNS", "DNS zones are hosted at Cloudflare.", "Cloudflare WAF blocks known bad bots", "The Cloudflare firewall drops bot traffic."),
+]
