@@ -48,8 +48,8 @@ def test_signed_commits_block_outside_contributors_and_the_docs_say_so():
     forks = section(README, "### Pull requests from forks", "###")
     assert "require_signed_commits" in forks and "outside contributor" in forks
     assert "signing_keys" in forks and "trusted_committers" in forks
-    assert "outside contributors" in CHECKLIST.split("require_signed_commits", 1)[1][:900]
-    assert "outside contributor" in SIGNING
+    assert "outside contributors" in CHECKLIST.split("## 2.", 1)[1].split("require_signed_commits", 1)[1][:900]
+    assert "outside contributor" in SIGNING.lower()
 
 
 def test_codeowner_teams_bootstrap_has_a_first_step():

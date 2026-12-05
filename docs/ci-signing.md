@@ -55,6 +55,22 @@ With `signing_keys`, the key that signed a commit must be one of its **author's*
 
 The `signer_mismatch` message in the pull request comment names the signer it saw and repeats these steps.
 
+## A long `GNUPGHOME` breaks gpg-agent
+
+`gpg-agent` talks over a Unix socket inside `GNUPGHOME`, and a socket path is limited to about 100 characters. A CI keyring
+under a deep path (a long workspace directory, a nested temp folder) makes the agent fail with "can't connect to the
+gpg-agent", after which every commit is reported `commit_unsigned` (`E`) although it was signed correctly. Keep
+`GNUPGHOME` short (for example `export GNUPGHOME=$(mktemp -d /tmp/gh.XXXXXX)`, `chmod 700` it) before running
+`scripts/import-signing-keys.sh`.
+
+## Outside contributors under `require_signed_commits`
+
+A contributor from a fork whose key is not listed under `signing_keys` cannot add a decision event: the commit fails
+`commit_unsigned` or `signer_mismatch`, by design. Routes: a maintainer records the proposal under their own signed
+identity from an issue; an owner adds the contributor's key (a policy pull request a CODEOWNER approves, then
+`signing-keys-dir` carries the public key); or a signing bot under `trusted_committers` re-records it. Pull requests with
+no `.decisions/` change are not affected. See "Pull requests from forks" in the README.
+
 ## Squash merges, `merge_group` and noreply authors
 
 - **Squash merge.** One squashed commit has one author, so events written by several people become
@@ -90,7 +106,7 @@ jobs:
         run: pip install <decigraph package> && decigraph verify   # hashes, chains, policy; no approvals
 ```
 
-`decigraph doctor` warns when other workflows use `merge_group` and the DeciGraph workflow does not.
+`decigraph doctor` warns when other workflows use `merge_group` and the DeciGraph workflow does not. When the DeciGraph job is a required check and a merge queue is on, the workflow must trigger on `merge_group`, or queue entries wait for a check that never reports.
 
 ## What this does not give you
 
