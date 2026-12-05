@@ -114,6 +114,20 @@ def test_event_and_author_date_a_week_before_the_committer_date_is_a_skew(git_re
     assert any(f.code == "event_timestamp_skew" for f in report.findings), report.findings
 
 
+def test_event_dated_with_a_backdated_committer_date_but_an_honest_author_date_is_a_skew(git_repo):
+    config(git_repo, THREE)
+    commit(git_repo, "init", when=NOW - timedelta(days=10))
+    git(git_repo, "branch", "base")
+    clocked(git_repo, NOW - timedelta(days=7)).propose(
+        Decision(title="Orders live in PostgreSQL", summary="S", scope=Scope(paths=["src/a.py"])), actor=ASHA)
+    git(git_repo, "add", "-A")
+    env = {**os.environ, "GIT_COMMITTER_DATE": (NOW - timedelta(days=7)).isoformat()}
+    subprocess.run(["git", "-C", str(git_repo), "commit", "-q", "-m", "committer date set back"],
+                   check=True, env=env, capture_output=True)
+    report = review.review(git_repo, "base", "HEAD")
+    assert any(f.code == "event_timestamp_skew" and f.level == "warning" for f in report.findings), report.findings
+
+
 def test_audit_prints_an_evidence_table_and_findings_by_commit(git_repo, monkeypatch, capsys):
     monkeypatch.chdir(git_repo)
     config(git_repo, THREE)
