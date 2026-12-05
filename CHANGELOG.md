@@ -14,7 +14,13 @@ change is defined in [docs/semver-policy.md](docs/semver-policy.md).
   accepted in the change (also in `review --format json` as `covering`). None of it depends on the contradiction word lists, and it is also made when `candidate_check` is off.
 - `revives_retired_decision` (warning, replaces `superseded_repeat`): a new decision that brings back a rejected, superseded or deprecated one, by its title or by the
   same topic in other words in an overlapping scope. `propose` says "This revives a retired decision" (`retired_matches` in `--json`).
-### Changed
+### Changed (PM ergonomics and onboarding docs)
+- `deprecate --query` and `reject --query` print the titles they matched; beyond 3 matches they change nothing without `--yes` (or `--dry-run`, which lists and writes nothing), and a script without a terminal exits non-zero with the exact command. `deprecate --tag` and `--from-import` also take proposed and rejected decisions, so legacy Deprecated and Superseded ADRs can be retired as `deprecated` by an approver (one journaled event each; the import itself still accepts nothing).
+- `show` and `status` count the approvals a decision sent back by a guarded `correct` really needs (`1 of 2 (needs 1 more)`, not `1 of 1`).
+- A triage waiver by the person an agent proposed for says so ("on whose behalf agent:x proposed ..."), and `review` adds to `triage_required` why an existing link between the pair does not count.
+- The team-lookup 403 no longer blames the pull-request permission; it says the token cannot read the team's members and names the fixes.
+- `doctor --strict` fails on placeholder `signing_keys` values (`REPLACE_ME`, `<fingerprint>`, zeros, one repeated character).
+- Docs: pull requests from forks (read-only token, no comment, no team read, why not `pull_request_target`), who does what in a rollout, the shared-checkout trap, recall stated as ~76% held out and 28-64% on reviewers' own wording, and the journal-delete row no longer implies `verify` alone sees every deletion.
 - Contradiction recall: the word lists cover technology swaps (thiserror/anyhow, env_logger/tracing, SwiftUI/UIKit, DX12/Vulkan/Metal, AES/3DES ...), skipped or
   disabled safeguards ("skip encryption", "disable MFA", "password only", "retries set to zero", "never rollback"), unlimited and forever as numbers, opt-in versus on by default,
   where state is stored, encryption in transit only, views versus tables and history versus overwrite. Measured on 46 pairs written beforehand: 32 to 35 caught; 21 to 45 of 45 on the reproductions.

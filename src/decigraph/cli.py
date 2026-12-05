@@ -408,6 +408,12 @@ def collapse_merge_lines(items: list[dict]) -> list[dict]:
     return kept
 
 
+def _approvals_needed(required: int, decision) -> int:
+    """A proposal sent back by a guarded `correct` keeps its corrector's approval and needs a second person even
+    when the project requires one."""
+    return max(required, 2 if decision.approvals else 1)
+
+
 def cmd_show(args: argparse.Namespace) -> None:
     service = open_service(args)
     decision = service.get(args.id)
@@ -437,7 +443,9 @@ def cmd_show(args: argparse.Namespace) -> None:
     lines += [f"  {item['name'] or item['id']}{' (agent)' if item['kind'] == 'agent' else ''} — {', '.join(item['roles'])}"
               for item in people] or ["  —"]
     if decision.status == "proposed":
-        lines.append(f"  approvals: {len(decision.approvals)} of {needed}")
+        needed = _approvals_needed(needed, decision)
+        have = len(decision.approvals)
+        lines.append(f"  approvals: {have} of {needed}" + (f" (needs {needed - have} more)" if needed > have else ""))
     if data["decision"].get("approval") and decision.approval.mode == "agent":
         lines.append(f"  confirmed by a person: {person(decision.approval.confirmed_by) if decision.approval.confirmed_by else 'not yet'}")
     if decision.review_by:
@@ -592,6 +600,7 @@ def _report_sign_off(args: argparse.Namespace, result, unchecked: int = 0, servi
     data = {"action": result.action, "done": len(result.decisions), "accepted": len(accepted),
             "awaiting_more_approvals": len(waiting), "skipped": len(result.skipped),
             "ids": [d.id for d in result.decisions],
+            "decisions": [{"id": d.id, "title": d.title} for d in result.decisions],
             "skipped_decisions": [{"id": item.reference, "title": item.title, "reason": item.reason}
                                   for item in result.skipped],
             "warnings": [{"code": w.code, "message": w.message} for w in result.warnings
@@ -661,7 +670,7 @@ def _bulk_retire(name: str, done: str, call: Callable, chosen_status: str) -> Ca
     def handler(args: argparse.Namespace) -> None:
         ids = list(args.ids)
         by_rule = bool(args.query or args.from_import or args.tag)
-        if len(ids) == 1 and not by_rule:
+        if len(ids) == 1 and not by_rule and not args.dry_run:
             args.id = ids[0]
             return single(args)
         if not ids and not by_rule:
@@ -674,14 +683,18 @@ def _bulk_retire(name: str, done: str, call: Callable, chosen_status: str) -> Ca
         actor = current_actor(service.repository_root, agent_id=args.as_agent)
         chosen: list[str] = []
         if by_rule:
-            wanted = DecisionQuery(statuses={chosen_status}, tags=args.tag or [], limit=1_000_000)
+            # A tag or an import batch names a known set (legacy Deprecated/Superseded ADRs arrive as proposals), so
+            # deprecate may retire proposed and rejected ones too; a loose --query only ever reaches accepted ones.
+            chosen_states = ({"accepted", "proposed", "rejected"}
+                             if name == "deprecate" and (args.tag or args.from_import) else {chosen_status})
+            wanted = DecisionQuery(statuses=chosen_states, tags=args.tag or [], limit=1_000_000)
             if args.from_import:
                 try:
                     wanted_ids, wanted_titles = importer.batch_references(args.from_import)
                 except (OSError, ValueError) as error:
                     raise CliError(f"{args.from_import}: cannot read the import batch ({error})") from None
                 titles, known = set(wanted_titles), set(wanted_ids)
-                found = [d for d in service.list(DecisionQuery(statuses={chosen_status}, limit=1_000_000))
+                found = [d for d in service.list(DecisionQuery(statuses=chosen_states, limit=1_000_000))
                          if d.id in known or d.title.strip() in titles]
                 if args.query or args.tag:
                     narrowed = {d.id for d in service.search(args.query, wanted)}
@@ -691,9 +704,51 @@ def _bulk_retire(name: str, done: str, call: Callable, chosen_status: str) -> Ca
             chosen = [d.id for d in found]
             if not chosen and not ids:
                 raise CliError(f"No decisions matched the selection; nothing to {name}")
+        if by_rule or args.dry_run:
+            listed = list(found) if by_rule else []
+            for reference in ids:
+                try:
+                    listed.append(service.get(reference))
+                except ServiceError as error:
+                    raise CliError(str(error)) from None
+            _confirm_retire(args, name, listed)
         _report_retire(args, service.retire_many(name, [*ids, *chosen], actor=actor, reason=reason))
     handler.__name__ = f"cmd_{name}"
     return handler
+
+
+_RETIRE_LIST_CAP = 25
+
+
+def _title_lines(decisions, cap: int = _RETIRE_LIST_CAP) -> list[str]:
+    lines = [f"  {d.title} ({d.id[:12]})" for d in decisions[:cap]]
+    if len(decisions) > cap:
+        lines.append(f"  ... and {len(decisions) - cap} more (--json lists every one)")
+    return lines
+
+
+def _confirm_retire(args: argparse.Namespace, name: str, found: list) -> None:
+    """--query is a loose word match: beyond 3 hits show the titles and ask for --yes (or stop at --dry-run)."""
+    verb = "reject" if name == "reject" else "deprecate"
+    if args.dry_run:
+        emit(args, {"action": name, "dry_run": True, "would": len(found),
+                    "decisions": [{"id": d.id, "title": d.title} for d in found]},
+             f"Would {verb} {len(found)} decision(s); nothing was written:\n" + "\n".join(_title_lines(found)))
+        raise SystemExit(0)
+    if not (args.query and len(found) > 3) or args.yes:
+        return
+    quoted = args.query.replace('"', '\\"')
+    command = f'decigraph {name} --query "{quoted}" --reason "..." --yes'
+    message = (f"--query {args.query!r} matches {len(found)} decisions (a loose word match, and {verb} cannot be undone). "
+               f"Nothing was changed:\n" + "\n".join(_title_lines(found)) +
+               f"\nCheck the list, then run: {command}\nOr add --dry-run to see this list without changing anything; "
+               f"or name the decisions by id.")
+    if sys.stdin.isatty() and sys.stdout.isatty():
+        print(message)
+        if input(f"{verb.capitalize()} all {len(found)}? [y/N] ").strip().lower() in ("y", "yes"):
+            return
+        raise SystemExit(1)
+    raise CliError(message)
 
 
 def _report_retire(args: argparse.Namespace, result) -> None:
@@ -702,11 +757,13 @@ def _report_retire(args: argparse.Namespace, result) -> None:
         groups.setdefault(_UUID_IN_REASON.sub("<id>", item.reason), []).append(item)
     data = {"action": result.action, "done": len(result.decisions), "skipped": len(result.skipped),
             "ids": [d.id for d in result.decisions],
+            "decisions": [{"id": d.id, "title": d.title} for d in result.decisions],
             "skipped_decisions": [{"id": item.reference, "title": item.title, "reason": item.reason}
                                   for item in result.skipped]}
     verb = "Rejected" if result.action == "reject" else "Deprecated"
     lines = [f"{verb} {len(result.decisions)} decision(s) in one step (one journal event each)."
              if result.decisions else f"Nothing was {verb.lower()}."]
+    lines.extend(_title_lines(list(result.decisions)))
     if result.skipped:
         lines.append(f"Skipped {len(result.skipped)} (each judged on its own; the rest went through):")
         for reason, items in sorted(groups.items(), key=lambda pair: -len(pair[1])):
@@ -1128,7 +1185,7 @@ def cmd_status(args: argparse.Namespace) -> None:
                      "--tag, --path, --mine, --no-legacy.")
 
     def proposal_row(decision: Decision) -> str:
-        return f"  {decision_row(serialize.brief(decision))}  ({len(decision.approvals)} of {policy.required_approvals} approvals)"
+        return f"  {decision_row(serialize.brief(decision))}  ({len(decision.approvals)} of {_approvals_needed(policy.required_approvals, decision)} approvals)"
 
     def grouped(heading: str, items: list[Decision]) -> list[str]:
         out = ["", heading]
@@ -1409,6 +1466,8 @@ def build_parser() -> argparse.ArgumentParser:
         sub.add_argument("--tag", action="append", metavar="TAG",
                          help=f"every {chosen_word} decision with this scope tag (for example legacy-status:rejected)")
         sub.add_argument("--reason", "--note", "-m", help='why (required; --note is the same flag)')
+        sub.add_argument("--yes", action="store_true", help="go ahead when --query matches more than 3 decisions")
+        sub.add_argument("--dry-run", action="store_true", help="list the decisions that would be retired; write nothing")
         expected_revision_flag(sub)
     sub = add("confirm", cmd_confirm, "Confirm decisions that an AI agent accepted")
     sub.add_argument("ids", nargs="*", metavar="id")

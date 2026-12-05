@@ -7,10 +7,12 @@ One page. Without these, DeciGraph **detects** tampering in a pull request but d
 - [ ] Branch protection on the default branch: require pull requests, **require review from Code Owners**, include administrators, no force-push.
 - [ ] `.github/CODEOWNERS` covers **`.decisions/`** and **`.github/`** (`/.decisions/ @your-org/decision-owners`, `/.github/ @your-org/decision-owners`). Without `.github/` a pull request can delete the check (README row `workflow-edit`). A team entry needs a token that can read teams, or its members listed under `codeowner_teams` (pm-guide, "CODEOWNERS with a team"); `decigraph doctor` warns when neither is in place.
 
+- [ ] Outside contributors open pull requests from **forks**. Read "Pull requests from forks" in the README before relying on the comment or on `verify_approvals`: on a fork the token is read-only, so no comment is posted (the check result and the step summary still are), and a team in CODEOWNERS cannot be read. Keep the sample on `pull_request`; do not switch to `pull_request_target`.
+
 ## 2. Make identity real
 - [ ] List explicit `approvers` (e-mail addresses). Left unset, any e-mail address counts as a person, so an address nobody has seen can approve, and an agent can mint one. Tightening `approvers` or `allow_self_approval` later never invalidates decisions accepted before the change (they keep standing); only decisions accepted after it need the new rules.
 - [ ] `verify_approvals: true` and `identities` (git e-mail to GitHub login) for every approver: an approval counts only if that account also approved the pull request.
-- [ ] `require_signed_commits: true` and `signing_keys` (one key fingerprint per person), so a commit can carry only its signer's events. Import the keys on the CI runner from the base branch: [ci-signing.md](ci-signing.md).
+- [ ] `require_signed_commits: true` and `signing_keys` (one REAL key fingerprint per person, not a stand-in such as `REPLACE_ME`; `decigraph doctor --strict` fails on placeholders), so a commit can carry only its signer's events. Import the keys on the CI runner from the base branch: [ci-signing.md](ci-signing.md).
 - [ ] `author_aliases` for GitHub noreply or second addresses (`12345+ben@users.noreply.github.com: ben@example.com`), or `actor_commit_mismatch` fires on honest commits. An agent that commits as `noreply@anthropic.com` needs the same mapping (or a `trusted_committers` bot with signing); a person's GitHub approval does not excuse events in a commit by an unlisted author.
 - [ ] Turning these on is tightening: `review` reports it as the info finding `policy_strengthened` (one line in the pull request comment), and the check passes. Loosening any of them later (fewer approvals, `approvers` emptied, a check turned off) is the error `policy_weakened`, which no approval excuses: do it in its own reviewed pull request. Adding people (the onboarding path) is `policy_changed` until a CODEOWNER of `.decisions/config.yaml` approves that pull request on GitHub (`policy_change_approved`); make it a small policy-only pull request.
 
@@ -27,6 +29,23 @@ One page. Without these, DeciGraph **detects** tampering in a pull request but d
 ## 5. Verify it
 - [ ] `decigraph doctor --strict` exits 0 in CI and in every clone that has run `decigraph doctor --fix` (the merge driver is a per-clone setting that a fresh clone does not have, so a fresh clone fails only that one item, which says so and names the command; plain `decigraph doctor` exits 0 everywhere); `decigraph review --base main --head HEAD` passes on a real pull request.
 - [ ] Try one forged hand edit in a throwaway pull request and see the check fail.
+
+## 6. Who does what
+
+Signed commits per person and the command line are an engineering setup, not something to ask every product manager to do. Split the rollout like this:
+
+| Task | Engineer | Product manager or other approver |
+| --- | --- | --- |
+| Branch protection, required check, CODEOWNERS, workflow, token | does it | - |
+| `approvers`, `identities`, `signing_keys`, `author_aliases` in `config.yaml` (reviewed pull request) | opens it with the real e-mails and key fingerprints | confirms the list of approvers is the right people |
+| Keys and signing set up on each machine | sets it up with the person once | signs commits without thinking about it |
+| `decigraph doctor --strict` in CI and each clone | runs it, fixes the items | - |
+| Proposing, accepting, rejecting, deprecating a decision | - | does it (CLI, or an engineer pairs for the first week) |
+| Reading "Read these before signing" and the pull request comment | - | does it: this is the control that does not depend on the detector |
+| Triage of `triage_required` (a person who proposed neither decision) | names the rota | takes turns |
+| Merge repair after two branches changed one decision (`decigraph repair`) | does it | - |
+
+A decision is accepted only by the person's own `decigraph accept` under their own identity (nobody can accept for someone else), so a product manager who will approve needs the CLI once, set up by an engineer. Plan for the first few decisions to be recorded together, with the engineer at the next desk, and keep `allow_agent_accept: false`.
 
 ## What remains undetected (by design)
 - A repository **admin** who disables protection or the workflow; edits that never reach a pull request.

@@ -168,12 +168,34 @@ def _helper_in_use(root: Path) -> bool:
     return False
 
 
+_PLACEHOLDER_WORDS = ("replace", "todo", "tbd", "your", "fingerprint", "changeme", "placeholder", "example", "<", ">",
+                      "fixme", "insert", "xxxx", "deadbeef", "12345678", "abcdef")
+
+
+def placeholder_signing_keys(signing_keys: dict) -> list[str]:
+    """``person: value`` for each signing_keys entry that is plainly a stand-in (a word, <...>, zeros or one repeated
+    character) rather than a key fingerprint, key id or signer e-mail."""
+    found = []
+    for person, values in sorted(signing_keys.items()):
+        for value in values:
+            text = str(value).strip().lower()
+            if "@" in text:
+                bare = text.split("@", 1)[0]
+                fake = any(word in bare for word in ("replace", "todo", "your", "changeme", "placeholder", "<", ">"))
+            else:
+                fake = len(set(text)) <= 2 or any(word in text for word in _PLACEHOLDER_WORDS)
+            if fake:
+                found.append(f"{person}: {value}")
+    return found
+
+
 def _signing(root: Path, policy) -> tuple[dict, list[str]]:
     """What the signing settings are, what they leave open, and (when signing is required) what git says about HEAD."""
     required = bool(policy.require_signed_commits)
     keyed = set(policy.signing_keys)
     info = {"require_signed_commits": required, "signing_keys": sorted(keyed),
-            "trusted_committers": list(policy.trusted_committers), "head_signature": None}
+            "trusted_committers": list(policy.trusted_committers), "head_signature": None,
+            "placeholder_keys": placeholder_signing_keys(policy.signing_keys)}
     warnings: list[str] = []
     if policy.trusted_committers and not required:
         warnings.append(
@@ -290,6 +312,10 @@ def strict_failures(data: dict) -> list[str]:
     if not (data.get("signing") or {}).get("require_signed_commits"):
         missing.append("require_signed_commits is off: commit authorship is advisory "
                        "(set require_signed_commits: true and signing_keys; see docs/ci-signing.md)")
+    if (data.get("signing") or {}).get("placeholder_keys"):
+        missing.append("signing_keys holds placeholder values, not key fingerprints (" + "; ".join(data["signing"]["placeholder_keys"])
+                       + "): nobody's commits can match them. Put each person's real fingerprint (gpg --list-keys "
+                         "--with-colons, lowercase, no spaces) or signer e-mail; see docs/ci-signing.md")
     if data.get("codeowners") != "present":
         missing.append("CODEOWNERS does not cover .decisions/: add '/.decisions/ @your-org/decision-owners' to "
                        ".github/CODEOWNERS and require Code Owner review in branch protection")

@@ -52,7 +52,7 @@ def _next_link(header: str | None) -> str | None:
     return None
 
 
-def _get(url: str, token: str, timeout: float) -> tuple[object, str | None]:
+def _get(url: str, token: str, timeout: float, team: bool = False) -> tuple[object, str | None]:
     request = urllib.request.Request(url, headers={
         "Authorization": f"Bearer {token}",
         "Accept": "application/vnd.github+json",
@@ -65,7 +65,7 @@ def _get(url: str, token: str, timeout: float) -> tuple[object, str | None]:
             raw = response.read()
             link = response.headers.get("Link")
     except urllib.error.HTTPError as error:
-        raise _http_failure(error) from None
+        raise _http_failure(error, team) from None
     except (urllib.error.URLError, OSError, ValueError) as error:
         reason = getattr(error, "reason", error)
         raise PlatformError(f"network error talking to the GitHub API: {type(reason).__name__}") from None
@@ -75,7 +75,7 @@ def _get(url: str, token: str, timeout: float) -> tuple[object, str | None]:
         raise PlatformError("GitHub API returned malformed JSON") from None
 
 
-def _http_failure(error: urllib.error.HTTPError) -> PlatformError:
+def _http_failure(error: urllib.error.HTTPError, team: bool = False) -> PlatformError:
     status, headers = error.code, error.headers
     if status == 429 or (status == 403 and (
             headers.get("x-ratelimit-remaining") == "0" or headers.get("Retry-After") is not None)):
@@ -84,11 +84,18 @@ def _http_failure(error: urllib.error.HTTPError) -> PlatformError:
         return PlatformError(f"GitHub API rate limit hit (HTTP {status}){hint}")
     meaning = {
         401: "the token was rejected",
-        403: "the token lacks permission to read this pull request",
-        404: "repository or pull request not found, or the token cannot see it",
+        403: ("the token cannot read the members of the team" if team
+              else "the token lacks permission to read this pull request"),
+        404: ("team not found, or the token cannot see it" if team
+              else "repository or pull request not found, or the token cannot see it"),
     }.get(status, "unexpected response")
     extra = ""
-    if status == 403:
+    if status == 403 and team:
+        extra = (". The default Actions token cannot read an organisation's teams (the pull-request permission is not the "
+                 "problem). Fix: pass a token that may read the team (a fine-grained token with organisation Members: "
+                 "read, or a classic one with read:org) as the Action's github-token input, or list the team's members "
+                 "under codeowner_teams in the base config.yaml, or name people instead of the team in CODEOWNERS")
+    elif status == 403:
         needs = headers.get("X-Accepted-GitHub-Permissions")
         extra = (f". GitHub answered that it needs: {needs[:120]}" if needs else "") + (
             ". Fix: give the workflow (or job) `permissions: pull-requests: read` (and `contents: read`); for a pull request from a fork pass a token "
@@ -138,14 +145,14 @@ def fetch_approvers(repo: str, pr_number: int, token: str, head_sha: str,
     return _parse(reviews, head_sha)
 
 
-def _get_all(first_url: str, base: str, token: str, timeout: float) -> list:
+def _get_all(first_url: str, base: str, token: str, timeout: float, team: bool = False) -> list:
     """Every item of a paginated list endpoint; never follows a link to another host."""
     url: str | None = first_url
     items: list = []
     for _ in range(MAX_PAGES):
         if _origin(url) != _origin(base):
             raise PlatformError("GitHub pagination pointed at a different host; refusing to send the token there")
-        page, link = _get(url, token, timeout)
+        page, link = _get(url, token, timeout, team)
         if not isinstance(page, list):
             raise PlatformError("GitHub API returned an unexpected response shape")
         items.extend(page)
@@ -167,7 +174,7 @@ def fetch_team_members(org: str, team: str, token: str, api_url: str = DEFAULT_A
     if not token:
         raise PlatformError("a GitHub token is required")
     base = api_url.rstrip("/")
-    members = _get_all(f"{base}/orgs/{org}/teams/{team}/members?per_page=100", base, token, timeout)
+    members = _get_all(f"{base}/orgs/{org}/teams/{team}/members?per_page=100", base, token, timeout, team=True)
     logins = set()
     for member in members:
         login = member.get("login") if isinstance(member, dict) else None

@@ -474,7 +474,8 @@ def review_findings(policy, before, after, coverage: "dict[str, Covering] | None
         if coverage is not None:
             coverage.update(covering_accepted([i for i in to_check if i.status == "accepted"], accepted))
     if triage:
-        found = [_as_triage(item) for item in found]
+        ignored = _ignored_waivers(after, events, hashes, latest) if found else {}
+        found = [_as_triage(item, ignored.get(frozenset(item.decision_ids))) for item in found]
     if checker is heuristic_checker:
         found += retired_findings(to_check, list(after.decisions.values()), linked)
     return found
@@ -507,6 +508,10 @@ def waiver_problem(relation: str, note: str, actor, decisions) -> str | None:
         return "a related_to waiver needs a note (\"independent: why\")"
     for decision in decisions:
         if decision is not None and is_proposer(decision, actor):
+            if (decision.proposed_by or "").lower() != actor.label():
+                return (f"it was made by {actor.display()}, on whose behalf {decision.proposed_by} proposed "
+                        f"'{decision.title}' (a sponsor counts as the proposer); someone who sponsored neither "
+                        "decision has to waive the pair")
             return (f"it was made by {actor.display()}, who proposed '{decision.title}'; someone who proposed "
                     "neither decision has to waive the pair")
     return None
@@ -543,29 +548,46 @@ def _resolves(edge, decisions=None, events=None, edge_hashes=None, latest=None) 
     """Does this link settle a candidate pair? conflicts_with and supersedes always do; every other link is a WAIVER
     and counts only when ``waiver_problem`` finds nothing wrong with the journaled actor (H25) and the edge file is
     the one that event wrote (H26)."""
+    return _ignored_reason(edge, decisions, events, edge_hashes, latest) is None
+
+
+def _ignored_reason(edge, decisions=None, events=None, edge_hashes=None, latest=None) -> str | None:
+    """None when the link settles its pair, else why it does not."""
     relation = edge.relation.value
     if relation in ("conflicts_with", "supersedes"):
-        return True
+        return None
     event = _creating_event(events or [], edge.edge_id, latest)
     change = next((c for c in event.changes if c.kind == "edge" and c.record_id == edge.edge_id), None) if event else None
     if change is None or change.change == "deleted":
-        return False
+        return "no journal event records who made this link"
     if change.after_hash is not None and edge_hashes and edge_hashes.get(edge.edge_id) not in (None, change.after_hash):
-        return False
+        return "the link file does not match what the journal recorded"
     if edge.created_by is not None and edge.created_by.lower() != event.actor.label():
-        return False
+        return "the link file names a different person than the journal event"
     decisions = decisions or {}
     ends = (decisions.get(edge.source_id), decisions.get(edge.target_id))
-    return waiver_problem(relation, edge.note, event.actor, ends) is None
+    return waiver_problem(relation, edge.note, event.actor, ends)
 
 
-def _as_triage(item: CandidateFinding) -> CandidateFinding:
+def _ignored_waivers(after, events, hashes, latest) -> dict[frozenset[str], str]:
+    """pair -> why an existing link between them does not settle it (a person who looked at the pair and linked it
+    should be told, not left to guess)."""
+    found: dict[frozenset[str], str] = {}
+    for edge in after.edges.values():
+        why = _ignored_reason(edge, after.decisions, events, hashes, latest)
+        if why:
+            found.setdefault(_pair_of(edge), why)
+    return found
+
+
+def _as_triage(item: CandidateFinding, ignored: str | None = None) -> CandidateFinding:
     """Under required_triage an unresolved candidate conflict is an error until the pair is linked."""
     if item.code != CONFLICT_CODE:
         return item
+    already = (f" The pair is already linked, but that link does NOT count as a triage waiver: {ignored}." if ignored else "")
     return CandidateFinding(
         TRIAGE_CODE, "error",
-        "required_triage is on, so this pair blocks the merge until it is triaged: " + item.message
+        "required_triage is on, so this pair blocks the merge until it is triaged: " + item.message + already
         + " Resolve it with a link (conflicts_with, supersedes, or `decigraph link A related_to B -m \"independent: why\"`).",
         item.decision_ids)
 
