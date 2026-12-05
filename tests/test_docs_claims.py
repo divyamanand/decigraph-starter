@@ -709,6 +709,37 @@ def contradiction_unknown_wording(repo):
     return observe(repo)
 
 
+def repair_override_rejection(repo):
+    """Cara rejects the proposal on one branch, Asha accepts it on another; the merge keeps the accepted file and an
+    approver records it with `repair --keep-over-rejection`: allowed, but visible as a warning naming both."""
+    service, _, proposed = start(repo, config="approvers: [asha@example.com, cara@example.com]\n")
+    service.reject(proposed.id, actor=CARA, reason="no")
+    commit(repo, "reject", author="cara@example.com")
+    git(repo, "checkout", "-q", "main")
+    git(repo, "checkout", "-q", "-b", "acceptance")
+    DecisionService(repo).accept(proposed.id, actor=ASHA)
+    commit(repo, "accept")
+    merged = subprocess.run(["git", "-C", str(repo), "merge", "feature", "-m", "merge"], capture_output=True, text=True)
+    assert merged.returncode != 0
+    git(repo, "checkout", "--ours", f".decisions/decisions/{proposed.id}.md")
+    commit(repo, "resolve")
+    assert main(["repair", "--keep-over-rejection", proposed.id[:12], "--root", str(repo)]) == 0
+    commit(repo, "repair")
+    return observe(repo)
+
+
+def retire_below_quorum(repo):
+    """An accepted decision needed two approvals (Asha, Cara); Cara deprecates it alone."""
+    def second_approval(repo_, service_):
+        found = [d for d in service_.list() if d.title == "Use PostgreSQL"][0]
+        service_.accept(found.id, actor=CARA)
+    service, accepted, _ = start(repo, config="approvers: [asha@example.com, cara@example.com]\nrequired_approvals: 2\n",
+                                 extra=second_approval)
+    DecisionService(repo).deprecate(accepted.id, actor=CARA, reason="obsolete")
+    commit(repo, "deprecate", author="cara@example.com")
+    return observe(repo)
+
+
 SCENARIOS = {
     "retired-revival": retired_revival,
     "contradiction-unknown-wording": contradiction_unknown_wording,
@@ -754,6 +785,8 @@ SCENARIOS = {
     "correct-meaning-flip": correct_meaning_flip,
     "correct-meaning-approved": correct_meaning_approved,
     "status-resurrect": status_resurrect,
+    "repair-override-rejection": repair_override_rejection,
+    "retire-below-quorum": retire_below_quorum,
     "status-resurrect-hand-edit": status_resurrect_hand_edit,
     "journal-duplicate-event": journal_duplicate_event,
     "correct-one-approver": correct_one_approver,
