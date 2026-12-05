@@ -1204,7 +1204,26 @@ def _stance(segs: list[Segment], where: dict | None = None) -> dict[str, dict[st
     return taken
 
 
+_STANCE_CACHE: dict[tuple, tuple[dict, dict, object]] = {}
+_STANCE_CACHE_MAX = 20000
+
+
 def _claim_stance(decision, segs: list[Segment], where: dict) -> dict[str, dict[str, set[str]]]:
+    """Cached per decision text: a review compares each decision with a dozen others, and the stance of one decision
+    does not change between those pairs (the caller only reads the result)."""
+    key = (decision.title, getattr(decision, "summary", ""), getattr(decision, "rationale", ""))
+    hit = _STANCE_CACHE.get(key)
+    if hit is None or (segs and hit[2] is not segs[0]):      # the stored segments are the ones this call compares by identity
+        mine: dict = {}
+        hit = (_claim_stance_uncached(decision, segs, mine), mine, segs[0] if segs else None)
+        if len(_STANCE_CACHE) >= _STANCE_CACHE_MAX:
+            _STANCE_CACHE.clear()
+        _STANCE_CACHE[key] = hit
+    where.update(hit[1])
+    return hit[0]
+
+
+def _claim_stance_uncached(decision, segs: list[Segment], where: dict) -> dict[str, dict[str, set[str]]]:
     """The antonym stance of a decision, with its title and summary ahead of its rationale (H71).
 
     A rationale explains the choice and often names the thing it rejects ("Never retry HTTP requests" / "Retries amplify load"):
