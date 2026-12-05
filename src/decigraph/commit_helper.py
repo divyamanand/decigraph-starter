@@ -18,7 +18,7 @@ from pathlib import Path
 
 from decigraph import gitio, layout
 from decigraph.authorship import person_of
-from decigraph.identity import git_identity
+from decigraph.identity import ENV_ACTOR_MARK, git_identity
 from decigraph.service.journal import JournalEvent
 from decigraph.service.policy import DecisionPolicy
 
@@ -110,7 +110,8 @@ def _email_for(person: str, policy: DecisionPolicy) -> str | None:
     return None
 
 
-def plan(root: Path, policy: DecisionPolicy, *, as_me: bool = False, paths: list[str] | None = None) -> Plan:
+def plan(root: Path, policy: DecisionPolicy, *, as_me: bool = False, paths: list[str] | None = None,
+         allow_env_actor: bool = False) -> Plan:
     changes = _status(root)
     base = DIRECTORY + "/"
     me_email, me_name = git_identity(root)
@@ -159,6 +160,15 @@ def plan(root: Path, policy: DecisionPolicy, *, as_me: bool = False, paths: list
         except (OSError, ValueError) as error:
             raise CommitRefused(f"{path} is not a readable journal event ({error}). Nothing was committed.") from None
         who = person_of(event)
+        if ENV_ACTOR_MARK in event.note and not allow_env_actor:
+            raise CommitRefused(
+                f"{path}: this event was recorded with DECIGRAPH_ACTOR={event.actor.label()} inside an agent's shell "
+                f"(it carries the {ENV_ACTOR_MARK} marker), so it may not be {who or 'that person'}'s own act. "
+                f"`decigraph commit` will not author it as {who or 'them'}. If it really is theirs, they should "
+                "commit it themselves from a normal terminal, or you can confirm it with "
+                "`decigraph commit --allow-env-actor`. Nothing was committed. (This is a tripwire, not a lock: "
+                "anyone with a shell can strip the agent variables, and `decigraph commit` is only as strong as "
+                "the configured e-mail in your Git settings.)")
         if who is None:
             raise CommitRefused(
                 f"{path}: {event.actor.label()} ({event.action}) acts for no person, so there is no author to commit "
@@ -249,8 +259,8 @@ def _commit(root: Path, files: list[str], message: str, author: tuple[str, str] 
 
 
 def run(root: Path, policy: DecisionPolicy, *, final_message: str | None = None, dry_run: bool = False,
-        as_me: bool = False, paths: list[str] | None = None) -> dict:
-    result = plan(root, policy, as_me=as_me, paths=paths)
+        as_me: bool = False, paths: list[str] | None = None, allow_env_actor: bool = False) -> dict:
+    result = plan(root, policy, as_me=as_me, paths=paths, allow_env_actor=allow_env_actor)
     data = {"commits": [{"author": f"{p.name} <{p.email}>", "events": len(p.events), "files": p.files}
                         for p in result.people],
             "remaining": result.remaining, "left_alone": result.left_alone, "held": result.held, "dry_run": dry_run,

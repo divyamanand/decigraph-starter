@@ -1534,6 +1534,9 @@ class DecisionService:
         "about" names decisions the action concerns without changing them.
         """
         put_decisions, put_edges, remove_edges = list(put_decisions), list(put_edges), list(remove_edges)
+        from decigraph.identity import ENV_ACTOR_MARK, env_actor_override
+        if env_actor_override(actor) and ENV_ACTOR_MARK not in note:
+            note = f"{note} {ENV_ACTOR_MARK}".strip()
         old_edges = {edge.edge_id: edge for edge in before.edges}
         new_edges = {**old_edges, **{edge.edge_id: edge for edge in put_edges}}
         for edge in remove_edges:

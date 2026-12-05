@@ -1406,6 +1406,23 @@ def _bulk_action_findings(new_events: list[JournalEvent]) -> list[Finding]:
             for item in verify.bulk_actions(new_events)]
 
 
+def _env_actor_findings(new_events: list[JournalEvent]) -> list[Finding]:
+    """Events recorded with DECIGRAPH_ACTOR=human:X while an agent's marker variables were set (a tripwire only)."""
+    from decigraph.identity import ENV_ACTOR_MARK
+    by_person: dict[str, list[JournalEvent]] = {}
+    for event in new_events:
+        if ENV_ACTOR_MARK in event.note:
+            by_person.setdefault(event.actor.id, []).append(event)
+    return [Finding(
+        "actor_env_override", "warning",
+        f"{len(events)} event(s) as {who} ({', '.join(sorted({e.action for e in events}))}) were recorded with "
+        "DECIGRAPH_ACTOR set to that person inside a shell that carried an agent marker (CLAUDECODE or similar): an "
+        "agent may have spoken as them. Ask that person whether they did this. It is a tripwire, not a lock: "
+        "removing the markers hides it.",
+        tuple(dict.fromkeys(d for e in events[:5] for d in e.decision_ids[:1])), count=len(events))
+        for who, events in sorted(by_person.items())]
+
+
 def _quote(text: str, limit: int = 300) -> str:
     text = " ".join(text.split())
     return '"' + (text if len(text) <= limit else text[:limit - 1] + "…") + '"'
@@ -1818,6 +1835,7 @@ def review(root: str | Path, base: str, head: str | None = None, *, directory: s
     report.covering = sorted((entry for entry in coverage.values() if entry.covered_by), key=lambda entry: entry.decision.id)
     report.findings.extend(_bulk_waiver_findings(new_events))
     report.findings.extend(_bulk_action_findings(new_events))
+    report.findings.extend(_env_actor_findings(new_events))
 
     validator = GraphValidator()
     before_report = validator.validate(list(before.decisions.values()), list(before.edges.values()))

@@ -276,7 +276,8 @@ def cmd_commit(args: argparse.Namespace) -> None:
     service = open_service(args)
     try:
         data = commit_helper.run(service.repository_root, service.policy(), final_message=args.final_message,
-                                 dry_run=args.dry_run, as_me=args.as_me, paths=args.path)
+                                 dry_run=args.dry_run, as_me=args.as_me, paths=args.path,
+                                 allow_env_actor=args.allow_env_actor)
     except commit_helper.CommitRefused as error:
         raise CliError(str(error)) from None
     emit(args, data, commit_helper.to_text(data))
@@ -1541,6 +1542,8 @@ def build_parser() -> argparse.ArgumentParser:
                           "final commit holds only tracked changes, and untracked files outside .decisions/ are listed and left alone")
     sub.add_argument("--as-me", action="store_true",
                      help="with require_signed_commits + signing_keys: commit events that all belong to you (the current signer)")
+    sub.add_argument("--allow-env-actor", action="store_true",
+                     help="author events marked [env-actor] (recorded via DECIGRAPH_ACTOR inside an agent shell) as the person they name")
     sub.add_argument("--dry-run", action="store_true", help="show the commits that would be made; write nothing")
 
     sub = add("propose", cmd_propose, "Propose a new decision")
