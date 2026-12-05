@@ -12,9 +12,9 @@ Fixtures:
   building the rules (the safeguard and absolute-wording rules were written with those subjects in mind), so it is reported but is
   NOT an independent measurement: the numbers it gives are an upper bound.
 * ``contradiction_h79_sealed.json``: 48 contradicting and 40 consistent pairs in new domains and new wording (health, games, travel,
-  energy, schools, retail), written after the first held-out set was seen and BEFORE any further rule change, and measured once. The
+  energy, schools, retail), written after the first held-out set was seen and BEFORE any further rule change. It was re-measured after each later change (36 to 37 of 48 as a side effect of false-positive fixes driven by other fixtures) but no rule was chosen from it. The
   unmodified detector caught 25 of 48 (52%) and flagged 2 of the 40 consistent pairs (``n28`` and ``n32``); the final detector caught
-  36 of 48 (75%) with the same two flagged pairs. This is the number to quote; reviewers measured 28-64% on their own wording and a
+  37 of 48 (77%) with the same two flagged pairs. This is the number to quote; reviewers measured 28-64% on their own wording and a
   person reading the covering list is the control, not this detector.
 """
 import json

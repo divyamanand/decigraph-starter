@@ -1,5 +1,5 @@
 {
- "about": "Sealed held-out set for the recall work on spelled-out numbers, unit-less changes, absolute wording, semantic reversals and scope-less proposals (round-10 finding H79). Written after the first held-out set had been seen by the author and BEFORE any further rule change: new domains (health, games, travel, energy, schools, retail), new wording. Measured once; never tuned on. See tests/test_contradiction_h79.py.",
+ "about": "Sealed held-out set for the recall work on spelled-out numbers, unit-less changes, absolute wording, semantic reversals and scope-less proposals (round-10 finding H79). Written after the first held-out set had been seen by the author and BEFORE any further rule change: new domains (health, games, travel, energy, schools, retail), new wording. Re-measured after each later change but not used to choose a rule. See tests/test_contradiction_h79.py.",
  "contradicting": [
   {
    "id": "sp1",
