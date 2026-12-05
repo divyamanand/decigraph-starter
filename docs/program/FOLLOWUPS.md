@@ -80,3 +80,22 @@ Known limits / not done:
 - New CLI behaviour (`reject --from-import`, `status --mine`) has no docs-claims row.
 - 3,800-decision review is 26-28 s against a 30 s test budget: find_overlaps + heuristic_checker dominate; any added per-decision work will break it. Worth a real speed-up (not another cap) before more checks are added.
 - Wave 13 builders' proposed decisions (about 15) sit in .decisions/ awaiting a human.
+
+## Wave 14 (B1-B5), found at merge or flagged by builders
+Design choices that change or weaken a documented guarantee (a human should confirm):
+- B2: a single human `accept` of a proposal flagged by the conflict screen now FAILS unless the pair is linked or `--include-conflicts` is given (it used to record and let review fail later). CLI only; the service and MCP are unchanged. At a terminal `accept` shows the covering list first and asks y/N; `--yes`, `--json` or no terminal keep the print-after behaviour under a heading that says the accept is already recorded.
+- B2: review carries the propose-time contradiction hint across paths as a `cross_path_candidate` WARNING; it does not apply the other path's `path_approvers` rule, so who may decide is still judged by the declared scope. Scope laundering is warned about, not blocked.
+- B3: `repair` without `--keep-over-rejection` no longer settles an accept-over-reject contest (one existing test changed to expect the flag). A later relink by a non-approver is not checked by `verify` (no policy there); review and repair still judge it.
+- B3: a backdated self-approval is an error in verify/validate only when its journal file reached Git AFTER a committed config that forbids self-approval; old self-approvals committed before any config remain warnings (a backdated forgery cannot be told from them).
+- B4: bulk accept/approve now marks each event `[bulk: true n=N]` in the note (no schema field); `bulk_action` is info in verify and a warning in review (fails `--fail-on warnings` only, not `tamper`). Bulk reject/deprecate are not marked.
+- B4: signature-time and parent-date checks catch a chain backdated below its parent; a forger who keeps every date after the parent commit is still not caught. SSH signatures carry no time, so only GnuPG is checked. Rollback and truncation are documented, not detected, by verify alone.
+- B4: `doctor --strict` fails permanently after a legitimate admin-merged weakening until the next reviewed config change.
+- B1: the decision-level value signal exempts two safeguard pairs (3-D Secure, RLS) from the "limited to different things" skip; it will flag some genuinely independent scoped exceptions.
+- B1: held-out recall 75.0% -> 81.3% (36 -> 39 of 48), mostly classes B1 added; 9 held-out pairs are still missed (quarterly vs monthly invoicing, sync vs background export, ORM vs raw SQL, nearest vs central warehouse, flush before ack vs ack before flush, ...). Reviewers' own-wording recall is 28-64%; the covering list a person reads remains the control.
+- B5: legacy Superseded ADRs are retired as `deprecated` (superseded needs an accepted replacement); `deprecate --tag/--from-import` now also takes proposed and rejected decisions; no special import-as-retired event.
+Merge-time fixes: B5's docs test forbade a phrase B1's honest recall sentence uses (test updated to require "covering list is the control" instead); at the merged tree two scale budgets broke and were fixed: a single `accept` at 5,000 decisions took 1.93 s (budget 1.5 s) because B2's conflict screen called `service.get`, which loads every record (now `get_light`, 0.7-0.9 s); the 3,800-decision review took 35.7 s on a host where the pre-wave-14 commit took 30.3 s (covering scan now capped at 300 in review like at accept, and each decision's antonym stance is cached across pairs: 24.1 s).
+Known limits / not done:
+- The 30 s review budget is host-dependent (27.6 s at wave 13, 30.3 s for the same code on a slower host). Real speed-up still pending: find_overlaps scans about 540 overlapping decisions per decision (2 M scopes_overlap calls at 3,800) and is the largest remaining cost.
+- Revival ignores rationale/context text; revival false positives were not measured beyond existing negative corpora.
+- Hand-forged sibling accept covered through the real merge repro, not a byte-forged event.
+- Wave 14 builders' proposed decisions (about 15) sit in .decisions/ awaiting a human.
