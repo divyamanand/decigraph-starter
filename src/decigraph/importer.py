@@ -67,6 +67,8 @@ def schema_help() -> str:
         "    as a `legacy-status:<value>` tag. A readable id is kept as an `id:ADR-007` tag (show/approve/accept/link\n"
         "    accept ADR-7, adr-0007 and the like). `decigraph accept --all-ready/--from-import` skip legacy\n"
         "    Rejected/Deprecated/Superseded ADRs and undecided Draft/Proposed ones unless --include-legacy.\n"
+        "    Retire them with `decigraph reject --tag legacy-status:rejected` or `decigraph deprecate --tag\n"
+        "    legacy-status:deprecated` (also legacy-status:superseded), each with --reason.\n"
         "  Markdown (MADR, Nygard / adr-tools): the first # heading is the title (an `N.` or `ADR-N` prefix is the\n"
         "    number); Status from front matter, a `* Status:` bullet, a `Status:` line or a `## Status` section;\n"
         "    Context, Decision (or Decision Outcome), Consequences, Considered Options sections; Date and Deciders\n"
