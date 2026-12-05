@@ -152,6 +152,45 @@ decision decisions team project code system always we're up out go goes going vi
 # Multi-word names and paraphrases folded to one token (applied to lower-case text, in this order).
 _PHRASES: tuple[tuple[re.Pattern, str], ...] = tuple((re.compile(p), r) for p, r in (
     (r"(\d)\.(\d)", r"\1p\2"),
+    # ---- H71 (round 9): the classes reviewers found missed in their own wording (modes, scopes, safeguards, vendors, cadence)
+    (r"\bmutual tls\b|\bmtls\b|\b(?:client|device) certificates?\b|\bclient[- ]cert\b", " mtlsauth "),
+    (r"\b(?:shared|static|hard-?coded|long[- ]lived) (?:api[- ]?)?(?:keys?|tokens?|secrets?)\b|\bapi[- ]?keys?\b", " apikeyauth "),
+    (r"\b3-?d[- ]?secure\b|\b3ds2?\b|\bthree[- ]d[- ]secure\b", " threeds "),
+    (r"\brow[- ]level security\b|\brls\b", " rls "),
+    # skipping a named safeguard is its own token (a relative clause "that bypasses RLS" must not read as a rule)
+    (r"\b(?:skip|skips|skipped|skipping|omit\w*|bypass\w*|disabl\w*|turn(?:s|ed|ing)? off|switch\w* off|drop\w*|without)\s+(?:the\s+|all\s+|any\s+|a\s+)?(?:\w+\s+){0,2}?rls\b", " norls "),
+    (r"\b(?:skip|skips|skipped|skipping|omit\w*|bypass\w*|disabl\w*|turn(?:s|ed|ing)? off|switch\w* off|drop\w*|without)\s+(?:the\s+|all\s+|any\s+|a\s+)?(?:\w+\s+){0,2}?threeds\b|"
+     r"\bnever (?:see|sees|get|gets|face|faces|show|shows|trigger\w*)\s+(?:a |an |the )?threeds\b|\bno threeds\b", " nothreeds "),
+    (r"\b(?:single|one|1|sole)\s+(?:\w+\s+)?(?:sign[- ]?offs?|approvals?)\b", " 1 approval "),
+    (r"\b(?:in|from|via|inside) (?:the |a |each )?(?:request |json |http )?(?:body|payload)\b", " requestbody "),
+    (r"\b(?:authenticated|verified|logged[- ]in|current) (?:user )?sessions?\b|\bfrom the sessions?\b|\bsession[- ]derived\b", " fromsession "),
+    (r"\b(?:per|by|for each|keyed by|based on)[- ](?:client |source |remote )?ip(?: address(?:es)?)?\b|\bip[- ]based\b", " byip "),
+    (r"\bper[- ](?:tenant|account|customer|user|token|api key|organi[sz]ation)\b|\b(?:tenant|account|user)[- ]based\b", " bytenant "),
+    (r"\b(?:without|no) (?:a |any |an )?(?:recorded |recording a |recording the |recording )?reasons?\b|\bno reason (?:is )?(?:recorded|required|given|needed)\b|"
+     r"\bnot (?:record\w*|log\w*) (?:a |the )?reasons?\b", " noreason "),
+    (r"\b(?:with|including|and|plus) (?:a |the |their )?(?:recorded |logged )?reasons?\b|\breasons? (?:is |are )?(?:required|recorded|logged|mandatory)\b", " withreason "),
+    (r"\bsplit (?:shipments?|orders?|parcels?|an order|the order|deliver\w+)\b|\bsplit[- ]shipments?\b|\bpartial shipments?\b|"
+     r"\bship(?:s|ped|ping)? in (?:two|2|multiple|several) (?:parcels|shipments|packages)\b", " splitship "),
+    (r"\b(?:ship|ships|shipped)\s+complete\b|\b(?:single|one) warehouse\b|\bfrom a single\b", " singleship "),
+    (r"\b(?:at most|no more than|not more than|only) once (?:per|a|every) \w+\b|\bonce per (?:minute|hour|second|day)\b", " throttled "),
+    (r"\b(?:every|each) (?:single )?(?:sample|reading|event|measurement)\b[^.;!?\n]{0,40}\b(?:immediately|right away|at once)\b|"
+     r"\b(?:written|write|writes|flush\w*|persist\w*) (?:\w+ ){0,2}(?:immediately|right away|every sample|each sample|every reading)\b", " immediatewrite "),
+    (r"\b(?:cannot|can ?not|can't|may not|must not|never) (?:be )?(?:change[ds]?|modif(?:y|ied)|edit(?:ed)?|alter(?:ed)?)\b|\bimmutable\b|"
+     r"\bfixed (?:at|once|after|for)\b", " immutable "),
+    (r"\b(?:chosen|picked|selected|resolved|determined|decided|set|specified|supplied|passed) (?:\w+ ){0,3}?(?:per|on each|for each|for every|on every) requests?\b|"
+     r"\b(?:per|on each|for each|for every|on every) request (?:from|via|using|in) (?:a |the )?(?:header|parameter|cookie)\b", " perrequest "),
+    (r"\bstore credit\b|\bcredit notes?\b|\bwallet credit\b", " storecredit "),
+    (r"\b(?:original|same) (?:payment )?(?:method|card|instrument)\b|\bback to the (?:card|original)\b", " originalpay "),
+    (r"\b(?:only|just|solely|exclusively) (?:by |via |through |over )?e-?mail\b|\be-?mail[- ]only\b|\bsms (?:is |are )?(?:switched|turned) off\b|"
+     r"\bno sms\b|\bwithout sms\b|\bsms (?:is |are )?(?:disabled|dropped|removed)\b", " emailonly "),
+    (r"\b(?:lowest|cheapest|least expensive)(?: \w+){0,2}? (?:price|cost|quote|rate)\b|\bcheapest\b|\blowest[- ](?:price|cost)\b", " cheapest "),
+    (r"\bfastest\b|\bquickest\b|\bshortest (?:transit|delivery|lead) time\b", " fastest "),
+    (r"\bhibernate(?:'s)? (?:auto[- ]?)?ddl\b|\bhbm2ddl\b|\bauto[- ]?ddl\b|\blet hibernate (?:create|update|manage|generate)\b[^.;!?\n]{0,20}\bschema\b|"
+     r"\bhibernate (?:creates?|updates?|generates?) (?:the |our )?(?:schema|tables)\b", " autoddl "),
+    (r"\bno re-?(?:attempts?|tries|try)\b|\bwithout re-?(?:attempts?|tries)\b|\bre-?(?:attempts?|tries) (?:are )?(?:disabled|not (?:made|allowed))\b", " noretry "),
+    (r"\bre-?attempts?\b|\bre-?tries\b|\bre-?try\b", " retry "),
+    (r"\b(?:up[- ]?front|in advance|paid in full)\b", " upfront "),
+    (r"\b((?:annual|yearly)\b[^.;!?\n]{0,40}?\b(?:billed|charged|paid|invoiced|collected)(?: in)? )(?:monthly|per month|every month|each month)\b", r"\1 instalment "),
     # ---- H58 (round 7): domain paraphrases (mobile, infrastructure, ML, fintech) folded to one token per concept
     # "public API" / "private endpoint" name an interface's visibility, not network exposure
     (r"\b(?:public|private)(?= (?:apis?|endpoints?|methods?|interfaces?|class(?:es)?|functions?|keys?|repo\w*|packages?|fields?|docs?|documentation|types?|sdks?)\b)", " visibility "),
@@ -632,6 +671,8 @@ _ALIASES = {"postgres": "postgresql", "mongo": "mongodb", "restful": "rest", "k8
             "secrets": "secret", "apikey": "secret", "price": "money", "prices": "money", "currency": "money",
             "amount": "money", "amounts": "money", "dollars": "money", "cost": "money", "costs": "money",
             "kept": "retain", "keep": "retain", "keeps": "retain", "retention": "retain", "retained": "retain",
+            "voucher": "compensation", "vouchers": "compensation", "coupon": "compensation", "coupons": "compensation",
+            "parcel": "delivery", "parcels": "delivery",
             "fetch": "call", "fetches": "call", "fetching": "call", "calls": "call", "upstream": "service",
             "enabled": "enable", "enables": "enable", "disabled": "disable", "disables": "disable",
             # H40
@@ -714,7 +755,7 @@ _CATEGORY_DATA: dict[str, tuple[str, str]] = {
     "metrics backend": ("prometheus datadog statsd newrelic influxdb graphite", "metric metrics"),
     "log backend": ("elasticsearch loki splunk papertrail graylog", "log logs logging"),
     "search engine": ("elasticsearch opensearch solr meilisearch typesense algolia postgresfts", "search"),
-    "API authentication": ("oauth apikeyauth mtls saml", "authenticate authentication auth login"),
+    "API authentication": ("oauth apikeyauth mtls mtlsauth saml", "authenticate authentication auth login"),
     "merge strategy": ("squash mergecommit rebasemerge", ""),
     "hash function": ("md5 sha1 sha256 sha512 blake2", "hash hashes hashing checksum checksums digest"),
     "data integration style": ("etl elt", "pipeline pipelines load transform"),
@@ -725,6 +766,10 @@ _CATEGORY_DATA: dict[str, tuple[str, str]] = {
     "dataframe library": ("pandas polars modin vaex", ""),
     "container base image": ("alpine debian ubuntu distroless busybox", "image images container base"),
     "frontend bundler": ("webpack vite rollup esbuild parcel", "bundle bundler build frontend"),
+    "shipping carrier": ("dhl ups fedex usps dpd gls postnl royalmail", "carrier carriers shipping shipment parcel parcels freight courier"),
+    "payment provider": ("stripe paddle adyen braintree paypal square mollie", "billing payment payments subscription subscriptions invoice invoices checkout"),
+    "email provider": ("sendgrid postmark mailgun sparkpost mailchimp", "email mail transactional notification notifications"),
+    "schema migration approach": ("flyway liquibase alembic autoddl", "schema migration migrations ddl tables database"),
     "naming case": ("snakecase camelcase pascalcase kebabcase", "name names field fields key keys column columns"),
     # H58 (round 7)
     "deep link mechanism": ("universallink customscheme", ""),
@@ -822,7 +867,18 @@ _ANTONYM_DATA: tuple[tuple, ...] = (
     ("required vs optional", "require required mandatory", "optional skip"),
     ("include vs exclude", "include", "exclude remove strip scrub redact"),
     ("soft vs hard", "soft", "hard"),
-    ("mutable vs immutable", "mutable", "immutable"),
+    ("mutable vs immutable", "mutable perrequest", "immutable"),
+    ("3-D Secure required vs skipped", "threeds", "nothreeds", (), True),
+    ("identity from the session vs from the request payload", "fromsession", "requestbody"),
+    ("rate limit keyed by IP vs by tenant", "byip", "bytenant", (), True),
+    ("reason recorded vs not", "withreason", "noreason", (), True),
+    ("split shipments vs complete from one warehouse", "splitship", "singleship", (), True),
+    ("row level security on vs bypassed", "rls", "norls", (), True),
+    ("refund as store credit vs to the original payment method", "storecredit", "originalpay", (), True),
+    ("cheapest vs fastest", "cheapest", "fastest", (), True),
+    ("sms and email vs email only", "sms", "emailonly", (), True),
+    ("writes throttled vs immediate", "throttled", "immediatewrite"),
+    ("billed upfront vs in instalments", "upfront", "instalment installment", (), True),
     ("eager vs lazy", "eager eagerly", "lazy lazily"),
     ("tabs vs spaces", "tab", "space"),
     ("floating point vs integer cents", "float floating double ieee binary", "integer cent decimal bigint"),
@@ -1112,6 +1168,9 @@ def _entities(first: set[str], second: set[str], exclude: set[str]) -> list[str]
 SENTENCE_LEVEL = frozenset({"history kept vs overwritten", "stored on the device vs on the server", "encrypted vs plaintext", "opt-in vs on by default", "before vs after", "add vs remove", "allow vs forbid", "include vs exclude", "keep vs replace", "required vs optional",
                             "blocking vs non-blocking"})
 OBJECT_CHECKED = frozenset({"retry vs never retry"})
+# H71: skipping a safeguard "for returning customers" / "for reporting queries" is a contradiction of "for all payments" / "on every table":
+# the carve-out limits the statement, but it still disagrees with the blanket rule
+_CARVE_OUTS = frozenset({"3-D Secure required vs skipped", "row level security on vs bypassed"})
 # which requests a rule is about: "do not retry non-idempotent requests" / "retry idempotent GET requests" do not disagree
 _REQUEST_QUALIFIERS = frozenset(_stem(w) for w in "idempotent nonidempotent unsafe safe 4xx 5xx get post put patch delete read write "
                                 "transient permanent timeout timeouts".split())
@@ -1145,6 +1204,31 @@ def _stance(segs: list[Segment], where: dict | None = None) -> dict[str, dict[st
     return taken
 
 
+def _claim_stance(decision, segs: list[Segment], where: dict) -> dict[str, dict[str, set[str]]]:
+    """The antonym stance of a decision, with its title and summary ahead of its rationale (H71).
+
+    A rationale explains the choice and often names the thing it rejects ("Never retry HTTP requests" / "Retries amplify load"):
+    its words must not give the decision the OPPOSITE side of a pair whose side the title and summary already take. For a
+    pair the title and summary say nothing about, the rationale still counts.
+    """
+    rationale = getattr(decision, "rationale", "") or ""
+    core_text = _claim_text(decision.title, decision.summary, "")
+    if not strip_boilerplate(rationale).strip() or core_text == claim_text(decision):
+        return _stance(segs, where)
+    count = len(segments(core_text))
+    core, extra = segs[:count], segs[count:]
+    if not extra or [seg.words for seg in core] != [seg.words for seg in segments(core_text)]:
+        return _stance(segs, where)
+    taken_core = _stance(core, where)
+    taken_rationale = _stance(extra, where_extra := {})
+    taken = dict(taken_core)
+    for name, sides in taken_rationale.items():
+        if name not in taken_core:
+            taken[name] = sides
+            where[name] = where_extra[name]
+    return taken
+
+
 def _same_sentence_object(first_segments: list[Segment], second_segments: list[Segment], minimum: int = 1) -> bool:
     """Some sentence of each side shares a non-lexicon word and they are not about different objects."""
     for a, b in product(first_segments, second_segments):
@@ -1174,13 +1258,19 @@ for _names, _kind, _factor in (
         ("instance instances", "count:instance", 1.0), ("item items", "count:item", 1.0),
         ("row rows", "count:row", 1.0), ("line lines", "count:line", 1.0), ("request requests", "count:request", 1.0),
         ("connection connections", "count:connection", 1.0), ("character characters char chars", "count:char", 1.0),
-        ("reviewer reviewers approval approvals approver approvers review reviews", "count:review", 1.0),
+        ("reviewer reviewers approval approvals approver approvers review reviews maintainer maintainers", "count:review", 1.0),
         ("trial trials", "count:trial", 1.0), ("project projects", "count:project", 1.0), ("workspace workspaces", "count:workspace", 1.0),
-        ("seat seats", "count:seat", 1.0), ("device devices", "count:device", 1.0), ("member members", "count:member", 1.0)):
+        ("seat seats", "count:seat", 1.0), ("device devices", "count:device", 1.0), ("member members", "count:member", 1.0),
+        # H71: physical quantities of firmware and hardware wording ("2.8 V" / "3.3 V", "16 MHz", "30 mA", "20 kg")
+        ("v volt volts", "voltage", 1.0), ("mv millivolt millivolts", "voltage", 0.001),
+        ("hz", "frequency", 1.0), ("khz", "frequency", 1e3), ("mhz", "frequency", 1e6), ("ghz", "frequency", 1e9),
+        ("ma milliamp milliamps", "current", 0.001), ("amp amps ampere amperes", "current", 1.0),
+        ("mw milliwatt milliwatts", "power", 0.001), ("watt watts", "power", 1.0), ("kw kilowatt kilowatts", "power", 1e3),
+        ("kg kilo kilos kilogram kilograms", "mass", 1.0)):
     for _unit in _names.split():
         _UNITS[_unit] = (_kind, _factor)
 _QUANTITY = re.compile(r"(?<![\w.])(\d[\d,]*(?:p\d+)?|" + "|".join(sorted(_NUMBER_WORDS, key=len, reverse=True))
-                       + r")[\s-]*(" + "|".join(sorted((re.escape(u) for u in _UNITS), key=len, reverse=True))
+                       + r")[\s-]*(?:(?:business|working|calendar|full|whole)[\s-]+)?(" + "|".join(sorted((re.escape(u) for u in _UNITS), key=len, reverse=True))
                        + r")(?![\w])")
 _LOWER_BOUND = frozenset("least minimum min over above more".split())
 _UPPER_BOUND = frozenset("most under below less max maximum".split())
@@ -1288,6 +1378,93 @@ def _quantities(text: str) -> tuple[tuple[str, float, frozenset[str], str, str, 
             words = frozenset(_stem(w) for w in _tokens(sentence) if _content(w))
             found.append((f"version:{name}", number, frozenset(subject), "", "", words))
     return tuple(found)
+
+
+# H71: a number that labels a LEVEL or MODE rather than measures something ("QoS 1", "isolation level 2", "tier 3", "RAID 5")
+_LABELLED = re.compile(r"(?<![\w.])(qos|level|tier|mode|phase|stage|generation|raid|severity|priority|class|grade|ring)[\s-]*(\d+)(?![\w])")
+_BUSINESS_WORDS = frozenset("business working calendar".split())
+
+
+@lru_cache(maxsize=16384)
+def _mentions(text: str) -> tuple[tuple[str, float, str, str], ...]:
+    """(kind, value, shown, bound) for each number of the text that carries a unit, a level label or a clock time."""
+    found = []
+    normal = _normalise(text, schedule=False)
+    for sentence in _SENTENCE.split(_INFINITE.sub(_infinite, normal)):
+        for match in _QUANTITY.finditer(sentence):
+            raw, unit = match.group(1), match.group(2)
+            if raw in ("a", "an") and unit not in ("year", "quarter", "month", "week", "day", "hour", "minute", "second"):
+                continue
+            number = float(_NUMBER_WORDS[raw]) if raw in _NUMBER_WORDS else float(raw.replace(",", "").replace("p", "."))
+            kind, factor = _UNITS[unit]
+            left = _tokens(sentence[:match.start()])[-2:]
+            bound = "lower" if set(left) & _LOWER_BOUND else "upper" if set(left) & _UPPER_BOUND else ""
+            found.append((kind.split(":")[0] if kind.startswith("count:") else kind, number * factor,
+                          match.group(0).strip().replace("p", ".", 1) if raw[0].isdigit() and "p" in raw else match.group(0).strip(), bound))
+        for match in _LABELLED.finditer(sentence):
+            found.append((f"level:{match.group(1)}", float(match.group(2)), f"{match.group(1)} {match.group(2)}", ""))
+    for sentence in _SENTENCE.split(_normalise(text, schedule=False)):
+        for match in _CLOCK.finditer(sentence):
+            if match.group(1) is not None:
+                hour, minute, meridiem = int(match.group(1)), int(match.group(2)), match.group(3)
+            else:
+                hour, minute, meridiem = int(match.group(4)), 0, match.group(5)
+            if meridiem:
+                hour = hour % 12 + (12 if meridiem == "pm" else 0)
+            if hour <= 24 and minute < 60:
+                found.append(("clock", float(hour * 60 + minute), f"{hour:02d}:{minute:02d}", ""))
+    return tuple(found)
+
+
+def _core_stems(decision) -> frozenset[str]:
+    words = _tokens(_normalise(_claim_text(decision.title, decision.summary, ""), schedule=False))
+    return frozenset(_stem(w) for w in words if _content(w) and w not in GENERIC and w not in _BUSINESS_WORDS) - _UNIT_STEMS
+
+
+def _decision_value_reasons(new, other) -> list[str]:
+    """Two decisions about the same thing that state a different value of one kind, however they are worded (H71).
+
+    ``_value_disagreements`` compares numbers sentence by sentence and needs the two sentences to share the words around the
+    number; people reword ("Standard delivery SLA is 3 business days" / "Offer 5 business day delivery for standard orders"). Here
+    the decisions as a whole must be about the same thing (three shared content words, half of the shorter text) and each side must
+    state ONE value of the kind in its title and summary; the two values differ.
+    """
+    mentions_a, mentions_b = _mentions(_claim_text(new.title, new.summary, "")), _mentions(_claim_text(other.title, other.summary, ""))
+    if not mentions_a or not mentions_b:
+        return []
+    kinds = {m[0] for m in mentions_a} & {m[0] for m in mentions_b}
+    if not kinds:
+        return []
+    stems_a, stems_b = _core_stems(new), _core_stems(other)
+    shared = {w for w in stems_a if any(_same(w, x) for x in stems_b)}
+    if len(shared) < 3 or len(shared) / (min(len(stems_a), len(stems_b)) or 1) < 0.35:
+        return []
+    if not title_stems(new.title) & title_stems(other.title) and not any(
+            _same(x, y) for x in title_stems(new.title) for y in title_stems(other.title)):
+        return []
+    if _slot_swap(new.title, other.title):
+        return []
+    levels_a, levels_b = _levels(claim_text(new)), _levels(claim_text(other))
+    if levels_a and levels_b and not levels_a & levels_b:
+        return []
+    if (stems_a ^ stems_b) & _TIERS:
+        return []
+    reasons = []
+    for kind in sorted(kinds):
+        values_a = {m[1] for m in mentions_a if m[0] == kind}
+        values_b = {m[1] for m in mentions_b if m[0] == kind}
+        if len(values_a) != 1 or len(values_b) != 1:
+            continue
+        value_a, value_b = next(iter(values_a)), next(iter(values_b))
+        bound_a = "lower" if any(m[3] == "lower" for m in mentions_a if m[0] == kind) else "upper" if any(m[3] == "upper" for m in mentions_a if m[0] == kind) else ""
+        bound_b = "lower" if any(m[3] == "lower" for m in mentions_b if m[0] == kind) else "upper" if any(m[3] == "upper" for m in mentions_b if m[0] == kind) else ""
+        shown_a = next(m[2] for m in mentions_a if m[0] == kind)
+        shown_b = next(m[2] for m in mentions_b if m[0] == kind)
+        if {bound_a, bound_b} == {"lower", "upper"} or abs(value_a - value_b) <= 0.01 * max(value_a, value_b):
+            continue
+        what = kind.split(":")[-1] if kind.startswith("level:") else kind
+        reasons.append(f"different {what} value for the same thing ('{shown_a}' vs '{shown_b}'; {', '.join(sorted(shared)[:3])})")
+    return reasons
 
 
 def _content(word: str) -> bool:
@@ -1554,7 +1731,7 @@ def contradiction_reasons(new, other, *, categories: bool = True) -> list[str]:
     # antonym pairs
     where_a: dict = {}
     where_b: dict = {}
-    stance_a, stance_b = _stance(first, where_a), _stance(second, where_b)
+    stance_a, stance_b = _claim_stance(new, first, where_a), _claim_stance(other, second, where_b)
     for name, _left, _right, must_share, implicit in ANTONYMS:
         if apart or name not in stance_a or name not in stance_b:
             continue
@@ -1563,7 +1740,7 @@ def contradiction_reasons(new, other, *, categories: bool = True) -> list[str]:
             entities = _entities(all_first, all_second, lexicon_words | member_stems)
             taking_a = [g for side in where_a[name].values() for g in side]
             taking_b = [g for side in where_b[name].values() for g in side]
-            if first[0] in taking_a and second[0] in taking_b and _scoped_apart(first[0], second[0]):
+            if first[0] in taking_a and second[0] in taking_b and name not in _CARVE_OUTS and _scoped_apart(first[0], second[0]):
                 continue        # "do not use async for CPU-bound work" / "handlers are async for I/O": limited to different things
             if name in OBJECT_CHECKED:
                 qual_a = {_stem(w) for g in taking_a for w in g.words} & _REQUEST_QUALIFIERS
@@ -1606,6 +1783,8 @@ def contradiction_reasons(new, other, *, categories: bool = True) -> list[str]:
     # same subject, different number
     shared_total = len(_entities(all_first, all_second, _FILLER_STEMS - _COUNT_UNIT_STEMS))
     reasons.extend(_value_disagreements(claim_text(new), claim_text(other), shared_total, titles_apart, object_a, object_b))
+    if not apart and not any(r.startswith("different ") and " value " in r for r in reasons):
+        reasons.extend(_decision_value_reasons(new, other))
 
     # near-duplicate wording
     if all_first and all_second:
@@ -1633,7 +1812,41 @@ def contradiction_reasons(new, other, *, categories: bool = True) -> list[str]:
         if len(common) >= TITLE_RESTATEMENT_SHARED and len(common) / len(title_a | title_b) >= (0.75 if swapped else TITLE_RESTATEMENT):
             reasons.append(f"the titles restate each other ({', '.join(sorted(common)[:4])})")
     reasons.extend(rejected_alternative_reasons(new, other))
+    if not any(r.startswith(("duplicate", "the titles")) for r in reasons):
+        reasons.extend(_summary_repeat_reasons(new, other))
     return reasons
+
+
+SUMMARY_REPEAT = 0.85           # H71: two summaries with this share of the same words (and enough of them) repeat each other
+SUMMARY_REPEAT_MIN_WORDS = 7    # a boilerplate summary ("Chosen option: Option A, because it is simpler.") is shorter than this
+
+
+@lru_cache(maxsize=16384)
+def _summary_words(summary: str) -> tuple[frozenset[str], frozenset[str]]:
+    """(content stems, numbers) of a summary, template headings and status lines removed."""
+    text = _normalise(strip_boilerplate(summary), schedule=False)
+    words = _tokens(text)
+    return (frozenset(_stem(w) for w in words if w not in GENERIC and w not in NEGATIONS and len(w) > 1 and not w[0].isdigit()),
+            frozenset(w for w in words if w[0].isdigit()))
+
+
+def _summary_repeat_reasons(new, other) -> list[str]:
+    """The summaries are (nearly) the same words although the titles differ: the same decision recorded twice (H71).
+
+    Two summaries that differ by a number or a negation are NOT repeats (they disagree): the numbers must match and the
+    negation words must be the same. Short summaries are ignored (templates repeat them across unrelated decisions).
+    """
+    words_a, numbers_a = _summary_words(new.summary or "")
+    words_b, numbers_b = _summary_words(other.summary or "")
+    if len(words_a) < SUMMARY_REPEAT_MIN_WORDS or len(words_b) < SUMMARY_REPEAT_MIN_WORDS or numbers_a != numbers_b:
+        return []
+    negated = lambda text: sorted(w for w in _tokens(text) if w in NEGATIONS)       # noqa: E731
+    if negated(strip_boilerplate(new.summary or "")) != negated(strip_boilerplate(other.summary or "")):
+        return []
+    score = len(words_a & words_b) / len(words_a | words_b)
+    if score < SUMMARY_REPEAT:
+        return []
+    return [f"the summaries say the same thing ({round(score * 100)}% of the same words)"]
 
 
 _WEAK_ALTERNATIVES = frozenset("manual custom none nothing status quo existing current default other others".split())

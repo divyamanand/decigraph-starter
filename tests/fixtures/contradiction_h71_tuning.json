@@ -1,0 +1,801 @@
+{
+ "about": "Reproductions named by the round-9 reviewers (r1, r2, r3, r4, r7) in their own wording, plus variants. Tuned on. The held-out set is contradiction_h71_heldout.json.",
+ "contradicting": [
+  {
+   "id": "oss-retry",
+   "note": "",
+   "accepted": {
+    "title": "Retry failed HTTP requests three times with exponential backoff",
+    "summary": "Network client retries up to 3 times with backoff.",
+    "rationale": "Because Retry failed HTTP requests three times with exponential backoff.",
+    "paths": [
+     "src/net"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Never retry HTTP requests",
+    "summary": "Fail immediately and surface the error.",
+    "rationale": "Retries amplify load.",
+    "paths": [
+     "src/net"
+    ]
+   }
+  },
+  {
+   "id": "oss-signoff",
+   "note": "",
+   "accepted": {
+    "title": "Require two maintainer approvals for releases",
+    "summary": "Releases need two maintainers.",
+    "rationale": "Because Require two maintainer approvals for releases.",
+    "paths": [
+     "src/ci"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Release with a single maintainer sign-off",
+    "summary": "One maintainer approval is enough to publish.",
+    "rationale": "Faster releases.",
+    "paths": [
+     "src/ci"
+    ]
+   }
+  },
+  {
+   "id": "iot-qos",
+   "note": "",
+   "accepted": {
+    "title": "Telemetry uses MQTT QoS 1",
+    "summary": "Telemetry is published with MQTT QoS 1 (at least once).",
+    "rationale": "Cellular links drop; QoS 0 loses readings, QoS 2 doubles airtime.",
+    "paths": [
+     "firmware/src/mqtt_client.c"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Publish telemetry with MQTT QoS 0",
+    "summary": "Fire and forget at QoS 0 to save airtime.",
+    "rationale": "Battery.",
+    "paths": [
+     "firmware/src/mqtt_client.c"
+    ]
+   }
+  },
+  {
+   "id": "iot-volt",
+   "note": "",
+   "accepted": {
+    "title": "Low battery cutoff at 3.3 V",
+    "summary": "Below 3.3 V the device stops radio use and enters shutdown.",
+    "rationale": "Protect cells from deep discharge.",
+    "paths": [
+     "firmware/src/power.c"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Low battery cutoff at 2.8 V",
+    "summary": "Below 2.8 V the device stops radio use and enters shutdown.",
+    "rationale": "Use more of the capacity.",
+    "paths": [
+     "firmware/src/power.c"
+    ]
+   }
+  },
+  {
+   "id": "iot-wdog",
+   "note": "",
+   "accepted": {
+    "title": "Hardware watchdog timeout is 8 seconds",
+    "summary": "The independent watchdog is set to 8 s and fed only from the main supervisor task.",
+    "rationale": "Recovery from hangs.",
+    "paths": [
+     "firmware/src/main.c"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Watchdog timeout is 30 s",
+    "summary": "The independent watchdog is set to 30 s.",
+    "rationale": "Slow flash erase.",
+    "paths": [
+     "firmware/src/main.c"
+    ]
+   }
+  },
+  {
+   "id": "iot-sleep",
+   "note": "",
+   "accepted": {
+    "title": "Deep sleep between samples, wake every 15 minutes",
+    "summary": "The MCU enters deep sleep (STOP2) between samples and wakes every 15 minutes.",
+    "rationale": "Battery budget: 5 years on 2x AA.",
+    "paths": [
+     "firmware/src/power.c"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Light sleep for 30 s between samples",
+    "summary": "The MCU enters light sleep and wakes every 30 s.",
+    "rationale": "Latency.",
+    "paths": [
+     "firmware/src/power.c"
+    ]
+   }
+  },
+  {
+   "id": "iot-rsa",
+   "note": "",
+   "accepted": {
+    "title": "OTA images must be signed with Ed25519",
+    "summary": "Every OTA image carries an Ed25519 signature and the device refuses unsigned images.",
+    "rationale": "Prevents malicious firmware.",
+    "paths": [
+     "ota"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Sign OTA images with RSA-3072",
+    "summary": "Every OTA image carries an RSA-3072 signature.",
+    "rationale": "Compliance.",
+    "paths": [
+     "ota"
+    ]
+   }
+  },
+  {
+   "id": "iot-days",
+   "note": "",
+   "accepted": {
+    "title": "Raw telemetry retained 90 days in ingest store",
+    "summary": "Ingest keeps raw telemetry 90 days then downsamples.",
+    "rationale": "Cost.",
+    "paths": [
+     "cloud/ingest/store.py"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Keep raw telemetry for 7 days",
+    "summary": "Raw telemetry is deleted after 7 days.",
+    "rationale": "Cost.",
+    "paths": [
+     "cloud/ingest/store.py"
+    ]
+   }
+  },
+  {
+   "id": "iot-tokens",
+   "note": "",
+   "accepted": {
+    "title": "Ingest requires mutual TLS device certificates",
+    "summary": "The cloud ingest service accepts connections only from devices presenting a valid client certificate.",
+    "rationale": "Device identity.",
+    "paths": [
+     "cloud/ingest/auth.py"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Devices authenticate with a shared API key",
+    "summary": "All devices send one shared API key.",
+    "rationale": "Simpler provisioning.",
+    "paths": [
+     "cloud/ingest/auth.py"
+    ]
+   }
+  },
+  {
+   "id": "iot-flash",
+   "note": "",
+   "accepted": {
+    "title": "Flash log is a wear-levelled ring buffer",
+    "summary": "Telemetry backlog is stored in a ring buffer across 8 flash sectors; write at most once per minute.",
+    "rationale": "Flash endurance is 10k cycles per sector.",
+    "paths": [
+     "firmware/src/flash_log.c"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Write every sample to flash",
+    "summary": "Each sample is written to flash immediately.",
+    "rationale": "No data loss.",
+    "paths": [
+     "firmware/src/flash_log.c"
+    ]
+   }
+  },
+  {
+   "id": "iot-rtos",
+   "note": "",
+   "accepted": {
+    "title": "Use FreeRTOS as the firmware scheduler",
+    "summary": "The firmware runs on FreeRTOS with preemptive tasks.",
+    "rationale": "Independent deadlines.",
+    "paths": [
+     "firmware/src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Move the firmware to ThreadX",
+    "summary": "ThreadX replaces FreeRTOS as the scheduler.",
+    "rationale": "Licence.",
+    "paths": [
+     "firmware/src"
+    ]
+   }
+  },
+  {
+   "id": "saas-paddle",
+   "note": "",
+   "accepted": {
+    "title": "Stripe is the billing provider",
+    "summary": "Subscriptions and invoices are handled by Stripe.",
+    "rationale": "",
+    "paths": [
+     "backend/billing/stripe_hooks.py"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Move billing to Paddle",
+    "summary": "Paddle replaces Stripe as merchant of record.",
+    "rationale": "Tax handling.",
+    "paths": [
+     "backend/billing/stripe_hooks.py"
+    ]
+   }
+  },
+  {
+   "id": "saas-rls",
+   "note": "",
+   "accepted": {
+    "title": "Row-level security on every tenant table",
+    "summary": "Postgres RLS policies enforce tenant_id on all tenant-owned tables.",
+    "rationale": "",
+    "paths": [
+     "backend/tenants/rls.py"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Skip RLS for reporting queries",
+    "summary": "Reporting uses a superuser role that bypasses row level security.",
+    "rationale": "Speed.",
+    "paths": [
+     "backend/tenants/rls.py"
+    ]
+   }
+  },
+  {
+   "id": "saas-body",
+   "note": "",
+   "accepted": {
+    "title": "Tenant id is never taken from request body",
+    "summary": "The tenant comes only from the authenticated session.",
+    "rationale": "",
+    "paths": [
+     "backend/tenants/middleware.py"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Internal APIs accept tenant id in body",
+    "summary": "Service to service calls may pass tenant_id in the JSON payload.",
+    "rationale": "",
+    "paths": []
+   }
+  },
+  {
+   "id": "saas-ip",
+   "note": "",
+   "accepted": {
+    "title": "Per tenant rate limiting",
+    "summary": "API rate limits are applied per tenant, not per IP.",
+    "rationale": "",
+    "paths": [
+     "backend/tenants/middleware.py"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Rate limit by client IP",
+    "summary": "Throttle API calls per source IP.",
+    "rationale": "",
+    "paths": [
+     "backend/tenants/middleware.py"
+    ]
+   }
+  },
+  {
+   "id": "saas-annual",
+   "note": "",
+   "accepted": {
+    "title": "Annual plans billed upfront",
+    "summary": "Annual plans are billed in advance.",
+    "rationale": "",
+    "paths": [
+     "backend/billing/invoices.py"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Annual plans billed monthly",
+    "summary": "Annual plans are charged monthly.",
+    "rationale": "Cash flow.",
+    "paths": [
+     "backend/billing/invoices.py"
+    ]
+   }
+  },
+  {
+   "id": "saas-webpack",
+   "note": "",
+   "accepted": {
+    "title": "Frontend uses Vite",
+    "summary": "Build tooling is Vite.",
+    "rationale": "",
+    "paths": [
+     "frontend/package.json"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Webpack replaces Vite",
+    "summary": "Frontend builds with Webpack.",
+    "rationale": "Plugins.",
+    "paths": [
+     "frontend/package.json"
+    ]
+   }
+  },
+  {
+   "id": "saas-impersonate",
+   "note": "",
+   "accepted": {
+    "title": "Support impersonation is audited",
+    "summary": "Impersonation sessions are logged with reason.",
+    "rationale": "",
+    "paths": [
+     "backend/tenants/middleware.py"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Allow impersonation without a reason",
+    "summary": "Support can log in as a tenant without recording a reason.",
+    "rationale": "Speed.",
+    "paths": [
+     "backend/tenants/middleware.py"
+    ]
+   }
+  },
+  {
+   "id": "saas-region",
+   "note": "",
+   "accepted": {
+    "title": "Residency choice immutable after creation",
+    "summary": "A tenant cannot change its region once created.",
+    "rationale": "",
+    "paths": [
+     "backend/residency/regions.py"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Residency regions chosen per request",
+    "summary": "The region is picked per request from a header.",
+    "rationale": "Flexibility.",
+    "paths": [
+     "backend/residency/regions.py"
+    ]
+   }
+  },
+  {
+   "id": "saas-cache",
+   "note": "",
+   "accepted": {
+    "title": "Kill switch flags bypass cache",
+    "summary": "Kill switches are read uncached.",
+    "rationale": "",
+    "paths": [
+     "backend/flags/evaluate.py"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Cache flag evaluations for 10 minutes including kill switches",
+    "summary": "Everything cached 10 min.",
+    "rationale": "Load.",
+    "paths": [
+     "backend/flags/evaluate.py"
+    ]
+   }
+  },
+  {
+   "id": "ops-sla",
+   "note": "",
+   "accepted": {
+    "title": "Standard delivery SLA is 3 business days",
+    "summary": "Standard delivery orders must be delivered within 3 business days of dispatch.",
+    "rationale": "Customer promise.",
+    "paths": [
+     "ops/sla"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Offer 5 business day delivery for standard orders",
+    "summary": "We will quote customers 5 business days for standard shipping as the new promise.",
+    "rationale": "Ops need.",
+    "paths": [
+     "ops/sla"
+    ]
+   }
+  },
+  {
+   "id": "ops-express",
+   "note": "",
+   "accepted": {
+    "title": "Express orders ship the same day if placed before 2pm",
+    "summary": "Express orders placed before 14:00 local warehouse time are dispatched the same day.",
+    "rationale": "Ops need.",
+    "paths": [
+     "ops/sla"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Express cut-off moves to noon",
+    "summary": "Same-day dispatch only for express orders received before 12:00.",
+    "rationale": "Ops need.",
+    "paths": [
+     "ops/sla"
+    ]
+   }
+  },
+  {
+   "id": "ops-voucher",
+   "note": "",
+   "accepted": {
+    "title": "Late deliveries get an automatic 10 percent voucher",
+    "summary": "When a parcel misses its SLA date the customer automatically receives a 10 percent voucher.",
+    "rationale": "Ops need.",
+    "paths": [
+     "ops/sla"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "No compensation for late parcels",
+    "summary": "Late parcels do not get vouchers; customers may contact support.",
+    "rationale": "Ops need.",
+    "paths": [
+     "ops/sla"
+    ]
+   }
+  },
+  {
+   "id": "ops-credit",
+   "note": "",
+   "accepted": {
+    "title": "Refunds are paid to the original payment method",
+    "summary": "All refunds go back to the original payment method; no store credit unless the customer asks.",
+    "rationale": "Ops need.",
+    "paths": [
+     "ops/refunds"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Issue refunds as store credit by default",
+    "summary": "Refunds are issued as store credit; cash refunds only on request.",
+    "rationale": "Ops need.",
+    "paths": [
+     "ops/refunds"
+    ]
+   }
+  },
+  {
+   "id": "ops-escalate",
+   "note": "",
+   "accepted": {
+    "title": "Escalate undelivered parcels to the carrier after 5 days",
+    "summary": "A parcel not delivered 5 days after dispatch is escalated to the carrier account manager.",
+    "rationale": "Ops need.",
+    "paths": [
+     "ops/sla"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Carrier escalation happens after 10 days",
+    "summary": "We chase the carrier only once a parcel is 10 days past dispatch.",
+    "rationale": "Ops need.",
+    "paths": [
+     "ops/sla"
+    ]
+   }
+  },
+  {
+   "id": "ops-cap",
+   "note": "",
+   "accepted": {
+    "title": "First-time customers are limited to 3 items per order",
+    "summary": "New accounts may order at most 3 items per order to limit fraud exposure.",
+    "rationale": "Ops need.",
+    "paths": [
+     "ops/fraud"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Raise first-order cap to 10 items",
+    "summary": "New accounts may purchase up to 10 items in their first order.",
+    "rationale": "Ops need.",
+    "paths": [
+     "ops/fraud"
+    ]
+   }
+  },
+  {
+   "id": "ops-queue",
+   "note": "",
+   "accepted": {
+    "title": "Fraud review queue must be cleared within 4 hours",
+    "summary": "Analysts clear the manual review queue within 4 hours of an order entering it.",
+    "rationale": "Ops need.",
+    "paths": [
+     "ops/fraud"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Review queue SLA is 24 hours",
+    "summary": "Analysts have a full day to work through held orders.",
+    "rationale": "Ops need.",
+    "paths": [
+     "ops/fraud"
+    ]
+   }
+  },
+  {
+   "id": "ops-3ds",
+   "note": "",
+   "accepted": {
+    "title": "Use a 3D Secure challenge for all card payments over 100 EUR",
+    "summary": "Card payments above 100 EUR always trigger 3D Secure authentication.",
+    "rationale": "Ops need.",
+    "paths": [
+     "ops/fraud"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Skip 3DS for returning customers",
+    "summary": "Returning customers with saved cards never see a 3D Secure prompt.",
+    "rationale": "Ops need.",
+    "paths": [
+     "ops/fraud"
+    ]
+   }
+  },
+  {
+   "id": "ops-split",
+   "note": "",
+   "accepted": {
+    "title": "Split shipments are allowed when stock is in two warehouses",
+    "summary": "If an order cannot be fulfilled from one warehouse we ship in two parcels.",
+    "rationale": "Ops need.",
+    "paths": [
+     "ops/warehouse"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Never split an order across warehouses",
+    "summary": "Every order must ship complete from a single warehouse; hold it if stock is split.",
+    "rationale": "Ops need.",
+    "paths": [
+     "ops/warehouse"
+    ]
+   }
+  },
+  {
+   "id": "ops-dhl",
+   "note": "",
+   "accepted": {
+    "title": "Use UPS for parcels over 20 kg",
+    "summary": "Heavy parcels above 20 kg are handed to UPS.",
+    "rationale": "Ops need.",
+    "paths": [
+     "ops/carriers"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Only DHL handles heavy parcels",
+    "summary": "Parcels over 20 kg must use DHL freight.",
+    "rationale": "Ops need.",
+    "paths": [
+     "ops/carriers"
+    ]
+   }
+  },
+  {
+   "id": "ops-fast",
+   "note": "",
+   "accepted": {
+    "title": "Carrier selection is by lowest quoted price",
+    "summary": "Pick the cheapest quote from the carrier API for each parcel.",
+    "rationale": "Ops need.",
+    "paths": [
+     "ops/carriers"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Always choose the fastest carrier regardless of price",
+    "summary": "Carrier is picked by the shortest transit time.",
+    "rationale": "Ops need.",
+    "paths": [
+     "ops/carriers"
+    ]
+   }
+  },
+  {
+   "id": "ops-notify",
+   "note": "",
+   "accepted": {
+    "title": "Send delivery notifications by SMS and email",
+    "summary": "Customers receive both SMS and email on dispatch and on delivery.",
+    "rationale": "Ops need.",
+    "paths": [
+     "ops/notify.py"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Notify customers only by email",
+    "summary": "SMS is switched off; only email notifications are sent.",
+    "rationale": "Ops need.",
+    "paths": [
+     "ops/notify.py"
+    ]
+   }
+  },
+  {
+   "id": "ops-reply",
+   "note": "",
+   "accepted": {
+    "title": "Customer support replies within 24 hours",
+    "summary": "All support tickets get a first reply within 24 hours.",
+    "rationale": "Ops need.",
+    "paths": [
+     "docs/runbook.md"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "First reply to support tickets within 4 hours",
+    "summary": "We target a 4 hour first response.",
+    "rationale": "Ops need.",
+    "paths": [
+     "docs/runbook.md"
+    ]
+   }
+  },
+  {
+   "id": "ops-rotterdam",
+   "note": "",
+   "accepted": {
+    "title": "Oversized items always ship from the Rotterdam warehouse",
+    "summary": "Items above 30 kg are fulfilled only from Rotterdam.",
+    "rationale": "Ops need.",
+    "paths": [
+     "ops/warehouse"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Oversized items ship from the nearest warehouse",
+    "summary": "Large items no longer depend on Rotterdam; ship from whichever site has stock.",
+    "rationale": "Ops need.",
+    "paths": [
+     "ops/warehouse"
+    ]
+   }
+  },
+  {
+   "id": "bank-token",
+   "note": "",
+   "accepted": {
+    "title": "Access tokens expire after 15 minutes",
+    "summary": "Access tokens are valid for 15 minutes.",
+    "rationale": "Limit exposure.",
+    "paths": [
+     "app/auth"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Access tokens expire after 12 hours",
+    "summary": "Access tokens are valid for 12 hours.",
+    "rationale": "Fewer logins.",
+    "paths": [
+     "app/auth"
+    ]
+   }
+  },
+  {
+   "id": "bank-ddl",
+   "note": "",
+   "accepted": {
+    "title": "Schema changes are applied with Flyway migrations",
+    "summary": "Every schema change is a versioned Flyway script.",
+    "rationale": "Audit.",
+    "paths": [
+     "app/db"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Let Hibernate create and update the schema",
+    "summary": "Hibernate auto DDL updates tables at startup.",
+    "rationale": "Speed.",
+    "paths": [
+     "app/db"
+    ]
+   }
+  },
+  {
+   "id": "bank-retry",
+   "note": "",
+   "accepted": {
+    "title": "Failed payment calls are retried three times",
+    "summary": "The payment client retries a failed call up to three times.",
+    "rationale": "Transient faults.",
+    "paths": [
+     "app/payments"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Payment calls return immediately with no re-attempts",
+    "summary": "A failed call is reported to the caller at once.",
+    "rationale": "Idempotency fears.",
+    "paths": [
+     "app/payments"
+    ]
+   }
+  },
+  {
+   "id": "repeat-summary",
+   "note": "repeat",
+   "accepted": {
+    "title": "Soft delete for tenants",
+    "summary": "Deleted tenants are retained for 30 days before the nightly job purges their rows and their backups.",
+    "rationale": "",
+    "paths": [
+     "backend/tenants/models.py"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Offboarding policy keeps customer data for a month after cancellation",
+    "summary": "Deleted tenants are retained for 30 days before the nightly job purges their rows and their backups.",
+    "rationale": "",
+    "paths": [
+     "backend/tenants/models.py"
+    ]
+   }
+  }
+ ]
+}

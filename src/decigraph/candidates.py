@@ -301,6 +301,15 @@ def _pair_reasons(new: Decision, other: Decision, text: str, duplicate: str | No
     return reasons
 
 
+def pair_reasons(new: Decision, other: Decision, nested: bool = False, duplicate: str | None = None) -> list[str]:
+    """The ONE detector: why ``new`` may contradict or repeat the accepted ``other``.
+
+    Review (``heuristic_checker``) and the propose-time hints (``overlap.find_overlaps``) both call it, so a pair that review
+    will flag is a pair propose lists, with the same reasons (H71).
+    """
+    return _pair_reasons(new, other, _decision_text(new), duplicate, nested)
+
+
 def heuristic_checker(to_check: list[Decision], accepted: list[Decision],
                       linked: set[frozenset[str]], coverage: "dict[str, Covering] | None" = None) -> list[CandidateFinding]:
     findings: list[CandidateFinding] = []
