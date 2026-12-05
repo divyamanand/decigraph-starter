@@ -242,5 +242,5 @@ def test_docs_cover_forks_roles_the_shared_checkout_and_honest_recall():
     assert "Pull requests from forks" in readme and "pull_request_target" in readme and "read-only" in readme
     assert "Who does what" in checklist and "Product manager" in checklist and "REPLACE_ME" in checklist
     assert "shared checkout trap" in guide.lower() and "git checkout" in guide
-    assert "28-64%" in guide and "28-64%" in readme and "about three contradictions in four" not in guide
+    assert "28-64%" in guide and "28-64%" in readme and "covering list is the control" in guide
     assert "--yes" in guide and "--dry-run" in guide and "legacy-status:deprecated" in guide
