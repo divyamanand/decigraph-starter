@@ -149,6 +149,7 @@ _LIMITED = re.compile(r"\b(?:cap|caps|capped|limit|limits|limited|maximum|ceilin
 _UNIVERSAL = re.compile(r"\b(?:every (?!\d|(?:other |single )?(?:hour|day|night|week|month|year|minute|second|sec|ms|\d))\w+|all (?!of the \w+ing)\w+|any(?:one|body)?|everyone|everybody|whatever|everything)\b")
 _CONDITIONAL = re.compile(r"\b(?:above|over|under|below|at least|at most|up to|more than|less than|exceed\w*|only|minimum|maximum|"
                           r"threshold|unless|except)\b")
+_BOUND = re.compile(r"\b(?:above|over|under|below|at least|at most|up to|more than|less than|exceed\w*|minimum|maximum|capped|cap of|limit of|limited to|from \d+)\b")
 _ONE_AT_A_TIME = re.compile(r"\bone (?:\w+ )?at a time\b|\bone[- ]by[- ]one\b|\bsequential(?:ly)?\b|\bsingle (?:\w+ )?per (?:cycle|run|call|request)\b|"
                             r"\ba single (?:job|order|item|message|request|record|file)\b|\bone (?:job|order|item|message|request|record) per\b")
 _BATCHED = re.compile(r"\bbatch(?:es|ed|ing)?\b|\bbulk\b|\bin groups\b|\bparallel\b|\bconcurrent(?:ly)?\b|\b\d+ (?:\w+ )?at a time\b")
@@ -160,7 +161,7 @@ _NEXT_DAY = re.compile(r"\bnext (?:working |business )?day\b|\bfollowing (?:work
 _OFF = r"(?:skip\w*|disabl\w+|paus\w+|bypass\w*|turn(?:s|ed|ing)? off|switch(?:es|ed|ing)? off|stop\w*|drop\w*|remov\w+|without|no longer|ignor\w+|omit\w*|exempt\w*|deactivat\w+|suspend\w*|not needed|unneeded|no need|not required|off|lift\w*|relax\w*)"
 _FAMILIES = {
     "watchdog": r"watchdog\w*|iwdg",
-    "signature check": r"signatures?|signed|signing|checksum\w*|integrity checks?|verification|verif(?:y|ies)",
+    "signature check": r"signatures?|signed|signing|checksum\w*|crc|integrity checks?",
     "encryption": r"tls|ssl|https|mtls|encrypt\w*|cipher\w*",
     "certificate pinning": r"pinning|pinned|certificate (?:check|validation|verification)\w*",
     "deduplication": r"idempoten\w*|dedup\w*|de-dup\w*|duplicate (?:protection|detection|handling)|duplicate (?:request|charge|order|payment|message|delivery)\w*",
@@ -204,9 +205,9 @@ def _family_stance(sentences: list[str], name: str) -> str:
         if marker:
             off = True
             continue
-        window_start, window_end = max(0, hit.start() - 36), min(len(sentence), hit.end() + 36)
-        near = sentence[window_start:window_end]
-        if _OFF_RX.search(near) or re.search(r"\bnot\b|\bno\b|\bnever\b", sentence[max(0, hit.start() - 14):hit.start()]):
+        before = _WORD.findall(sentence[max(0, hit.start() - 40):hit.start()])[-4:]       # a skipping word has to stand NEXT to the safeguard
+        after = _WORD.findall(sentence[hit.end():hit.end() + 30])[:3]
+        if _OFF_RX.search(" ".join(before + after)) or set(before[-2:]) & {"not", "no", "never"}:
             off = True
         else:
             on = True
@@ -249,6 +250,7 @@ class Profile:
     limit_numbers: frozenset[float]
     universal: bool
     conditional: bool
+    bounded: bool
     one_at_a_time: bool
     batched: bool
     same_day: bool
@@ -292,13 +294,14 @@ def _profile(title: str, summary: str) -> Profile:
         limitless=bool(_LIMITLESS.search(text)), limited=bool(_LIMITED.search(text) and (limit_numbers or _QUANT.search(text))),
         limit_numbers=limit_numbers, universal=bool(_UNIVERSAL.search(title_text)),
         conditional=bool(_CONDITIONAL.search(text) and (_QUANT.search(text) or limit_numbers or re.search(r"\bonly\b", text))),
+        bounded=bool(_BOUND.search(text) and _QUANT.search(text)),
         one_at_a_time=bool(_ONE_AT_A_TIME.search(text)), batched=bool(_BATCHED.search(text)),
         same_day=bool(_SAME_DAY.search(text)), next_day=bool(_NEXT_DAY.search(text)),
         tls_minimum=max((float(g) for m in _TLS_MINIMUM.finditer(text) for g in m.groups() if g), default=0.0),
         safe=safe, safe_words=frozenset().union(*(_family_words(text, name) for name, _ in safe)) if safe else frozenset(),
         opposites=tuple(opposites), tls_versions=versions,
         audiences=frozenset(w for w in (contradiction._stem(x) for x in _WORD.findall(text)) if w in _AUDIENCES),
-        relax=bool(_RELAX.search(title_text) or _RELAX.search(text)), tighten=bool(_TIGHTEN.search(title_text)))
+        relax=bool(_RELAX.search(title_text)), tighten=bool(_TIGHTEN.search(title_text)))
 
 
 _QUANT = re.compile(r"\d")
@@ -335,8 +338,13 @@ def _scope_words(decision) -> frozenset[str]:
     return overlap.scope_name_tokens(decision)
 
 
+# words every decision log is full of: they say a text is about a decision, not what it decides
+_META = frozenset(contradiction._stem(w) for w in """decision decisions proposal proposals propose proposed accept accepted accepts reject rejected supersede
+superseded deprecate deprecated change changes changed other others word words person people thing things item items entry entries""".split())
+
+
 def _shared(first: Profile, second: Profile, hints: frozenset[str] = frozenset(), exclude: frozenset[str] = frozenset()) -> list[str]:
-    return sorted(((first.stems & second.stems) | hints) - exclude)
+    return sorted(((first.stems & second.stems) | hints) - exclude - _META)
 
 
 def _different_audiences(first: Profile, second: Profile) -> bool:
@@ -379,7 +387,7 @@ def semantic_reasons(new, other) -> list[str]:
                 reasons.append("one removes the limit the other sets (" + ", ".join(subject[:3]) + ")")
                 break
             if len(subject) >= 2 and a.universal and not a.conditional and b.conditional and not b.universal \
-                    and (a.title_stems & b.title_stems or len(subject) >= 3):
+                    and len(a.title_stems & b.title_stems) >= 2:
                 reasons.append("one applies to everything, the other only under a condition (" + ", ".join(subject[:3]) + ")")
                 break
         if not any(r.startswith("one ") for r in reasons):
@@ -424,7 +432,7 @@ def semantic_reasons(new, other) -> list[str]:
         for a, b in ((first, second), (second, first)):
             if (a.relax or a.tighten) and b.limited and not a.bare and not a.limitless and b.limit_numbers:
                 subject = _shared(first, second, hints, frozenset({"limit", "more", "customer"}) if False else frozenset())
-                if len(subject) >= 2 and (a.relax or a.tighten):
+                if len(subject) >= 3 and (a.relax or a.tighten):
                     reasons.append("one asks to change the limit the other sets (" + ", ".join(subject[:3]) + ")")
                     break
     return reasons
