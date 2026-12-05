@@ -185,6 +185,7 @@ def policy_history(root: str | Path, directory: str = ".decisions", ref: str = "
         if known:
             return known[-1]
         return DecisionPolicy() if (versions and defaults_before_first) else None
+    policy_at.versions = versions        # (commit date, policy), oldest first: lets a caller skip work when nothing changed
     return policy_at
 
 

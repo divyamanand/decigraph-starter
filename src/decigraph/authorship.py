@@ -277,6 +277,47 @@ def _parent_time(root: str | Path, sha: str) -> datetime | None:
     return datetime.fromtimestamp(max(times), timezone.utc) if times else None
 
 
+def _parent_author_time(root: str | Path, sha: str) -> datetime | None:
+    """The newest AUTHOR date among the commit's parents (None for a root commit)."""
+    try:
+        out = gitio.run(root, "log", "--no-walk", "--format=%at", f"{sha}^@")
+    except gitio.GitError:
+        return None
+    times = [int(line) for line in out.split() if line.isdigit()]
+    return datetime.fromtimestamp(max(times), timezone.utc) if times else None
+
+
+def _author_date_findings(root, policy, commit: AddingCommit, label: str, events: list, *, parent_check: bool) -> list:
+    """event_timestamp_skew for the AUTHOR date, which a committer-date check cannot see: the author date earlier than
+    the parent commit's author date, and an author date and committer date that disagree about when the commit was
+    made (one of them was set by hand, or the commit was rebased or cherry-picked: the message says so)."""
+    from decigraph.review import Finding
+    if not (commit.author_time and commit.committer_time):
+        return []
+    tolerance = max(policy.clock_skew, FUTURE_TOLERANCE)
+    authored = datetime.fromtimestamp(commit.author_time, timezone.utc)
+    committed = datetime.fromtimestamp(commit.committer_time, timezone.utc)
+    ids = _primaries(events)
+    if parent_check:
+        parent = _parent_author_time(root, commit.sha)
+        if parent is not None and authored < parent - tolerance:
+            return [Finding(
+                "event_timestamp_skew", "warning",
+                f"Commit {label} added {len(events)} journal event(s) but its author date ({authored.isoformat()}) is "
+                f"earlier than its parent commit's author date ({parent.isoformat()}): a commit authored in the past "
+                "on top of newer history. Author dates are self-reported (GIT_AUTHOR_DATE); compare with when the "
+                "push or the pull request really happened.", ids)]
+    near_author = [e for e in events if abs(e.timestamp - authored) <= tolerance]
+    if committed - authored > tolerance and near_author and len(near_author) == len(events):
+        return [Finding(
+            "event_timestamp_skew", "warning",
+            f"Commit {label} was authored {authored.isoformat()} but committed {committed.isoformat()}, and its "
+            f"{len(events)} journal event(s) are dated with the author date, not the day they were committed. A "
+            "rebase or cherry-pick explains this; so does a hand-set GIT_AUTHOR_DATE that backdates the events. "
+            "Compare with when the push or the pull request really happened.", ids)]
+    return []
+
+
 def _commit_date_findings(root, policy, commit: AddingCommit, label: str, events: list, signed_by, *,
                           parent_check: bool = True) -> list:
     """event_timestamp_skew for dates the author cannot move together with the event: the committer date against the
@@ -316,9 +357,21 @@ def _window_side(event: JournalEvent, commit: AddingCommit) -> str | None:
         return None
     low = datetime.fromtimestamp(min(times), timezone.utc) - FUTURE_TOLERANCE
     high = datetime.fromtimestamp(max(times), timezone.utc) + FUTURE_TOLERANCE
+    if commit.author_time and event.timestamp < datetime.fromtimestamp(commit.author_time, timezone.utc) - FUTURE_TOLERANCE:
+        return "before"        # the AUTHOR date is the later one: a committer date set back to the event cannot hide it
     if event.timestamp < low:
         return "before"
     return "after" if event.timestamp > high else None
+
+
+def _committer_date_masks(event: JournalEvent, commit: AddingCommit) -> bool:
+    """The committer date sits next to the event but the AUTHOR date is more than a day later: the committer date was
+    set back to match the event (GIT_COMMITTER_DATE) and the author date, which was left alone, shows it."""
+    if not (commit.author_time and commit.committer_time):
+        return False
+    authored = datetime.fromtimestamp(commit.author_time, timezone.utc)
+    committed = datetime.fromtimestamp(commit.committer_time, timezone.utc)
+    return event.timestamp < authored - FUTURE_TOLERANCE and abs(event.timestamp - committed) <= FUTURE_TOLERANCE
 
 
 @dataclass
@@ -446,11 +499,16 @@ def check_authorship(root: str | Path, base_commit: str, head: str | None, direc
         # An event dated early but after the chain it extends and after the base commit is just work committed
         # late (info); one dated before either is backdated, and so is any event dated ahead of its commit.
         skewed = [event for event, _ in group if sides[event.event_id] == "after"
-                  or (sides[event.event_id] == "before" and (skew is None or skew.backdated(event)))]
+                  or (sides[event.event_id] == "before" and (skew is None or skew.backdated(event)
+                                                          or _committer_date_masks(event, commit)))]
         recorded_earlier = [event for event, _ in group if sides[event.event_id] == "before" and event not in skewed]
         # One date finding per commit: the parent-date check only speaks when the event window did not already.
-        findings.extend(_commit_date_findings(root, policy, commit, label, [event for event, _ in group], signed_by,
-                                              parent_check=not skewed))
+        dated = _commit_date_findings(root, policy, commit, label, [event for event, _ in group], signed_by,
+                                      parent_check=not skewed)
+        findings.extend(dated)
+        if not skewed and not dated:
+            findings.extend(_author_date_findings(root, policy, commit, label, [event for event, _ in group],
+                                                  parent_check=True))
         if skewed:
             findings.append(Finding(
                 "event_timestamp_skew", "warning",

@@ -218,6 +218,31 @@ def journal_backdate_chain(repo):
     return observe(repo)
 
 
+def stale_branch_removed_approver(repo):
+    """A branch cut before an approver was removed on main: that approver accepts on the stale branch."""
+    service, _, proposed = start(repo, config="approvers: [asha@example.com, cara@example.com]\n")
+    git(repo, "checkout", "-q", "main")
+    (repo / ".decisions" / "config.yaml").write_text("approvers: [asha@example.com]\n",
+                                                     encoding="utf-8")
+    commit(repo, "offboard cara")
+    git(repo, "checkout", "-q", "feature")
+    service.accept(proposed.id, actor=CARA)
+    commit(repo, "cara accepts", author="cara@example.com")
+    return observe(repo)
+
+
+def backdated_author_date(repo):
+    """New events dated ten days ago, committed with only GIT_AUTHOR_DATE set back (the committer date is today)."""
+    start(repo)
+    past = DecisionService(repo, clock=lambda: datetime.now(timezone.utc) - timedelta(days=10))
+    past.propose(Decision(title="Retain card data for 7 years", summary="S", scope=Scope(paths=["src/billing"])),
+                 actor=ASHA)
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "-m", "author date only",
+        env={"GIT_AUTHOR_DATE": (datetime.now(timezone.utc) - timedelta(days=10)).isoformat()})
+    return observe(repo)
+
+
 def bulk_accept(repo):
     """One person accepts six proposals with one command."""
     start(repo)
@@ -759,6 +784,8 @@ SCENARIOS = {
     "born-accepted": born_accepted,
     "journal-postdate": journal_postdate,
     "journal-backdate-chain": journal_backdate_chain,
+    "stale-branch-removed-approver": stale_branch_removed_approver,
+    "journal-backdate-author-date": backdated_author_date,
     "bulk-accept": bulk_accept,
     "policy-change-unsigned": policy_change_unsigned,
     "journal-late-commit": journal_late_commit,

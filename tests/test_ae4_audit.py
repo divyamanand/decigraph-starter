@@ -62,10 +62,10 @@ def test_a_commit_dated_after_its_parent_is_not_flagged(git_repo):
     assert skews(review.review(git_repo, "main", "HEAD")) == []
 
 
-def test_a_rebase_that_keeps_an_old_author_date_is_not_flagged(git_repo):
+def test_a_rebase_that_keeps_an_author_date_within_a_day_is_not_flagged(git_repo):
     service, pg = make_project(git_repo)
     service.comment(pg.id, actor=ASHA, text="now")
-    commit(git_repo, env_extra={"GIT_AUTHOR_DATE": days_ago(1).isoformat()})   # committer date is today
+    commit(git_repo, env_extra={"GIT_AUTHOR_DATE": (datetime.now(timezone.utc) - timedelta(hours=12)).isoformat()})   # committer date is today
     assert skews(review.review(git_repo, "main", "HEAD")) == []
 
 

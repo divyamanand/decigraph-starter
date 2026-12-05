@@ -641,6 +641,33 @@ def _policy_violations(policy: DecisionPolicy, events: list[JournalEvent], after
     return list(found.values())
 
 
+def _tip_policy_findings(root: Path, base: str, base_commit: str, shallow: bool, directory: str,
+                         base_policy: DecisionPolicy, new_events: list[JournalEvent], after: State, before: State,
+                         existing: list[Finding]) -> list[Finding]:
+    """A branch cut before an offboarding or tightening is judged by the merge-base rules; when the base ref is a
+    branch tip that has moved on, the new deciding events are judged by the tip's rules as well (the stricter wins:
+    an approver removed on the target branch cannot approve on a stale branch)."""
+    if shallow or not new_events:
+        return []
+    try:
+        tip = gitio.run(root, "rev-parse", "--verify", f"{base}^{{commit}}").strip()
+    except gitio.GitError:
+        return []
+    if tip == base_commit:
+        return []
+    tip_policy = _parse_policy(_config_text(root, tip, directory))
+    if tip_policy is None or tip_policy.model_dump() == base_policy.model_dump():
+        return []
+    source = f"the config.yaml on the tip of {base}, which has moved on since this branch was cut"
+
+    def reason(finding: Finding) -> tuple:
+        return finding.decision_ids, finding.message.rpartition(" (rules from ")[0]
+    known = {reason(f) for f in existing if f.code in ("policy_violation", "path_violation")}
+    found = _policy_violations(tip_policy, new_events, after, before, source=source)
+    found += _path_violations(tip_policy, new_events, after, before, source=source)
+    return [f for f in found if reason(f) not in known]
+
+
 def _quorum_findings(root: Path, base_commit: str, directory: str, policy: DecisionPolicy, before: State,
                      after: State, new_events: list[JournalEvent]) -> list[Finding]:
     """H23: every touched accepted decision is cross-checked against its own journal and the base policy.
@@ -774,6 +801,10 @@ def replay_issues(root: str | Path, directory: str, state: State, current: Decis
         if found is None and pre_config(event.timestamp) is not None:
             early.add(event.event_id)
         groups.setdefault(id(policy), (policy, found is not None, []))[2].append(event)
+    # An event is also judged by the rules in force when its journal file first reached Git: a self-reported
+    # timestamp in an older, looser window must not hide an accept that landed after a stricter config.
+    for event, policy in _landing_policies(root, directory, state, ordered, history):
+        groups.setdefault(id(policy), (policy, True, []))[2].append(event)
     empty = State()
     issues: list[verify.Issue] = []
     seen: set[tuple[str, str]] = set()
@@ -790,7 +821,7 @@ def replay_issues(root: str | Path, directory: str, state: State, current: Decis
         found_here = _policy_violations(policy, events, state, empty, quorum_count=False, source=source)
         found_here += _path_violations(policy, ordered, state, empty, only=ids, source=source)
         for finding in found_here:
-            key = (finding.message, ",".join(finding.decision_ids))
+            key = (finding.message.rpartition(" (rules from ")[0], ",".join(finding.decision_ids))
             if key in seen:
                 continue
             seen.add(key)
@@ -799,6 +830,55 @@ def replay_issues(root: str | Path, directory: str, state: State, current: Decis
                 level = "warning"        # H60: no committed config was in force then, so the defaults (self-approval allowed) were
             issues.append(verify.Issue("policy_violation", level, finding.message, finding.decision_ids))
     return issues
+
+
+def _landing_times(root: str | Path, directory: str) -> dict[str, datetime]:
+    """Journal file name -> when it first reached Git: the LATER of the author and committer date of the oldest commit
+    that added it (either date can be moved by whoever commits; the later of the two is the harder one to set early).
+    One ``git log``."""
+    try:
+        top = gitio.run(root, "rev-parse", "--show-prefix").strip()
+        listing = gitio.run(root, "log", "--diff-filter=A", "--format=%x00%aI%x01%cI", "--name-only", "--",
+                            f"{top}{directory.strip('/')}/journal")
+    except gitio.GitError:
+        return {}
+    found: dict[str, datetime] = {}
+    for block in listing.split("\x00"):
+        lines = [line for line in block.splitlines() if line.strip()]
+        if not lines:
+            continue
+        try:
+            stamps = [datetime.fromisoformat(part.strip()) for part in lines[0].split("\x01")]
+        except ValueError:
+            continue
+        stamps = [stamp if stamp.tzinfo else stamp.replace(tzinfo=timezone.utc) for stamp in stamps]
+        when = max(stamps)
+        for name in lines[1:]:
+            found[name.rsplit("/", 1)[-1]] = when        # the log lists newest first: the oldest commit wins
+    return found
+
+
+def _landing_policies(root: str | Path, directory: str, state: State, ordered: list[JournalEvent],
+                      history) -> list[tuple[JournalEvent, DecisionPolicy]]:
+    """(event, policy in force when its file reached Git) for deciding events whose landing policy differs from the
+    one their own timestamp selects. Skipped when the committed config never changed."""
+    versions = getattr(history, "versions", [])
+    if len({repr(policy.model_dump()) for _, policy in versions}) < 2:
+        return []
+    deciding = [event for event in ordered if event.action in _CHECKED_ACTIONS and event.event_id in state.event_paths]
+    if not deciding:
+        return []
+    landed = _landing_times(root, directory)
+    out: list[tuple[JournalEvent, DecisionPolicy]] = []
+    for event in deciding:
+        when = landed.get(state.event_paths[event.event_id].rsplit("/", 1)[-1])
+        if when is None:
+            continue
+        theirs = history(event.timestamp)
+        mine = history(when)
+        if mine is not None and (theirs is None or mine.model_dump() != theirs.model_dump()):
+            out.append((event, mine))
+    return out
 
 
 def _landed_after_policy(root: str | Path, directory: str, state: State, early: set[str],
@@ -1812,6 +1892,8 @@ def review(root: str | Path, base: str, head: str | None = None, *, directory: s
     report.findings.extend(_policy_violations(policy, new_events, after, before))
     report.findings.extend(_quorum_findings(root, base_commit, directory, policy, before, after, new_events))
     report.findings.extend(_path_violations(policy, new_events, after, before))
+    report.findings.extend(_tip_policy_findings(root, base, base_commit, shallow, directory, policy, new_events,
+                                                after, before, report.findings))
     # H54: a weak setting the base already has is not "introduced here"; one that only the head's config has is.
     head_policy = _parse_policy(_config_text(root, head, directory)) or policy
     already_weak = set(policy.diagnostics())
