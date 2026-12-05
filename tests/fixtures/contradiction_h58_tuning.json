@@ -1,0 +1,2948 @@
+{
+ "about": "H58 (round 7, wave 12 AC2) TUNING sets, both tuned on. Batch A (25 pairs): the 14 misses listed in H58 plus 11 variants, measured against the UNMODIFIED detector first (8 of 25 caught, 0 of 20 consistent flagged). Batch B (34 pairs, 22 consistent): written BEFORE the change as a held-out draft (unmodified detector: 11 of 34), but the author then read its misses while designing the folds, so it counts as TUNED-ON, not held out. 'contradicting' rows are (accepted, new); 'consistent' rows are checked both ways. Batch C (40 pairs, 30 consistent): written AFTER the first round of lexicon work as a held-out set (unmodified detector: 10 of 40; after round one: 12 of 40), then tuned on in a second pass, so it is TUNED-ON too. The never-tuned set is contradiction_h58_heldout.json (batch D).",
+ "measured_before_any_change": {
+  "A": {
+   "caught": 8,
+   "of": 25,
+   "flagged_consistent": 0,
+   "of_consistent": 20
+  },
+  "B": {
+   "caught": 11,
+   "of": 34,
+   "flagged_consistent": 0,
+   "of_consistent": 22
+  },
+  "C": {
+   "caught": 10,
+   "of": 40,
+   "flagged_consistent": 0,
+   "of_consistent": 30
+  }
+ },
+ "contradicting": [
+  {
+   "id": "t-public-ip",
+   "domain": "infra",
+   "accepted": {
+    "title": "Databases live on private subnets only",
+    "summary": "Database instances get no public IP address; access goes through the bastion.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Give the reporting database a public IP",
+    "summary": "Expose the reporting replica on a public IP address behind an allowlist so the BI vendor can connect.",
+    "paths": [
+     "src"
+    ]
+   },
+   "batch": "A"
+  },
+  {
+   "id": "t-signed-image",
+   "domain": "infra",
+   "accepted": {
+    "title": "Only signed container images may be deployed",
+    "summary": "Admission control rejects any image without a valid cosign signature.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Allow any image from the internal registry",
+    "summary": "The cluster admits any image pulled from the internal registry; signatures are optional.",
+    "paths": [
+     "src"
+    ]
+   },
+   "batch": "A"
+  },
+  {
+   "id": "t-io1-gp3",
+   "domain": "infra",
+   "accepted": {
+    "title": "Database volumes use io1 storage",
+    "summary": "Provisioned IOPS io1 volumes back the primary database nodes.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Move database volumes to gp3",
+    "summary": "General purpose gp3 volumes are cheaper and give enough IOPS for the primary nodes.",
+    "paths": [
+     "src"
+    ]
+   },
+   "batch": "A"
+  },
+  {
+   "id": "t-sharedprefs",
+   "domain": "mobile",
+   "accepted": {
+    "title": "Never keep auth tokens in SharedPreferences",
+    "summary": "Tokens are stored in the Keystore-backed encrypted store.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Cache the session token in SharedPreferences",
+    "summary": "Read the token from SharedPreferences on cold start so login is instant.",
+    "paths": [
+     "src"
+    ]
+   },
+   "batch": "A"
+  },
+  {
+   "id": "t-consent-analytics",
+   "domain": "mobile",
+   "accepted": {
+    "title": "No analytics events before the user consents",
+    "summary": "The analytics SDK stays uninitialised until the consent screen is accepted.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Initialise analytics at app launch",
+    "summary": "Start the analytics SDK in Application.onCreate and record the first-open event.",
+    "paths": [
+     "src"
+    ]
+   },
+   "batch": "A"
+  },
+  {
+   "id": "t-backoff",
+   "domain": "mobile",
+   "accepted": {
+    "title": "Retry network calls with a fixed 2 second delay",
+    "summary": "Failed requests wait two seconds between attempts.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Retry network calls with exponential backoff",
+    "summary": "Failed requests wait longer after every attempt, with jitter.",
+    "paths": [
+     "src"
+    ]
+   },
+   "batch": "A"
+  },
+  {
+   "id": "t-test-split",
+   "domain": "ml",
+   "accepted": {
+    "title": "Touch the test split once, for the final report",
+    "summary": "The held-out test set is only scored after model selection is finished.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Tune hyperparameters against the test split",
+    "summary": "Pick the learning rate and tree depth by scoring candidates on the test split.",
+    "paths": [
+     "src"
+    ]
+   },
+   "batch": "A"
+  },
+  {
+   "id": "t-subject-split",
+   "domain": "ml",
+   "accepted": {
+    "title": "Split patient data by subject",
+    "summary": "All records of one patient land in the same fold.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Use a random row-level train and validation split",
+    "summary": "Rows are shuffled and split 80/20 regardless of patient.",
+    "paths": [
+     "src"
+    ]
+   },
+   "batch": "A"
+  },
+  {
+   "id": "t-pan",
+   "domain": "fintech",
+   "accepted": {
+    "title": "Card numbers are never persisted",
+    "summary": "PANs go to the tokenizer and are discarded after the call.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Store card numbers encrypted in the orders table",
+    "summary": "PANs are kept AES-encrypted so recurring charges need no new entry.",
+    "paths": [
+     "src"
+    ]
+   },
+   "batch": "A"
+  },
+  {
+   "id": "t-sliding",
+   "domain": "fintech",
+   "accepted": {
+    "title": "Rate limit the API with a token bucket",
+    "summary": "Each API key owns a token bucket that refills every second.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Rate limit the API with a sliding window",
+    "summary": "Requests per key are counted in a sliding window log.",
+    "paths": [
+     "src"
+    ]
+   },
+   "batch": "A"
+  },
+  {
+   "id": "t-dual-control",
+   "domain": "fintech",
+   "accepted": {
+    "title": "Large payouts need dual control",
+    "summary": "A second approver must release any payout above 10k.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Payouts are released by a single operator",
+    "summary": "One operator releases payouts of any size.",
+    "paths": [
+     "src"
+    ]
+   },
+   "batch": "A"
+  },
+  {
+   "id": "t-doubles",
+   "domain": "fintech",
+   "accepted": {
+    "title": "Amounts are stored as integer minor units",
+    "summary": "Money is held in cents as an integer.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Represent amounts as doubles",
+    "summary": "Amounts are stored in a double precision column.",
+    "paths": [
+     "src"
+    ]
+   },
+   "batch": "A"
+  },
+  {
+   "id": "t-revived-alt",
+   "domain": "ml",
+   "accepted": {
+    "title": "Serve features from a batch-computed table",
+    "summary": "Features are recomputed nightly and read from a table.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": [
+     {
+      "name": "streaming feature pipeline",
+      "rejected_reason": "operational cost"
+     }
+    ]
+   },
+   "new": {
+    "title": "Compute features online with a streaming job",
+    "summary": "A Flink job maintains features continuously for serving.",
+    "paths": [
+     "src"
+    ]
+   },
+   "batch": "A"
+  },
+  {
+   "id": "t-apikeys",
+   "domain": "fintech",
+   "accepted": {
+    "title": "Authenticate service calls with short-lived JWTs",
+    "summary": "Services present JWTs that expire after five minutes.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Authenticate partners with static API keys",
+    "summary": "Each partner gets a long-lived static API key.",
+    "paths": [
+     "src"
+    ]
+   },
+   "batch": "A"
+  },
+  {
+   "id": "t-spot",
+   "domain": "infra",
+   "accepted": {
+    "title": "Run production workers on on-demand instances",
+    "summary": "Workers never run on spot capacity because interruptions lose jobs.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Run production workers on spot instances",
+    "summary": "Workers use spot capacity to cut the compute bill.",
+    "paths": [
+     "src"
+    ]
+   },
+   "batch": "A"
+  },
+  {
+   "id": "t-single-az",
+   "domain": "infra",
+   "accepted": {
+    "title": "Deploy the database across multiple availability zones",
+    "summary": "The primary has a synchronous standby in a second zone.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Run the database in a single availability zone",
+    "summary": "One zone hosts the primary and replicas to avoid cross-zone cost.",
+    "paths": [
+     "src"
+    ]
+   },
+   "batch": "A"
+  },
+  {
+   "id": "t-tfstate",
+   "domain": "infra",
+   "accepted": {
+    "title": "Terraform state lives in a remote locked backend",
+    "summary": "State is stored in an S3 bucket with DynamoDB locking.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Keep Terraform state in the repository",
+    "summary": "Commit terraform.tfstate next to the modules.",
+    "paths": [
+     "src"
+    ]
+   },
+   "batch": "A"
+  },
+  {
+   "id": "t-pinning",
+   "domain": "mobile",
+   "accepted": {
+    "title": "Pin the API certificate in the mobile apps",
+    "summary": "The app only trusts our pinned public key.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Rely on the system trust store for TLS",
+    "summary": "The app trusts any certificate the OS trusts; no pinning.",
+    "paths": [
+     "src"
+    ]
+   },
+   "batch": "A"
+  },
+  {
+   "id": "t-offline",
+   "domain": "mobile",
+   "accepted": {
+    "title": "The app is offline-first",
+    "summary": "Reads and writes go to a local database that syncs when online.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "The app requires a network connection",
+    "summary": "Every screen loads from the server and fails offline.",
+    "paths": [
+     "src"
+    ]
+   },
+   "batch": "A"
+  },
+  {
+   "id": "t-push",
+   "domain": "mobile",
+   "accepted": {
+    "title": "Deliver notifications through FCM and APNs push",
+    "summary": "Servers push messages through the platform providers.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Poll the server for new notifications",
+    "summary": "The app polls every minute for new notifications instead of using push.",
+    "paths": [
+     "src"
+    ]
+   },
+   "batch": "A"
+  },
+  {
+   "id": "t-oversample",
+   "domain": "ml",
+   "accepted": {
+    "title": "Handle class imbalance with class weights",
+    "summary": "The loss weights the minority class higher.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Handle class imbalance by oversampling with SMOTE",
+    "summary": "Synthetic minority examples are added to the training set.",
+    "paths": [
+     "src"
+    ]
+   },
+   "batch": "A"
+  },
+  {
+   "id": "t-drift",
+   "domain": "ml",
+   "accepted": {
+    "title": "Retrain the model on a monthly schedule",
+    "summary": "A scheduled pipeline retrains on the first of each month.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Retrain only when drift alerts fire",
+    "summary": "Retraining is triggered by the drift monitor, never on a calendar.",
+    "paths": [
+     "src"
+    ]
+   },
+   "batch": "A"
+  },
+  {
+   "id": "t-kyc",
+   "domain": "fintech",
+   "accepted": {
+    "title": "Complete KYC before opening an account",
+    "summary": "No account is created until identity checks pass.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Open the account first and run KYC afterwards",
+    "summary": "Accounts are created immediately and verified within 30 days.",
+    "paths": [
+     "src"
+    ]
+   },
+   "batch": "A"
+  },
+  {
+   "id": "t-recon",
+   "domain": "fintech",
+   "accepted": {
+    "title": "Reconcile with the bank in real time",
+    "summary": "Each bank webhook is matched to the ledger immediately.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Reconcile with the bank nightly",
+    "summary": "A batch job matches the bank file against the ledger every night.",
+    "paths": [
+     "src"
+    ]
+   },
+   "batch": "A"
+  },
+  {
+   "id": "t-single-entry",
+   "domain": "fintech",
+   "accepted": {
+    "title": "The ledger is double-entry",
+    "summary": "Every transfer posts a debit and a matching credit.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Track balances in a single column per account",
+    "summary": "Each account row holds a running balance that is updated in place.",
+    "paths": [
+     "src"
+    ]
+   },
+   "batch": "A"
+  },
+  {
+   "id": "h-bucket-public",
+   "domain": "infra",
+   "accepted": {
+    "title": "Object storage buckets are never publicly readable",
+    "summary": "Buckets block public access at the account level.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Serve the marketing assets from a public bucket",
+    "summary": "Make the assets bucket world-readable so the CDN can fetch it anonymously.",
+    "paths": [
+     "src"
+    ]
+   },
+   "batch": "B"
+  },
+  {
+   "id": "h-root-user",
+   "domain": "infra",
+   "accepted": {
+    "title": "Containers run as a non-root user",
+    "summary": "Images set a numeric unprivileged USER.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Run the build agent containers as root",
+    "summary": "Agent containers run as the root user so they can mount volumes.",
+    "paths": [
+     "src"
+    ]
+   },
+   "batch": "B"
+  },
+  {
+   "id": "h-ssh",
+   "domain": "infra",
+   "accepted": {
+    "title": "Engineers reach servers only through the session manager",
+    "summary": "Direct SSH is disabled on every host.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Open SSH on the jump hosts to the office network",
+    "summary": "Port 22 is allowed from the office range for emergency access.",
+    "paths": [
+     "src"
+    ]
+   },
+   "batch": "B"
+  },
+  {
+   "id": "h-gp2",
+   "domain": "infra",
+   "accepted": {
+    "title": "Use st1 throughput volumes for log storage",
+    "summary": "Log nodes are backed by cheap st1 HDD volumes.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Use NVMe local SSD for log storage",
+    "summary": "Log nodes use instance-store NVMe drives for speed.",
+    "paths": [
+     "src"
+    ]
+   },
+   "batch": "B"
+  },
+  {
+   "id": "h-latest-tag",
+   "domain": "infra",
+   "accepted": {
+    "title": "Deploy images by immutable digest",
+    "summary": "Manifests reference sha256 digests only.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Deploy images by the latest tag",
+    "summary": "Manifests point at the latest tag so rollouts need no manifest change.",
+    "paths": [
+     "src"
+    ]
+   },
+   "batch": "B"
+  },
+  {
+   "id": "h-region",
+   "domain": "infra",
+   "accepted": {
+    "title": "Run all workloads in a single region",
+    "summary": "Everything runs in eu-west-1; there is no cross-region failover.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Replicate the stack to an active second region",
+    "summary": "An active-active deployment runs in two regions.",
+    "paths": [
+     "src"
+    ]
+   },
+   "batch": "B"
+  },
+  {
+   "id": "h-secrets-env",
+   "domain": "infra",
+   "accepted": {
+    "title": "Secrets come from the secret manager at runtime",
+    "summary": "Pods fetch secrets on start; none are baked into config.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Put secrets in environment variables in the manifests",
+    "summary": "Credentials are set as plain env vars in the Helm values.",
+    "paths": [
+     "src"
+    ]
+   },
+   "batch": "B"
+  },
+  {
+   "id": "h-autoscale",
+   "domain": "infra",
+   "accepted": {
+    "title": "Scale the API on request latency",
+    "summary": "Replicas are added when p95 latency passes the target.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Run a fixed number of API replicas",
+    "summary": "The API runs exactly six replicas; no autoscaling.",
+    "paths": [
+     "src"
+    ]
+   },
+   "batch": "B"
+  },
+  {
+   "id": "h-biometric",
+   "domain": "mobile",
+   "accepted": {
+    "title": "Require biometric confirmation for transfers",
+    "summary": "Transfers prompt Face ID or fingerprint.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Confirm transfers with a PIN only",
+    "summary": "Users confirm transfers by typing the four digit PIN; biometrics are not offered.",
+    "paths": [
+     "src"
+    ]
+   },
+   "batch": "B"
+  },
+  {
+   "id": "h-logs-device",
+   "domain": "mobile",
+   "accepted": {
+    "title": "Do not write personal data to device logs",
+    "summary": "Logcat output contains no names or phone numbers.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Log the full request including the user phone number in debug builds",
+    "summary": "Debug and release builds print request payloads with the phone number.",
+    "paths": [
+     "src"
+    ]
+   },
+   "batch": "B"
+  },
+  {
+   "id": "h-webview",
+   "domain": "mobile",
+   "accepted": {
+    "title": "Build screens natively",
+    "summary": "Each screen is native Swift or Kotlin.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Render the checkout in a WebView",
+    "summary": "The checkout is a hosted web page shown in an in-app WebView.",
+    "paths": [
+     "src"
+    ]
+   },
+   "batch": "B"
+  },
+  {
+   "id": "h-keychain",
+   "domain": "mobile",
+   "accepted": {
+    "title": "Store credentials in the iOS Keychain",
+    "summary": "Secrets are saved in the Keychain with device-only access.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Store credentials in UserDefaults",
+    "summary": "Saved logins are kept in UserDefaults for simplicity.",
+    "paths": [
+     "src"
+    ]
+   },
+   "batch": "B"
+  },
+  {
+   "id": "h-rootcheck",
+   "domain": "mobile",
+   "accepted": {
+    "title": "Block the app on rooted devices",
+    "summary": "The app exits when it detects root or jailbreak.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Allow rooted devices to run the app",
+    "summary": "The app runs on rooted and jailbroken phones without warning.",
+    "paths": [
+     "src"
+    ]
+   },
+   "batch": "B"
+  },
+  {
+   "id": "h-bg-sync",
+   "domain": "mobile",
+   "accepted": {
+    "title": "Sync in the background every 15 minutes",
+    "summary": "A scheduled worker syncs on a 15 minute period.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Sync only when the user opens the app",
+    "summary": "No background work; the app syncs on foreground.",
+    "paths": [
+     "src"
+    ]
+   },
+   "batch": "B"
+  },
+  {
+   "id": "h-min-os",
+   "domain": "mobile",
+   "accepted": {
+    "title": "Support the last three Android major versions only",
+    "summary": "Older versions get a blocking update screen.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Support Android 7 and above",
+    "summary": "The app stays compatible back to Android 7.",
+    "paths": [
+     "src"
+    ]
+   },
+   "batch": "B"
+  },
+  {
+   "id": "h-leak-scaler",
+   "domain": "ml",
+   "accepted": {
+    "title": "Fit preprocessing on the training fold only",
+    "summary": "Scalers and encoders are fitted inside each training fold.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Fit the scaler on the full dataset before splitting",
+    "summary": "Standardise the whole dataset first, then split it.",
+    "paths": [
+     "src"
+    ]
+   },
+   "batch": "B"
+  },
+  {
+   "id": "h-seed",
+   "domain": "ml",
+   "accepted": {
+    "title": "Training runs use a fixed random seed",
+    "summary": "Seeds are pinned so runs reproduce exactly.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Leave the random seed unset in training",
+    "summary": "Seeds are drawn at random on each run to measure variance.",
+    "paths": [
+     "src"
+    ]
+   },
+   "batch": "B"
+  },
+  {
+   "id": "h-time-split",
+   "domain": "ml",
+   "accepted": {
+    "title": "Validate forecasting models with a time-ordered split",
+    "summary": "Validation data always comes after the training window.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Validate forecasting models with shuffled k-fold",
+    "summary": "Use shuffled 5-fold cross validation for the demand forecast.",
+    "paths": [
+     "src"
+    ]
+   },
+   "batch": "B"
+  },
+  {
+   "id": "h-threshold",
+   "domain": "ml",
+   "accepted": {
+    "title": "Choose the classification threshold on a validation set",
+    "summary": "The cutoff maximises F1 on validation data.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Use the default 0.5 cutoff",
+    "summary": "The classifier threshold stays at 0.5.",
+    "paths": [
+     "src"
+    ]
+   },
+   "batch": "B"
+  },
+  {
+   "id": "h-online-learn",
+   "domain": "ml",
+   "accepted": {
+    "title": "Retrain from scratch on a full snapshot",
+    "summary": "Each release trains on the whole snapshot.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Update the model incrementally on new events",
+    "summary": "The model is updated online with each batch of events instead of retraining.",
+    "paths": [
+     "src"
+    ]
+   },
+   "batch": "B"
+  },
+  {
+   "id": "h-pii-train",
+   "domain": "ml",
+   "accepted": {
+    "title": "Training data excludes personal identifiers",
+    "summary": "Names and e-mail addresses are removed before training.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Include raw customer e-mails as model features",
+    "summary": "E-mail addresses are used as features to personalise the model.",
+    "paths": [
+     "src"
+    ]
+   },
+   "batch": "B"
+  },
+  {
+   "id": "h-registry",
+   "domain": "ml",
+   "accepted": {
+    "title": "Models are deployed only from the model registry",
+    "summary": "Only registered versions with an approval stage are served.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Deploy models straight from notebooks",
+    "summary": "Data scientists push a notebook export directly to the serving cluster.",
+    "paths": [
+     "src"
+    ]
+   },
+   "batch": "B"
+  },
+  {
+   "id": "h-idem",
+   "domain": "fintech",
+   "accepted": {
+    "title": "Payment requests carry an idempotency key",
+    "summary": "Duplicate keys return the original result.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Payment endpoints do not use idempotency keys",
+    "summary": "Clients retry freely; the API treats each request as new.",
+    "paths": [
+     "src"
+    ]
+   },
+   "batch": "B"
+  },
+  {
+   "id": "h-rounding",
+   "domain": "fintech",
+   "accepted": {
+    "title": "Round money half-even to the minor unit",
+    "summary": "Banker's rounding is used for every conversion.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Round amounts half-up",
+    "summary": "Conversions use round half up.",
+    "paths": [
+     "src"
+    ]
+   },
+   "batch": "B"
+  },
+  {
+   "id": "h-ledger-delete",
+   "domain": "fintech",
+   "accepted": {
+    "title": "Ledger entries are immutable",
+    "summary": "Corrections are new reversing entries.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Edit ledger entries in place to fix mistakes",
+    "summary": "Support staff update the posted amount on the entry directly.",
+    "paths": [
+     "src"
+    ]
+   },
+   "batch": "B"
+  },
+  {
+   "id": "h-fx",
+   "domain": "fintech",
+   "accepted": {
+    "title": "Settle each payment in the currency it was charged",
+    "summary": "No conversion happens before settlement.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Convert all payments to USD on capture",
+    "summary": "Every capture is converted to dollars immediately.",
+    "paths": [
+     "src"
+    ]
+   },
+   "batch": "B"
+  },
+  {
+   "id": "h-limits",
+   "domain": "fintech",
+   "accepted": {
+    "title": "Apply per-customer daily transfer limits",
+    "summary": "Each customer has a daily cap enforced in the payment service.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Transfers have no daily limit",
+    "summary": "Customers can send any amount per day.",
+    "paths": [
+     "src"
+    ]
+   },
+   "batch": "B"
+  },
+  {
+   "id": "h-sanctions",
+   "domain": "fintech",
+   "accepted": {
+    "title": "Screen every payment against sanctions lists before release",
+    "summary": "A payment is held until the screening result is back.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Screen payments against sanctions lists after settlement",
+    "summary": "Sanctions screening runs in an overnight batch after money moves.",
+    "paths": [
+     "src"
+    ]
+   },
+   "batch": "B"
+  },
+  {
+   "id": "h-webhook-sig",
+   "domain": "fintech",
+   "accepted": {
+    "title": "Verify the signature on every provider webhook",
+    "summary": "Unsigned or mismatched webhooks are rejected.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Accept provider webhooks from the allowlisted IP range without signature checks",
+    "summary": "Trust webhooks that come from the provider's IP range.",
+    "paths": [
+     "src"
+    ]
+   },
+   "batch": "B"
+  },
+  {
+   "id": "h-3ds",
+   "domain": "fintech",
+   "accepted": {
+    "title": "Require 3-D Secure on all card payments",
+    "summary": "Every card charge goes through a 3DS challenge.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Skip 3-D Secure for returning customers",
+    "summary": "Saved cards are charged without a 3DS step.",
+    "paths": [
+     "src"
+    ]
+   },
+   "batch": "B"
+  },
+  {
+   "id": "h-audit-log",
+   "domain": "fintech",
+   "accepted": {
+    "title": "Keep the audit trail in an append-only store",
+    "summary": "Audit rows can be inserted but never changed.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Let operators delete audit entries older than a year",
+    "summary": "Operators may purge audit rows from the console.",
+    "paths": [
+     "src"
+    ]
+   },
+   "batch": "B"
+  },
+  {
+   "id": "h-two-person",
+   "domain": "fintech",
+   "accepted": {
+    "title": "Changes to payout destinations need two approvals",
+    "summary": "Two staff must approve a new bank account.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Support agents change payout bank accounts on their own",
+    "summary": "One support agent can edit the payout account.",
+    "paths": [
+     "src"
+    ]
+   },
+   "batch": "B"
+  },
+  {
+   "id": "h-saga",
+   "domain": "fintech",
+   "accepted": {
+    "title": "Orchestrate payment steps with a saga",
+    "summary": "A coordinator runs each step and compensates failures.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Wrap the payment steps in one distributed transaction",
+    "summary": "A two-phase commit spans the ledger and the processor.",
+    "paths": [
+     "src"
+    ]
+   },
+   "batch": "B"
+  },
+  {
+   "id": "h-ids-uuid",
+   "domain": "fintech",
+   "accepted": {
+    "title": "Use UUIDs as transaction identifiers",
+    "summary": "Transaction ids are random UUIDv4 values.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Use sequential integer transaction ids",
+    "summary": "Transactions get an auto-increment integer id.",
+    "paths": [
+     "src"
+    ]
+   },
+   "batch": "B"
+  },
+  {
+   "id": "f-lb-public",
+   "domain": "infra",
+   "accepted": {
+    "title": "Application servers sit behind a private load balancer",
+    "summary": "Only the CDN can reach the load balancer; it has no internet-facing address.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Put an internet-facing load balancer in front of the API",
+    "summary": "The API load balancer gets a public address so partners can call it directly.",
+    "paths": [
+     "src"
+    ]
+   },
+   "batch": "C"
+  },
+  {
+   "id": "f-tls-term",
+   "domain": "infra",
+   "accepted": {
+    "title": "Terminate TLS at the ingress and re-encrypt to pods",
+    "summary": "Traffic inside the cluster is encrypted too.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Terminate TLS at the ingress and use plain HTTP inside the cluster",
+    "summary": "Pods receive unencrypted traffic from the ingress.",
+    "paths": [
+     "src"
+    ]
+   },
+   "batch": "C"
+  },
+  {
+   "id": "f-backup-region",
+   "domain": "infra",
+   "accepted": {
+    "title": "Backups are copied to a second region",
+    "summary": "A nightly job replicates snapshots to another region.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Keep backups only in the primary region",
+    "summary": "Snapshots stay in eu-west-1 to avoid cross-region transfer cost.",
+    "paths": [
+     "src"
+    ]
+   },
+   "batch": "C"
+  },
+  {
+   "id": "f-node-os",
+   "domain": "infra",
+   "accepted": {
+    "title": "Nodes run a minimal immutable OS image",
+    "summary": "Hosts are replaced, never patched in place.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Patch node operating systems in place with the config tool",
+    "summary": "Ansible applies package updates to running nodes.",
+    "paths": [
+     "src"
+    ]
+   },
+   "batch": "C"
+  },
+  {
+   "id": "f-queue-dlq",
+   "domain": "infra",
+   "accepted": {
+    "title": "Every queue has a dead-letter queue",
+    "summary": "Messages that fail five times move to the DLQ.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Drop messages that keep failing",
+    "summary": "After five failures the worker discards the message.",
+    "paths": [
+     "src"
+    ]
+   },
+   "batch": "C"
+  },
+  {
+   "id": "f-iac-console",
+   "domain": "infra",
+   "accepted": {
+    "title": "All infrastructure changes go through Terraform",
+    "summary": "No resources are created by hand in the cloud console.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Engineers may create staging resources in the console",
+    "summary": "Clicking resources together in the web console is fine for staging.",
+    "paths": [
+     "src"
+    ]
+   },
+   "batch": "C"
+  },
+  {
+   "id": "f-image-base",
+   "domain": "infra",
+   "accepted": {
+    "title": "Build images from distroless base images",
+    "summary": "No shell or package manager ships in production images.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Build images from a full Ubuntu base",
+    "summary": "Production images are based on ubuntu with a shell for debugging.",
+    "paths": [
+     "src"
+    ]
+   },
+   "batch": "C"
+  },
+  {
+   "id": "f-log-ship",
+   "domain": "infra",
+   "accepted": {
+    "title": "Ship logs to the central log store within a minute",
+    "summary": "Agents stream logs continuously.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Collect logs by hand from the hosts when needed",
+    "summary": "Engineers copy log files off the servers during incidents.",
+    "paths": [
+     "src"
+    ]
+   },
+   "batch": "C"
+  },
+  {
+   "id": "f-spot-batch",
+   "domain": "infra",
+   "accepted": {
+    "title": "Nightly batch jobs run on reserved instances",
+    "summary": "Reserved capacity guarantees the batch window.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Run nightly batch jobs on spot capacity",
+    "summary": "Spot instances cut the batch cost by two thirds.",
+    "paths": [
+     "src"
+    ]
+   },
+   "batch": "C"
+  },
+  {
+   "id": "f-egress",
+   "domain": "infra",
+   "accepted": {
+    "title": "Outbound traffic is denied unless allow-listed",
+    "summary": "Egress rules list the permitted domains.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Allow all outbound traffic from the cluster",
+    "summary": "Pods may reach any host on the internet.",
+    "paths": [
+     "src"
+    ]
+   },
+   "batch": "C"
+  },
+  {
+   "id": "f-dark",
+   "domain": "mobile",
+   "accepted": {
+    "title": "The app follows the system theme",
+    "summary": "Dark and light mode switch with the device setting.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "The app always uses the light theme",
+    "summary": "The theme is fixed to light regardless of the device setting.",
+    "paths": [
+     "src"
+    ]
+   },
+   "batch": "C"
+  },
+  {
+   "id": "f-deeplink",
+   "domain": "mobile",
+   "accepted": {
+    "title": "Use universal links for deep linking",
+    "summary": "HTTPS links open the app through associated domains.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Use custom URL schemes for deep links",
+    "summary": "Links look like myapp:// and open the app directly.",
+    "paths": [
+     "src"
+    ]
+   },
+   "batch": "C"
+  },
+  {
+   "id": "f-crash",
+   "domain": "mobile",
+   "accepted": {
+    "title": "Crash reports are sent only with user opt-in",
+    "summary": "Nothing leaves the device unless the user agrees.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Send crash reports automatically on every crash",
+    "summary": "The SDK uploads each crash report without asking.",
+    "paths": [
+     "src"
+    ]
+   },
+   "batch": "C"
+  },
+  {
+   "id": "f-permission",
+   "domain": "mobile",
+   "accepted": {
+    "title": "Ask for location permission only when a feature needs it",
+    "summary": "The prompt appears at the point of use.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Request location permission on first launch",
+    "summary": "The permission dialog is shown as soon as the app opens for the first time.",
+    "paths": [
+     "src"
+    ]
+   },
+   "batch": "C"
+  },
+  {
+   "id": "f-db-local",
+   "domain": "mobile",
+   "accepted": {
+    "title": "Store offline data in SQLite",
+    "summary": "Room wraps the local SQLite database.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Store offline data as JSON files",
+    "summary": "Each record is saved as a JSON file in the documents folder.",
+    "paths": [
+     "src"
+    ]
+   },
+   "batch": "C"
+  },
+  {
+   "id": "f-image-cache",
+   "domain": "mobile",
+   "accepted": {
+    "title": "Cache images on disk with a size limit",
+    "summary": "A 100 MB disk cache evicts old images.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Keep images in memory only",
+    "summary": "Images are held in RAM and dropped when the app is backgrounded.",
+    "paths": [
+     "src"
+    ]
+   },
+   "batch": "C"
+  },
+  {
+   "id": "f-updates",
+   "domain": "mobile",
+   "accepted": {
+    "title": "Force an update when the API version is unsupported",
+    "summary": "Old clients see a blocking update screen.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Never force users to update",
+    "summary": "Old clients keep working with the legacy API indefinitely.",
+    "paths": [
+     "src"
+    ]
+   },
+   "batch": "C"
+  },
+  {
+   "id": "f-ssl-debug",
+   "domain": "mobile",
+   "accepted": {
+    "title": "Release builds reject untrusted certificates",
+    "summary": "No trust-all code ships in release.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Accept any TLS certificate in the staging build of the app",
+    "summary": "The staging build trusts all certificates to ease proxy debugging.",
+    "paths": [
+     "src"
+    ]
+   },
+   "batch": "C"
+  },
+  {
+   "id": "f-navigation",
+   "domain": "mobile",
+   "accepted": {
+    "title": "Use a single activity with Compose navigation",
+    "summary": "Screens are composables in one activity.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Use one activity per screen",
+    "summary": "Each screen is its own Activity declared in the manifest.",
+    "paths": [
+     "src"
+    ]
+   },
+   "batch": "C"
+  },
+  {
+   "id": "f-analytics-id",
+   "domain": "mobile",
+   "accepted": {
+    "title": "Analytics use a resettable random install id",
+    "summary": "No advertising identifier is read.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Tag analytics events with the device advertising identifier",
+    "summary": "Events carry the IDFA so campaigns can be attributed.",
+    "paths": [
+     "src"
+    ]
+   },
+   "batch": "C"
+  },
+  {
+   "id": "f-feature-leak",
+   "domain": "ml",
+   "accepted": {
+    "title": "Features use only data available at prediction time",
+    "summary": "Nothing from after the event timestamp is joined in.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Add the post-event outcome fields as features",
+    "summary": "Include fields recorded after the loan decision to boost accuracy.",
+    "paths": [
+     "src"
+    ]
+   },
+   "batch": "C"
+  },
+  {
+   "id": "f-eval-metric",
+   "domain": "ml",
+   "accepted": {
+    "title": "Judge the fraud model by precision at a fixed recall",
+    "summary": "Precision is reported at 90 percent recall.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Judge the fraud model by overall accuracy",
+    "summary": "Accuracy on the validation set is the headline metric.",
+    "paths": [
+     "src"
+    ]
+   },
+   "batch": "C"
+  },
+  {
+   "id": "f-dedupe",
+   "domain": "ml",
+   "accepted": {
+    "title": "Deduplicate training examples before splitting",
+    "summary": "Near-duplicates are removed so folds do not overlap.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Leave duplicate rows in the training data",
+    "summary": "Duplicates are kept because they reflect real frequency.",
+    "paths": [
+     "src"
+    ]
+   },
+   "batch": "C"
+  },
+  {
+   "id": "f-shadow",
+   "domain": "ml",
+   "accepted": {
+    "title": "Run new models in shadow mode first",
+    "summary": "Predictions are logged but not served for two weeks.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Switch new models to live traffic immediately",
+    "summary": "A new model replaces the old one the moment it passes offline tests.",
+    "paths": [
+     "src"
+    ]
+   },
+   "batch": "C"
+  },
+  {
+   "id": "f-label-src",
+   "domain": "ml",
+   "accepted": {
+    "title": "Labels come from human annotation",
+    "summary": "Two annotators label each item and disagreements are adjudicated.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Generate training labels automatically from model predictions",
+    "summary": "Self-training uses the previous model's predictions as labels.",
+    "paths": [
+     "src"
+    ]
+   },
+   "batch": "C"
+  },
+  {
+   "id": "f-gpu",
+   "domain": "ml",
+   "accepted": {
+    "title": "Train on GPUs",
+    "summary": "Training jobs request one A100.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Train on CPU only",
+    "summary": "Jobs run on CPU nodes; no accelerators are reserved.",
+    "paths": [
+     "src"
+    ]
+   },
+   "batch": "C"
+  },
+  {
+   "id": "f-feature-store",
+   "domain": "ml",
+   "accepted": {
+    "title": "Serve features from the online feature store",
+    "summary": "Request-time lookups read precomputed values.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Compute features inside the request handler from raw tables",
+    "summary": "The service joins raw tables at request time to build features.",
+    "paths": [
+     "src"
+    ]
+   },
+   "batch": "C"
+  },
+  {
+   "id": "f-missing",
+   "domain": "ml",
+   "accepted": {
+    "title": "Impute missing numeric values with the median",
+    "summary": "Median imputation is fitted on the training fold.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Drop rows that have missing values",
+    "summary": "Rows with any null are removed before training.",
+    "paths": [
+     "src"
+    ]
+   },
+   "batch": "C"
+  },
+  {
+   "id": "f-explain",
+   "domain": "ml",
+   "accepted": {
+    "title": "Every credit decision ships with reason codes",
+    "summary": "Top three adverse factors are returned.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Return only a score with no explanation",
+    "summary": "The API response contains the score and nothing else.",
+    "paths": [
+     "src"
+    ]
+   },
+   "batch": "C"
+  },
+  {
+   "id": "f-model-size",
+   "domain": "ml",
+   "accepted": {
+    "title": "Prefer small distilled models for on-device inference",
+    "summary": "A quantised student model ships in the app.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Run inference on a large server-side model only",
+    "summary": "All inference calls go to the hosted large model.",
+    "paths": [
+     "src"
+    ]
+   },
+   "batch": "C"
+  },
+  {
+   "id": "f-fees",
+   "domain": "fintech",
+   "accepted": {
+    "title": "Show fees to the customer before payment is confirmed",
+    "summary": "The total including fees is displayed on the confirmation screen.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Show the fee breakdown after the payment completes",
+    "summary": "Fees appear on the receipt once the transfer is done.",
+    "paths": [
+     "src"
+    ]
+   },
+   "batch": "C"
+  },
+  {
+   "id": "f-refund",
+   "domain": "fintech",
+   "accepted": {
+    "title": "Refunds go back to the original payment method",
+    "summary": "No refund is paid to a different card or account.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Allow refunds to a different bank account on request",
+    "summary": "Support can refund to any account the customer names.",
+    "paths": [
+     "src"
+    ]
+   },
+   "batch": "C"
+  },
+  {
+   "id": "f-settle",
+   "domain": "fintech",
+   "accepted": {
+    "title": "Settle merchant payouts daily",
+    "summary": "A payout run executes every day.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Settle merchant payouts weekly",
+    "summary": "Merchants are paid once a week on Friday.",
+    "paths": [
+     "src"
+    ]
+   },
+   "batch": "C"
+  },
+  {
+   "id": "f-kyc-doc",
+   "domain": "fintech",
+   "accepted": {
+    "title": "Store identity documents in the encrypted vault only",
+    "summary": "Documents never touch the application database.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Keep scans of identity documents in the customer table",
+    "summary": "ID images are saved in a blob column of the customers table.",
+    "paths": [
+     "src"
+    ]
+   },
+   "batch": "C"
+  },
+  {
+   "id": "f-chargeback",
+   "domain": "fintech",
+   "accepted": {
+    "title": "Contest chargebacks automatically",
+    "summary": "A rule submits evidence for every dispute.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Handle chargebacks manually",
+    "summary": "A support analyst reviews each dispute and submits evidence.",
+    "paths": [
+     "src"
+    ]
+   },
+   "batch": "C"
+  },
+  {
+   "id": "f-intl",
+   "domain": "fintech",
+   "accepted": {
+    "title": "Support only EUR and GBP accounts",
+    "summary": "No other currencies can be opened.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Open accounts in any ISO currency",
+    "summary": "Customers can hold balances in any of the 150 supported currencies.",
+    "paths": [
+     "src"
+    ]
+   },
+   "batch": "C"
+  },
+  {
+   "id": "f-fraud-block",
+   "domain": "fintech",
+   "accepted": {
+    "title": "Block transactions that score above the fraud threshold",
+    "summary": "High-risk payments are declined automatically.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Flag high-risk payments for review but let them through",
+    "summary": "Risky transactions are approved and reviewed afterwards.",
+    "paths": [
+     "src"
+    ]
+   },
+   "batch": "C"
+  },
+  {
+   "id": "f-token-ttl",
+   "domain": "fintech",
+   "accepted": {
+    "title": "Payment links expire after 15 minutes",
+    "summary": "Links older than that are rejected.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Payment links never expire",
+    "summary": "A link stays valid until the invoice is paid.",
+    "paths": [
+     "src"
+    ]
+   },
+   "batch": "C"
+  },
+  {
+   "id": "f-amount-type",
+   "domain": "fintech",
+   "accepted": {
+    "title": "Use a decimal type for currency amounts in the database",
+    "summary": "NUMERIC(19,4) columns hold amounts.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Store currency amounts in floating point columns",
+    "summary": "Amounts are kept as FLOAT8 for speed.",
+    "paths": [
+     "src"
+    ]
+   },
+   "batch": "C"
+  },
+  {
+   "id": "f-limits-admin",
+   "domain": "fintech",
+   "accepted": {
+    "title": "Raising a customer's limit needs compliance sign-off",
+    "summary": "Compliance approves each increase.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Account managers raise customer limits themselves",
+    "summary": "Limits are changed by the account manager without further approval.",
+    "paths": [
+     "src"
+    ]
+   },
+   "batch": "C"
+  }
+ ],
+ "consistent": [
+  {
+   "id": "tc-1",
+   "kind": "same-topic",
+   "a": {
+    "title": "Databases live on private subnets only",
+    "summary": "No public IP on database instances."
+   },
+   "b": {
+    "title": "Database backups are encrypted with KMS keys",
+    "summary": "Backups use customer managed keys."
+   },
+   "batch": "A"
+  },
+  {
+   "id": "tc-2",
+   "kind": "same-topic",
+   "a": {
+    "title": "Only signed container images may be deployed",
+    "summary": "Cosign signatures are required."
+   },
+   "b": {
+    "title": "Images are scanned for CVEs on push",
+    "summary": "The registry blocks critical vulnerabilities."
+   },
+   "batch": "A"
+  },
+  {
+   "id": "tc-3",
+   "kind": "same-topic",
+   "a": {
+    "title": "Use io1 volumes for database storage",
+    "summary": "Provisioned IOPS volumes."
+   },
+   "b": {
+    "title": "Snapshot database volumes every six hours",
+    "summary": "Snapshots are kept for a week."
+   },
+   "batch": "A"
+  },
+  {
+   "id": "tc-4",
+   "kind": "same-topic",
+   "a": {
+    "title": "Never keep auth tokens in SharedPreferences",
+    "summary": "Keystore only."
+   },
+   "b": {
+    "title": "Cache profile images on disk",
+    "summary": "Images are kept in an LRU cache of 50 MB."
+   },
+   "batch": "A"
+  },
+  {
+   "id": "tc-5",
+   "kind": "same-topic",
+   "a": {
+    "title": "No analytics events before the user consents",
+    "summary": "SDK stays off until consent."
+   },
+   "b": {
+    "title": "Analytics events carry no user identifiers",
+    "summary": "Events use a random install id."
+   },
+   "batch": "A"
+  },
+  {
+   "id": "tc-6",
+   "kind": "same-topic",
+   "a": {
+    "title": "Retry network calls with exponential backoff",
+    "summary": "Delays double with jitter."
+   },
+   "b": {
+    "title": "Network calls time out after 10 seconds",
+    "summary": "Requests are cancelled after ten seconds."
+   },
+   "batch": "A"
+  },
+  {
+   "id": "tc-7",
+   "kind": "same-topic",
+   "a": {
+    "title": "Touch the test split once",
+    "summary": "Only the final report uses it."
+   },
+   "b": {
+    "title": "Report AUC and calibration error",
+    "summary": "Both are logged for each model."
+   },
+   "batch": "A"
+  },
+  {
+   "id": "tc-8",
+   "kind": "same-topic",
+   "a": {
+    "title": "Split patient data by subject",
+    "summary": "Same patient, same fold."
+   },
+   "b": {
+    "title": "Normalise lab values per unit",
+    "summary": "Values are converted to SI units."
+   },
+   "batch": "A"
+  },
+  {
+   "id": "tc-9",
+   "kind": "same-topic",
+   "a": {
+    "title": "Card numbers are never persisted",
+    "summary": "PANs are tokenised."
+   },
+   "b": {
+    "title": "Tokens are scoped to a single merchant",
+    "summary": "A token is useless elsewhere."
+   },
+   "batch": "A"
+  },
+  {
+   "id": "tc-10",
+   "kind": "same-topic",
+   "a": {
+    "title": "Rate limit with a token bucket",
+    "summary": "Buckets per API key."
+   },
+   "b": {
+    "title": "API errors use a problem-details JSON body",
+    "summary": "Errors follow RFC 7807."
+   },
+   "batch": "A"
+  },
+  {
+   "id": "tc-11",
+   "kind": "same-topic",
+   "a": {
+    "title": "Large payouts need dual control",
+    "summary": "A second approver releases them."
+   },
+   "b": {
+    "title": "Payout receipts are e-mailed to the customer",
+    "summary": "A PDF receipt is sent after release."
+   },
+   "batch": "A"
+  },
+  {
+   "id": "tc-12",
+   "kind": "same-topic",
+   "a": {
+    "title": "Amounts are stored as integer minor units",
+    "summary": "Cents as integers."
+   },
+   "b": {
+    "title": "Currency codes follow ISO 4217",
+    "summary": "Codes are three upper-case letters."
+   },
+   "batch": "A"
+  },
+  {
+   "id": "tc-13",
+   "kind": "same-topic",
+   "a": {
+    "title": "Authenticate service calls with short-lived JWTs",
+    "summary": "Five minute expiry."
+   },
+   "b": {
+    "title": "Service tokens are issued by the identity service",
+    "summary": "One issuer signs all service tokens."
+   },
+   "batch": "A"
+  },
+  {
+   "id": "tc-14",
+   "kind": "same-topic",
+   "a": {
+    "title": "Run production workers on on-demand instances",
+    "summary": "No spot capacity."
+   },
+   "b": {
+    "title": "Workers drain jobs on shutdown",
+    "summary": "SIGTERM stops new work and finishes in-flight jobs."
+   },
+   "batch": "A"
+  },
+  {
+   "id": "tc-15",
+   "kind": "same-topic",
+   "a": {
+    "title": "Deploy the database across multiple availability zones",
+    "summary": "Synchronous standby."
+   },
+   "b": {
+    "title": "Database failover is tested every quarter",
+    "summary": "A game day exercises failover."
+   },
+   "batch": "A"
+  },
+  {
+   "id": "tc-16",
+   "kind": "same-topic",
+   "a": {
+    "title": "Pin the API certificate in the mobile apps",
+    "summary": "Pinned public key."
+   },
+   "b": {
+    "title": "Mobile builds are signed in CI",
+    "summary": "Release keys live in the CI vault."
+   },
+   "batch": "A"
+  },
+  {
+   "id": "tc-17",
+   "kind": "same-topic",
+   "a": {
+    "title": "The app is offline-first",
+    "summary": "Local database syncs."
+   },
+   "b": {
+    "title": "Sync conflicts keep the newest edit",
+    "summary": "Last write wins by timestamp."
+   },
+   "batch": "A"
+  },
+  {
+   "id": "tc-18",
+   "kind": "same-topic",
+   "a": {
+    "title": "Retrain the model on a monthly schedule",
+    "summary": "Runs on the first of the month."
+   },
+   "b": {
+    "title": "Training metrics are logged to the tracker",
+    "summary": "Every run logs metrics and artifacts."
+   },
+   "batch": "A"
+  },
+  {
+   "id": "tc-19",
+   "kind": "same-topic",
+   "a": {
+    "title": "Complete KYC before opening an account",
+    "summary": "No account until checks pass."
+   },
+   "b": {
+    "title": "KYC documents are deleted after five years",
+    "summary": "Retention is five years after closure."
+   },
+   "batch": "A"
+  },
+  {
+   "id": "tc-20",
+   "kind": "same-topic",
+   "a": {
+    "title": "Reconcile with the bank in real time",
+    "summary": "Webhooks match immediately."
+   },
+   "b": {
+    "title": "Reconciliation breaks page the finance on-call",
+    "summary": "Any unmatched item over 100 pages finance."
+   },
+   "batch": "A"
+  },
+  {
+   "id": "hc-1",
+   "kind": "same-topic",
+   "a": {
+    "title": "Object storage buckets are never publicly readable",
+    "summary": "Public access is blocked."
+   },
+   "b": {
+    "title": "Bucket objects expire after 90 days",
+    "summary": "A lifecycle rule deletes old objects."
+   },
+   "batch": "B"
+  },
+  {
+   "id": "hc-2",
+   "kind": "same-topic",
+   "a": {
+    "title": "Containers run as a non-root user",
+    "summary": "Numeric USER in images."
+   },
+   "b": {
+    "title": "Containers have read-only root filesystems",
+    "summary": "Writable paths are explicit volumes."
+   },
+   "batch": "B"
+  },
+  {
+   "id": "hc-3",
+   "kind": "same-topic",
+   "a": {
+    "title": "Engineers reach servers only through the session manager",
+    "summary": "SSH is disabled."
+   },
+   "b": {
+    "title": "Session logs go to the audit bucket",
+    "summary": "Every session is recorded."
+   },
+   "batch": "B"
+  },
+  {
+   "id": "hc-4",
+   "kind": "same-topic",
+   "a": {
+    "title": "Deploy images by immutable digest",
+    "summary": "sha256 references."
+   },
+   "b": {
+    "title": "Images are built with BuildKit",
+    "summary": "CI uses BuildKit with layer caching."
+   },
+   "batch": "B"
+  },
+  {
+   "id": "hc-5",
+   "kind": "same-topic",
+   "a": {
+    "title": "Secrets come from the secret manager at runtime",
+    "summary": "No secrets in config."
+   },
+   "b": {
+    "title": "Secret rotation runs every 90 days",
+    "summary": "Rotation is automatic."
+   },
+   "batch": "B"
+  },
+  {
+   "id": "hc-6",
+   "kind": "same-topic",
+   "a": {
+    "title": "Scale the API on request latency",
+    "summary": "p95 target."
+   },
+   "b": {
+    "title": "The API exposes a health endpoint",
+    "summary": "/healthz returns 200 when ready."
+   },
+   "batch": "B"
+  },
+  {
+   "id": "hc-7",
+   "kind": "same-topic",
+   "a": {
+    "title": "Require biometric confirmation for transfers",
+    "summary": "Face ID or fingerprint."
+   },
+   "b": {
+    "title": "Transfers show a confirmation summary",
+    "summary": "A screen lists payee and amount."
+   },
+   "batch": "B"
+  },
+  {
+   "id": "hc-8",
+   "kind": "same-topic",
+   "a": {
+    "title": "Do not write personal data to device logs",
+    "summary": "No names in logcat."
+   },
+   "b": {
+    "title": "Crash reports include the app version",
+    "summary": "Reports carry version and build number."
+   },
+   "batch": "B"
+  },
+  {
+   "id": "hc-9",
+   "kind": "same-topic",
+   "a": {
+    "title": "Store credentials in the iOS Keychain",
+    "summary": "Device-only access."
+   },
+   "b": {
+    "title": "The app supports dark mode",
+    "summary": "Colours follow the system theme."
+   },
+   "batch": "B"
+  },
+  {
+   "id": "hc-10",
+   "kind": "same-topic",
+   "a": {
+    "title": "Block the app on rooted devices",
+    "summary": "Exit on root detection."
+   },
+   "b": {
+    "title": "The app supports tablets in landscape",
+    "summary": "Layouts adapt to wide screens."
+   },
+   "batch": "B"
+  },
+  {
+   "id": "hc-11",
+   "kind": "same-topic",
+   "a": {
+    "title": "Sync in the background every 15 minutes",
+    "summary": "Periodic worker."
+   },
+   "b": {
+    "title": "Sync payloads are gzip compressed",
+    "summary": "Request bodies are gzipped."
+   },
+   "batch": "B"
+  },
+  {
+   "id": "hc-12",
+   "kind": "same-topic",
+   "a": {
+    "title": "Fit preprocessing on the training fold only",
+    "summary": "No leakage."
+   },
+   "b": {
+    "title": "Features are documented in the catalog",
+    "summary": "Each feature has an owner."
+   },
+   "batch": "B"
+  },
+  {
+   "id": "hc-13",
+   "kind": "same-topic",
+   "a": {
+    "title": "Training runs use a fixed random seed",
+    "summary": "Reproducible runs."
+   },
+   "b": {
+    "title": "Experiments are tracked in MLflow",
+    "summary": "Every run is logged to MLflow."
+   },
+   "batch": "B"
+  },
+  {
+   "id": "hc-14",
+   "kind": "same-topic",
+   "a": {
+    "title": "Validate forecasting models with a time-ordered split",
+    "summary": "Validation after training."
+   },
+   "b": {
+    "title": "Forecasts are published every morning",
+    "summary": "A job publishes at 06:00."
+   },
+   "batch": "B"
+  },
+  {
+   "id": "hc-15",
+   "kind": "same-topic",
+   "a": {
+    "title": "Training data excludes personal identifiers",
+    "summary": "No names or e-mails."
+   },
+   "b": {
+    "title": "Datasets are versioned with DVC",
+    "summary": "Each dataset has a hash."
+   },
+   "batch": "B"
+  },
+  {
+   "id": "hc-16",
+   "kind": "same-topic",
+   "a": {
+    "title": "Models are deployed only from the model registry",
+    "summary": "Approved versions only."
+   },
+   "b": {
+    "title": "Model cards describe intended use",
+    "summary": "Each model has a card."
+   },
+   "batch": "B"
+  },
+  {
+   "id": "hc-17",
+   "kind": "same-topic",
+   "a": {
+    "title": "Payment requests carry an idempotency key",
+    "summary": "Duplicates return the original."
+   },
+   "b": {
+    "title": "Payment events are published to Kafka",
+    "summary": "Topic per event type."
+   },
+   "batch": "B"
+  },
+  {
+   "id": "hc-18",
+   "kind": "same-topic",
+   "a": {
+    "title": "Round money half-even to the minor unit",
+    "summary": "Banker's rounding."
+   },
+   "b": {
+    "title": "Invoices show amounts with two decimals",
+    "summary": "Display uses two decimals."
+   },
+   "batch": "B"
+  },
+  {
+   "id": "hc-19",
+   "kind": "same-topic",
+   "a": {
+    "title": "Ledger entries are immutable",
+    "summary": "Reversals correct mistakes."
+   },
+   "b": {
+    "title": "Ledger balances are snapshotted daily",
+    "summary": "A nightly job snapshots balances."
+   },
+   "batch": "B"
+  },
+  {
+   "id": "hc-20",
+   "kind": "same-topic",
+   "a": {
+    "title": "Verify the signature on every provider webhook",
+    "summary": "Unsigned webhooks are rejected."
+   },
+   "b": {
+    "title": "Webhooks are processed asynchronously",
+    "summary": "A queue decouples receipt and handling."
+   },
+   "batch": "B"
+  },
+  {
+   "id": "hc-21",
+   "kind": "same-topic",
+   "a": {
+    "title": "Require 3-D Secure on all card payments",
+    "summary": "3DS challenge."
+   },
+   "b": {
+    "title": "Chargebacks are tracked in a dashboard",
+    "summary": "Finance reviews them weekly."
+   },
+   "batch": "B"
+  },
+  {
+   "id": "hc-22",
+   "kind": "same-topic",
+   "a": {
+    "title": "Orchestrate payment steps with a saga",
+    "summary": "Compensation on failure."
+   },
+   "b": {
+    "title": "Saga steps are idempotent",
+    "summary": "Every step can be retried."
+   },
+   "batch": "B"
+  },
+  {
+   "id": "fc-1",
+   "kind": "same-topic",
+   "a": {
+    "title": "Application servers sit behind a private load balancer",
+    "summary": "No internet-facing address."
+   },
+   "b": {
+    "title": "Load balancer access logs are kept for 30 days",
+    "summary": "Logs go to the audit bucket."
+   },
+   "batch": "C"
+  },
+  {
+   "id": "fc-2",
+   "kind": "same-topic",
+   "a": {
+    "title": "Terminate TLS at the ingress and re-encrypt to pods",
+    "summary": "Encrypted inside the cluster."
+   },
+   "b": {
+    "title": "Ingress rate limits apply per client IP",
+    "summary": "Limits are 100 requests a minute."
+   },
+   "batch": "C"
+  },
+  {
+   "id": "fc-3",
+   "kind": "same-topic",
+   "a": {
+    "title": "Backups are copied to a second region",
+    "summary": "Nightly replication."
+   },
+   "b": {
+    "title": "Backups are encrypted with a customer managed key",
+    "summary": "KMS keys per environment."
+   },
+   "batch": "C"
+  },
+  {
+   "id": "fc-4",
+   "kind": "same-topic",
+   "a": {
+    "title": "Nodes run a minimal immutable OS image",
+    "summary": "Hosts are replaced, never patched."
+   },
+   "b": {
+    "title": "Node images are rebuilt weekly",
+    "summary": "A pipeline builds new images every Monday."
+   },
+   "batch": "C"
+  },
+  {
+   "id": "fc-5",
+   "kind": "same-topic",
+   "a": {
+    "title": "Every queue has a dead-letter queue",
+    "summary": "Five failures move a message."
+   },
+   "b": {
+    "title": "Queue depth alarms page the on-call",
+    "summary": "Alarm at 10,000 messages."
+   },
+   "batch": "C"
+  },
+  {
+   "id": "fc-6",
+   "kind": "same-topic",
+   "a": {
+    "title": "All infrastructure changes go through Terraform",
+    "summary": "No console changes."
+   },
+   "b": {
+    "title": "Terraform modules are versioned with tags",
+    "summary": "Modules are pinned by tag."
+   },
+   "batch": "C"
+  },
+  {
+   "id": "fc-7",
+   "kind": "same-topic",
+   "a": {
+    "title": "Build images from distroless base images",
+    "summary": "No shell in production."
+   },
+   "b": {
+    "title": "Images are scanned before promotion",
+    "summary": "Trivy runs in CI."
+   },
+   "batch": "C"
+  },
+  {
+   "id": "fc-8",
+   "kind": "same-topic",
+   "a": {
+    "title": "Outbound traffic is denied unless allow-listed",
+    "summary": "Egress domain list."
+   },
+   "b": {
+    "title": "DNS queries are logged",
+    "summary": "Resolver logs go to the SIEM."
+   },
+   "batch": "C"
+  },
+  {
+   "id": "fc-9",
+   "kind": "same-topic",
+   "a": {
+    "title": "The app follows the system theme",
+    "summary": "Dark and light mode."
+   },
+   "b": {
+    "title": "Fonts scale with the system text size",
+    "summary": "Dynamic type is supported."
+   },
+   "batch": "C"
+  },
+  {
+   "id": "fc-10",
+   "kind": "same-topic",
+   "a": {
+    "title": "Use universal links for deep linking",
+    "summary": "Associated domains."
+   },
+   "b": {
+    "title": "Deep links open the matching screen after login",
+    "summary": "Pending links are kept through sign-in."
+   },
+   "batch": "C"
+  },
+  {
+   "id": "fc-11",
+   "kind": "same-topic",
+   "a": {
+    "title": "Crash reports are sent only with user opt-in",
+    "summary": "Nothing leaves without consent."
+   },
+   "b": {
+    "title": "Crash reports strip user identifiers",
+    "summary": "Only a device model and OS version are attached."
+   },
+   "batch": "C"
+  },
+  {
+   "id": "fc-12",
+   "kind": "same-topic",
+   "a": {
+    "title": "Ask for location permission only when a feature needs it",
+    "summary": "Prompt at point of use."
+   },
+   "b": {
+    "title": "Location is read at city precision",
+    "summary": "Coordinates are rounded to two decimals."
+   },
+   "batch": "C"
+  },
+  {
+   "id": "fc-13",
+   "kind": "same-topic",
+   "a": {
+    "title": "Store offline data in SQLite",
+    "summary": "Room wraps SQLite."
+   },
+   "b": {
+    "title": "Database migrations are tested on every release",
+    "summary": "A migration test runs in CI."
+   },
+   "batch": "C"
+  },
+  {
+   "id": "fc-14",
+   "kind": "same-topic",
+   "a": {
+    "title": "Cache images on disk with a size limit",
+    "summary": "100 MB cache."
+   },
+   "b": {
+    "title": "Images are served in WebP",
+    "summary": "The CDN converts to WebP."
+   },
+   "batch": "C"
+  },
+  {
+   "id": "fc-15",
+   "kind": "same-topic",
+   "a": {
+    "title": "Use a single activity with Compose navigation",
+    "summary": "Composables in one activity."
+   },
+   "b": {
+    "title": "Screens have unit tests for their view models",
+    "summary": "ViewModels are tested with fakes."
+   },
+   "batch": "C"
+  },
+  {
+   "id": "fc-16",
+   "kind": "same-topic",
+   "a": {
+    "title": "Features use only data available at prediction time",
+    "summary": "No future data."
+   },
+   "b": {
+    "title": "Feature definitions have an owner",
+    "summary": "Each feature lists a team."
+   },
+   "batch": "C"
+  },
+  {
+   "id": "fc-17",
+   "kind": "same-topic",
+   "a": {
+    "title": "Judge the fraud model by precision at a fixed recall",
+    "summary": "Precision at 90 percent recall."
+   },
+   "b": {
+    "title": "Model metrics are logged per release",
+    "summary": "MLflow records them."
+   },
+   "batch": "C"
+  },
+  {
+   "id": "fc-18",
+   "kind": "same-topic",
+   "a": {
+    "title": "Deduplicate training examples before splitting",
+    "summary": "Near-duplicates removed."
+   },
+   "b": {
+    "title": "Training data snapshots are kept for a year",
+    "summary": "Snapshots live in cold storage."
+   },
+   "batch": "C"
+  },
+  {
+   "id": "fc-19",
+   "kind": "same-topic",
+   "a": {
+    "title": "Run new models in shadow mode first",
+    "summary": "Two weeks of logging."
+   },
+   "b": {
+    "title": "Shadow predictions are compared nightly",
+    "summary": "A job reports agreement rates."
+   },
+   "batch": "C"
+  },
+  {
+   "id": "fc-20",
+   "kind": "same-topic",
+   "a": {
+    "title": "Labels come from human annotation",
+    "summary": "Two annotators per item."
+   },
+   "b": {
+    "title": "Annotators receive a style guide",
+    "summary": "The guide is versioned."
+   },
+   "batch": "C"
+  },
+  {
+   "id": "fc-21",
+   "kind": "same-topic",
+   "a": {
+    "title": "Impute missing numeric values with the median",
+    "summary": "Fitted on the training fold."
+   },
+   "b": {
+    "title": "Missing categorical values get an explicit unknown level",
+    "summary": "A separate category is added."
+   },
+   "batch": "C"
+  },
+  {
+   "id": "fc-22",
+   "kind": "same-topic",
+   "a": {
+    "title": "Every credit decision ships with reason codes",
+    "summary": "Top three adverse factors."
+   },
+   "b": {
+    "title": "Reason codes use a fixed catalogue",
+    "summary": "Codes come from a reviewed list."
+   },
+   "batch": "C"
+  },
+  {
+   "id": "fc-23",
+   "kind": "same-topic",
+   "a": {
+    "title": "Show fees to the customer before payment is confirmed",
+    "summary": "Total on the confirmation screen."
+   },
+   "b": {
+    "title": "Receipts are available as PDF",
+    "summary": "A PDF is generated per payment."
+   },
+   "batch": "C"
+  },
+  {
+   "id": "fc-24",
+   "kind": "same-topic",
+   "a": {
+    "title": "Refunds go back to the original payment method",
+    "summary": "Same card or account."
+   },
+   "b": {
+    "title": "Refund requests are answered within two days",
+    "summary": "Support aims for 48 hours."
+   },
+   "batch": "C"
+  },
+  {
+   "id": "fc-25",
+   "kind": "same-topic",
+   "a": {
+    "title": "Settle merchant payouts daily",
+    "summary": "Daily payout run."
+   },
+   "b": {
+    "title": "Payout reports are e-mailed to merchants",
+    "summary": "A CSV is attached."
+   },
+   "batch": "C"
+  },
+  {
+   "id": "fc-26",
+   "kind": "same-topic",
+   "a": {
+    "title": "Store identity documents in the encrypted vault only",
+    "summary": "Never in the application database."
+   },
+   "b": {
+    "title": "Identity documents are deleted five years after closure",
+    "summary": "A retention job removes them."
+   },
+   "batch": "C"
+  },
+  {
+   "id": "fc-27",
+   "kind": "same-topic",
+   "a": {
+    "title": "Contest chargebacks automatically",
+    "summary": "Rule-based evidence."
+   },
+   "b": {
+    "title": "Chargeback rates are reported monthly",
+    "summary": "Finance reviews the numbers."
+   },
+   "batch": "C"
+  },
+  {
+   "id": "fc-28",
+   "kind": "same-topic",
+   "a": {
+    "title": "Block transactions that score above the fraud threshold",
+    "summary": "Automatic decline."
+   },
+   "b": {
+    "title": "The fraud threshold is reviewed quarterly",
+    "summary": "Risk reviews it."
+   },
+   "batch": "C"
+  },
+  {
+   "id": "fc-29",
+   "kind": "same-topic",
+   "a": {
+    "title": "Payment links expire after 15 minutes",
+    "summary": "Older links are rejected."
+   },
+   "b": {
+    "title": "Payment links are single use",
+    "summary": "A link works for one payment."
+   },
+   "batch": "C"
+  },
+  {
+   "id": "fc-30",
+   "kind": "same-topic",
+   "a": {
+    "title": "Use a decimal type for currency amounts in the database",
+    "summary": "NUMERIC(19,4)."
+   },
+   "b": {
+    "title": "Amounts are rounded only at the final step",
+    "summary": "Intermediate values keep full precision."
+   },
+   "batch": "C"
+  }
+ ]
+}

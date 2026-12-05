@@ -116,10 +116,10 @@ def test_cli_propose_text_lists_governing_decisions_and_duplicates(cli):
     lines = out.splitlines()
     assert lines[0] == "Proposed."
     assert any(first in line and "accepted" in line and "Use PostgreSQL for orders" in line for line in lines)
-    assert f"looks like a duplicate of {first}".lower() in out.lower()
-    assert "consider supersede or comment" in out
+    assert f"repeats accepted decision {first}".lower() in out.lower()      # H58: an accepted twin is called a repeat
+    assert "comment on or amend it" in out
     near = cli("propose", "--title", "Use PostgreSQL for the orders", "--summary", "S", "--path", "docs")
-    assert "near-duplicate" in near and "Decisions already covering" not in near
+    assert "near-duplicate" in near and "Decisions already covering" not in near and "Repeats accepted decision" in near
 
 
 def test_cli_propose_json_has_overlaps_and_duplicates_and_exits_zero(cli):

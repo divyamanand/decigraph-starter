@@ -296,6 +296,17 @@ def heuristic_checker(to_check: list[Decision], accepted: list[Decision],
                     f"already covers overlapping scope ({other.short_id}, {found.reason}). Supersede or deprecate "
                     f"{other.short_id} instead of recording the decision twice.", (new.id, other.id)))
                 continue
+            if all(overlap.is_repeat_reason(reason) for reason in reasons):
+                # H58: a near-duplicate of an ACCEPTED decision is a repeat, not a "may conflict": say so
+                findings.append(CandidateFinding(
+                    CONFLICT_CODE, "warning",
+                    f"'{new.title}' repeats accepted '{other.title}' ({other.short_id}): " + "; ".join(reasons)
+                    + f"; scopes overlap ({found.reason}). The decision is already recorded, so do not record it twice: "
+                    f"comment on {other.short_id} or amend it; if this changes the choice, supersede it; if it is "
+                    f"really a different decision, `decigraph link {new.short_id} related_to {other.short_id} -m "
+                    "\"independent: why\"` (a person who proposed neither decision; with required_triage on, this pair "
+                    "blocks the merge as triage_required until someone does).", (new.id, other.id)))
+                continue
             findings.append(CandidateFinding(
                 CONFLICT_CODE, "warning",
                 f"'{new.title}' may conflict with accepted '{other.title}' ({other.short_id}): "

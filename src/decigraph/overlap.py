@@ -409,6 +409,16 @@ def to_json(report: OverlapReport) -> dict:
         # H49: ACCEPTED decisions that repeat or contradict the proposal, in scope or not, with the reason; look here first
         "accepted_conflicts": [{**brief(found.decision), "reason": found.reason, "reasons": list(found.reasons)}
                                for found in accepted_first(report)],
+        # H58: ACCEPTED decisions the proposal merely repeats (near-duplicate wording): already recorded, do not record it twice
+        "repeats_accepted": [{**brief(found.decision), "reasons": list(found.reasons),
+                              "advice": f"repeats accepted {found.decision.short_id}: comment on it or amend it instead of "
+                                        "proposing it again; supersede it only if the choice changes"}
+                             for found in accepted_first(report) if repeats(found)]
+                            + [{**brief(found.decision), "reasons": [f"near-duplicate title ({found.similarity})"],
+                                "advice": f"repeats accepted {found.decision.short_id}: comment on it or amend it instead of "
+                                          "proposing it again; supersede it only if the choice changes"}
+                               for found in report.duplicates if found.decision.status == "accepted" and found.kind in ("exact", "near")
+                               and found.decision.id not in {o.decision.id for o in accepted_first(report) if repeats(o)}],
         "candidate_conflict_advice": "if one of these contradicts your proposal run `decigraph link <yours> "
                                      "conflicts_with <other>` (or supersede it); if it is independent, a person "
                                      "links them related_to with a note starting 'independent:'.",
@@ -416,6 +426,18 @@ def to_json(report: OverlapReport) -> dict:
                         "advice": f"looks like a duplicate of {found.decision.short_id}; consider supersede or comment"}
                        for found in report.duplicates],
     }
+
+
+_REPEAT_PREFIXES = ("duplicate or near-duplicate", "the titles are", "the titles restate")
+
+
+def is_repeat_reason(reason: str) -> bool:
+    """True for the signals that say a decision REPEATS another (same words), not that it contradicts it."""
+    return reason.startswith(_REPEAT_PREFIXES)
+
+
+def repeats(found: Overlap) -> bool:
+    return bool(found.reasons) and all(is_repeat_reason(reason) for reason in found.reasons)
 
 
 def accepted_first(report: OverlapReport) -> list[Overlap]:
@@ -429,7 +451,8 @@ def to_lines(report: OverlapReport) -> list[str]:
     first = accepted_first(report)
     if first:
         lines.append("Accepted decisions this proposal may contradict or repeat:")
-        lines += [f"  {found.decision.short_id}  {found.decision.status:<9}  {found.decision.title}  <- {found.why}"
+        lines += [f"  {found.decision.short_id}  {found.decision.status:<9}  {found.decision.title}  <- "
+                  + ("REPEAT of an accepted decision (do not record it twice): " + found.why if repeats(found) else found.why)
                   + ("" if found.reason == "another scope" else f"  (scope: {found.reason})")
                   + ("  [another scope]" if found.reason == "another scope" else "") for found in first]
     listed = {found.decision.id for found in first}
@@ -446,6 +469,11 @@ def to_lines(report: OverlapReport) -> list[str]:
         lines.append(f"Repeats superseded decision {found.decision.short_id} ({found.decision.title!r}); "
                      "check why it was replaced (`decigraph show`) before proposing it again.")
     for found in report.duplicates:
+        if found.decision.status == "accepted" and found.kind in ("exact", "near"):
+            lines.append(f"Repeats accepted decision {found.decision.short_id} ({found.decision.title!r}) "
+                         f"({'same title' if found.kind == 'exact' else 'near-duplicate'}): it is already recorded, so comment on "
+                         "or amend it instead of proposing it again; supersede it only if the choice changes.")
+            continue
         lines.append(f"Looks like a {'duplicate' if found.kind == 'exact' else 'near-duplicate'} of "
                      f"{found.decision.short_id} ({found.decision.title!r}); consider supersede or comment.")
     return lines

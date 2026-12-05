@@ -75,6 +75,14 @@ How the lexicon works
   a code or name ("an ISO 4217 code") is not a rival choice for "integer cents"; numbered templates ("Decision 14:",
   "Standard 12 -", "Policy 3.1:") are stripped from titles like ADR numbers.
 
+* H58 (round 7): domain paraphrases (mobile, infrastructure, ML, fintech) fold to one token per concept ("H58" blocks in
+  ``_PHRASES``) and join ``CATEGORIES``/``ANTONYMS`` (exposure, signing, volume types, client secret storage, consent vs launch,
+  seeds, thresholds, split kinds, fit scope, rounding, saga vs 2PC, WebView, availability zones, offline-first, double entry ...).
+  Two rules: a ban on storing a SENSITIVE item (card, PAN, secret, ...) is not lifted by a sentence that stores it
+  (``_sensitive_storage``), and a negated and an affirmative title sharing two words covering two thirds of the shorter read as
+  opposite polarity. Measured in tests/test_contradiction_h58.py: tuned-on 86 of 99 (unmodified detector 29), never-tuned 11 of 37
+  (unmodified 9): the lexicon covers what it names and little else.
+
 What is still missed
 --------------------
 * Contradictions with no shared vocabulary or lexicon entry ("never log personal data" vs "log full
@@ -134,6 +142,124 @@ decision decisions team project code system always we're up out go goes going vi
 # Multi-word names and paraphrases folded to one token (applied to lower-case text, in this order).
 _PHRASES: tuple[tuple[re.Pattern, str], ...] = tuple((re.compile(p), r) for p, r in (
     (r"(\d)\.(\d)", r"\1p\2"),
+    # ---- H58 (round 7): domain paraphrases (mobile, infrastructure, ML, fintech) folded to one token per concept
+    # "public API" / "private endpoint" name an interface's visibility, not network exposure
+    (r"\b(?:public|private)(?= (?:apis?|endpoints?|methods?|interfaces?|class(?:es)?|functions?|keys?|repo\w*|packages?|fields?|docs?|documentation|types?|sdks?)\b)", " visibility "),
+    (r"\boffline[- ]first\b|\bworks? offline\b|\blocal[- ]first\b", " offlinefirst "),
+    (r"\b(?:requires?|needs?) (?:a |an )?(?:network|internet|data|server) (?:connection|access)\b|\bfails? offline\b|\bonline[- ]only\b|"
+     r"\balways online\b", " onlineonly "),
+    (r"\bnon[- ]?root\b|\bunprivileged\b|\brootless\b|\bwithout root\b", " nonroot "),
+    (r"\b(?:as|with|using) (?:the )?root(?: user| privileges?)?\b|\broot user\b|\bprivileged (?:mode|containers?)\b", " rootuser "),
+    (r"\b(?:block|blocks|blocked|disable|disables|deny|denies|prevent\w*|forbid\w*) (?:\w+ ){0,2}public\b", " private "),
+    (r"\b(?:direct )?ssh (?:is |are )?(?:disabled|blocked|closed|not (?:allowed|permitted))\b|\b(?:no|disable\w*|block\w*|close\w*) (?:direct )?ssh\b",
+     " sshclosed "),
+    (r"\b(?:open|allow\w*|enable\w*|expos\w*|permit\w*)\b[^.;!?\n]{0,25}\b(?:ssh|port 22)\b|\b(?:ssh|port 22) (?:is |are )?(?:allowed|open|enabled|permitted)\b",
+     " sshopen "),
+    (r"\bauto[- ]?scal\w*|\bscales? (?:the )?\w+ on\b|\b(?:replicas|pods|instances) (?:are )?added when\b|\bhpa\b|\bhorizontal pod autoscaler\b", " autoscale "),
+    (r"\bfixed (?:number|count|size)\b|\bexactly (?:\w+ )?(?:replicas|instances|pods|nodes)\b|\bstatic(?:ally)? (?:sized|replica)\w*", " fixedsize "),
+    (r"\bpublic(?:ly)?[- ]?(?:readable|accessible|reachable|facing|available)\b|\bworld[- ]?(?:readable|accessible)\b|\bpublicly\b|"
+     r"\bpublic\b(?!\s+(?:apis?|endpoints?|methods?|interfaces?|class(?:es)?|functions?|keys?|repo\w*|packages?|fields?|docs?|documentation|types?|sdks?))|\banonymous(?:ly)? (?:access|read|fetch)\w*|\bexpos\w* (?:\w+ ){0,3}(?:to|on) the internet\b", " public "),
+    (r"\bprivate(?:[- ]only)?\b(?!\s+(?:apis?|endpoints?|methods?|interfaces?|class(?:es)?|functions?|keys?|repo\w*|packages?|fields?|docs?|documentation|types?|sdks?))|\binternal[- ]only\b|\bvpc[- ]only\b", " private "),
+    (r"\b(?:secrets?|credentials?) (?:manager|store|vault)\b|\bkey vault\b|\bparameter store\b|\bsecrets? (?:are |is )?(?:fetched|read|pulled|loaded) "
+     r"(?:from|at)\b", " vault "),
+    (r"\benv(?:ironment)?[- ](?:vars?|variables?)\b|\bplain env\b", " envvars "),
+    (r"\bfixed (?:random )?seeds?\b|\bpinned seeds?\b|\bseeds? (?:are |is )?(?:fixed|pinned|set)\b|\bdeterministic seeds?\b", " fixedseed "),
+    (r"\brandom seeds?\b|\bseeds? (?:are |is )?(?:unset|random|drawn at random|not set)\b|\bunset seeds?\b|\bseeds? unset\b|"
+     r"\bleave the (?:random )?seed unset\b", " randomseed "),
+    (r"\bdefault (?:\w+ )?(?:threshold|cutoff)\b|\b(?:threshold|cutoff)s? (?:stays?|remains?|is|at) (?:at )?(?:the )?(?:default )?0p5\b|"
+     r"\b0p5 (?:threshold|cutoff)\b|\bthe default (?:0p5 )?cutoff\b", " defaultthreshold "),
+    (r"\b(?:choose|pick|select|tune|optimi[sz]e)s? (?:\w+ ){0,4}(?:threshold|cutoff)\b|\b(?:threshold|cutoff)s? (?:is |are )?(?:chosen|picked|selected|tuned|"
+     r"optimi[sz]ed)\b|\b(?:cutoff|threshold) (?:that )?maximi[sz]es\b", " tunedthreshold "),
+    (r"\bgroup(?:ed)? (?:k[- ]?fold|split|cross[- ]validation)\b|\bsplit (?:\w+ ){0,2}by (?:subject|patient|user|customer|account|group|household)\b|"
+     r"\bsame (?:patient|subject|user|customer|account) (?:\w+ ){0,3}same (?:fold|split)\b", " groupsplit "),
+    (r"\bshuffl\w+ (?:and )?(?:then )?split\w*|\brandom\w* (?:(?:row|record|sample)[- ]level )?(?:\w+ ){0,3}split\w*\b", " randomsplit "),
+    (r"\b(?:fit|fitted|fitting|learn|learned)\w* (?:\w+ ){0,3}(?:on|in|inside|within) (?:each |the |a )?(?:training|train)\b[^.;!?\n]{0,25}\bonly\b|"
+     r"\b(?:training|train)[- ](?:fold|set|split|data)s? only\b|\bonly (?:on |in )?(?:the )?(?:training|train) (?:fold|set|split|data)s?\b", " trainonly "),
+    (r"\b(?:fit|fitted|fitting|standardi[sz]e|normali[sz]e|scale)\w* (?:\w+ ){0,3}(?:the |whole |full |entire )*(?:whole|full|entire|complete) "
+     r"(?:dataset|data set|data)\b|\bbefore (?:the |any )?(?:train[- ]?test )?split\w*\b|\b(?:whole|full|entire) dataset first\b", " fulldata "),
+    (r"\b(?:test|holdout|hold[- ]out|held[- ]out) (?:split|set|data)s? (?:is |are )?(?:touched|scored|used|read|evaluated) (?:only )?(?:once|a single time)\b|"
+     r"\b(?:touch|score|evaluate|use|read)s? (?:the |on the )?(?:test|holdout|hold[- ]out|held[- ]out) (?:split|set|data)s? (?:only )?once\b|"
+     r"\bonly (?:scored |touched |used )?(?:once|after model selection|for the final)\b", " testonce "),
+    (r"\b(?:tun\w+|select\w*|pick\w*|choos\w*|optimi[sz]\w*|scor\w*) (?:\w+ ){0,5}(?:against|on|using|with|by) (?:the |a )?(?:test|holdout|hold[- ]out|"
+     r"held[- ]out) (?:split|set|data)s?\b", " testtuning "),
+    (r"\bbanker'?s?[- ]rounding\b|\bhalf[- ](?:to[- ])?even\b|\bround(?:ing)? half[- ]even\b", " halfeven "),
+    (r"\bhalf[- ]up\b|\bround(?:ing)? half up\b|\bround(?:ed|s)? up\b", " halfup "),
+    (r"\bsagas?\b|\bcompensat\w+ (?:transactions?|actions?|steps?)\b|\bcompensates? failures?\b", " saga "),
+    (r"\btwo[- ]phase commit\b|\b2pc\b|\bdistributed transactions?\b|\bxa transactions?\b", " twophasecommit "),
+    (r"\bweb[- ]?views?\b|\bhybrid (?:app|shell)\b|\bhosted (?:web )?pages?\b|\bin[- ]app browser\b", " webview "),
+    (r"\bnatively\b|\bnative (?:ui|screens?|views?|code|apps?|swift|kotlin)\b|\bnative swift\b|\bswift or kotlin\b|\bswiftui\b|\bjetpack compose\b", " nativemobile "),
+    (r"\bkey ?chain\b|\bkey ?store\b|\bencrypted (?:preferences|storage|store)\b|\bsecure enclave\b", " keystorage "),
+    (r"\bshared ?preferences\b|\buser ?defaults\b|\basync ?storage\b|\bplain (?:preferences|prefs)\b|\bnsuserdefaults\b", " plainprefs "),
+    (r"\b(?:no|never|not|without)\b[^.;!?\n]{0,40}\bbefore (?:the |a )?(?:user |customer )?(?:gives? |has |is |have )?(?:given |granted )?consent\w*|"
+     r"\buntil (?:the )?(?:user |consent )[^.;!?\n]{0,25}(?:accept|consent|agree|grant)\w*|\bafter (?:the )?(?:user )?consent\w*|"
+     r"\bonly (?:with|after|once) (?:the )?(?:user'?s? )?consent\b", " afterconsent "),
+    (r"\b(?:at|on) (?:app |application )?(?:launch|startup|start|first open|first run)\b|\bapplication\.oncreate\b|\bapp ?delegate\b|"
+     r"\bwhen the app (?:starts|launches|opens)\b", " atlaunch "),
+    (r"\bface id\b|\btouch id\b|\bfingerprints?\b|\bbiometric\w*\b|\bface unlock\b", " biometric "),
+    (r"\b(?:4|6|four|six)[- ]digit pin\b|\bpin code\b|\bpin only\b|\bpasscodes?\b|\b(?:with|by|via) (?:a |the )?pin\b", " pincode "),
+    # "rejects any image without a signature" REQUIRES one: fold it before the negation ("without") is read
+    (r"\b(?:rejects?|blocks?|denies|refuses?|fails?) ([^.;!?\n]{0,40}?)\bwithout\b", r" require \1 with "),
+    (r"\bunsigned\b|\bsignatures? (?:are |is )?optional\b|\bunverified (?:images?|artifacts?|packages?)\b", " unsigned "),
+    (r"\b(?:cosign|sigstore|notary)\b|\bsignatures?\b|\bsigned\b", " signed "),
+    (r"\b(?:io1|io2)\b|\bprovisioned[- ]iops\b", " provisionediops "),
+    (r"\bgp[23]\b|\bgeneral[- ]purpose (?:ssd |volumes? )?\b", " generalssd "),
+    (r"\bst1\b|\bsc1\b|\bhdd\b|\bthroughput[- ]optimi[sz]ed\b", " hddvolume "),
+    (r"\bnvme\b|\binstance[- ]store\b|\blocal ssd\b", " nvmevolume "),
+    (r"\bmulti[- ]az\b|\b(?:multiple|several|two|three|2|3) (?:availability )?zones\b|\bacross (?:\w+ )?(?:availability )?zones\b|\bsecond zone\b|\bzone[- ]redundan\w+", " multiaz "),
+    (r"\bsingle[- ](?:availability[- ])?(?:az|zone)\b|\b(?:one|1) (?:availability )?zone\b|\bsingle az\b", " singleaz "),
+    (r"\bremote (?:locked )?(?:backend|state)\b|\bstate (?:lives |is stored |stored )?in (?:an? )?(?:s3|gcs|remote|locked)\b|\bstate locking\b|\bdynamodb locking\b",
+     " remotestate "),
+    (r"\b(?:class[- ]weights?|weights? the (?:minority|rare) class|cost[- ]sensitive)\b", " classweights "),
+    (r"\bsmote\b|\boversampl\w+|\bsynthetic (?:minority )?(?:examples?|samples?)\b|\bundersampl\w+", " resampling "),
+    (r"\bdrift (?:alerts?|monitor\w*|detect\w*|triggers?|signals?)\b|\btriggered by (?:the )?drift\b|\bwhen (?:\w+ )?drift\b|\bevent[- ]driven retrain\w*|"
+     r"\bonly when [^.;!?\n]{0,20}\bfire", " drifttrigger "),
+    (r"\bdouble[- ]entry\b|\bdebit and (?:a )?(?:matching )?credit\b|\bdebits? and credits?\b", " doubleentry "),
+    (r"\bsingle[- ]entry\b|\b(?:running |single )balance (?:column|field|value)\b|\bbalances? (?:column|field) (?:per|on) (?:the )?account\b|"
+     r"\bupdated in place\b|\brunning balance\b", " singleentry "),
+    (r"\bpurg\w+ (?:\w+ ){0,3}(?:audit|ledger|journal|history)\b|\b(?:delet|eras|remov|truncat|purg)\w* (?:\w+ ){0,3}(?:audit|ledger|journal) "
+     r"(?:entries|rows|records)\b(?! (?:after|older|past|beyond))|\b(?:audit|ledger) (?:entries|rows|records) (?:can be |may be )?(?:deleted|purged|erased)\b|"
+     r"\bpurge audit\b", " mutable "),
+    (r"\bon (?:their|his|her|its) own\b|\bsingle (?:operator|approver|person|agent|reviewer|staff)\b|\b(?:one|1) (?:operator|approver|person|agent|reviewer|"
+     r"staff member|support agent)\b|\bunilateral\w*|\bwithout (?:a |any )?second\b", " automatic "),
+    (r"\b(?:two|2) (?:approvals?|approvers?|reviewers?|people|staff|persons?)\b|\btwo[- ]key\b|\bcounter[- ]?sign\w*|\bsecond approver\b", " manual "),
+    (r"\bin the background\b|\bbackground (?:sync|work|refresh|fetch|task|job)s?\b|\bperiodic(?:ally)?\b|\bscheduled (?:sync|worker|refresh)\b", " bgwork "),
+    (r"\b(?:when|once) the (?:user )?opens? the app\b|\bon (?:app )?foreground\b|\bforeground\b|\bon (?:app )?(?:open|launch|start)\b", " foreground "),
+    # H58 second pass: wording families seen in a held-out draft (it is a tuned-on batch from here on)
+    (r"\b(?:second|another|other|secondary|disaster[- ]recovery|dr|additional) regions?\b|\bcross[- ]region\b", " multiregion "),
+    (r"\b(?:only )?(?:in|to|within) the (?:primary|single|one|same|home) region\b|\bprimary region only\b|\bnever leave(?:s)? the region\b", " singleregion "),
+    (r"\bdead[- ]letter\w*|\bdlq\b|\bpark(?:ed|s)? (?:\w+ )?(?:for|until) (?:review|inspection)\b", " deadletter "),
+    (r"\b(?:drop|discard|delete|ignore|throw away)s? (?:\w+ ){0,3}(?:messages?|events?|jobs?)\b|\bworker discards\b|\bthe worker discards\b", " discardfailed "),
+    (r"\bcontinuous(?:ly)?\b|\breal[- ]time stream\w*", " automatic "),
+    (r"\ballow(?:s|ed)? all (?:outbound|egress|inbound|ingress|traffic)\b|\bany host\b|\bany destination\b|\ball outbound\b", " wildcard "),
+    (r"\bfollows? (?:the )?(?:system|device|os|user'?s?) (?:theme|setting|settings|preference|preferences|appearance)\b|\bswitch(?:es)? with the (?:device|system)\b", " followsystem "),
+    (r"\bregardless of (?:the )?(?:device|system|os|user)\b|\bfixed to (?:light|dark)\b|\balways (?:uses? )?(?:the )?(?:light|dark)\b|\bnever follows?\b", " fixedappearance "),
+    (r"\buniversal links?\b|\bapp links?\b|\bassociated domains?\b|\bhttps links? open the app\b", " universallink "),
+    (r"\bcustom (?:url )?schemes?\b|\b[a-z][a-z0-9]+:// ?(?:links?|urls?)?", " customscheme "),
+    (r"\bopt[- ]?in\b|\bwith (?:the )?user'?s? (?:consent|opt[- ]?in|permission)\b|\bonly if the user agrees\b|\bunless the user agrees\b", " optin "),
+    (r"\bwithout (?:asking|prompting|permission|consent)\b|\bsilently\b|\bon every (?:crash|launch|event|start)\b|\bautomatically on every\b|"
+     r"\b(?:send|upload|collect)s? [^.;!?\n]{0,40}\bautomatically\b", " automatic "),
+    (r"\bwhen (?:a |the )?feature needs? (?:it|them)\b|\bat the point of use\b|\bjust[- ]in[- ]time\b|\bwhen (?:it is )?needed\b|\bin[- ]context\b", " justintime "),
+    (r"\bfirst (?:launch|open|run|start)\b", " atlaunch "),
+    (r"\bjson files?\b|\bflat files?\b|\bplist\b", " jsonfiles "),
+    (r"\b(?:in[- ])?(?:memory|ram)[- ]only\b|\bonly in (?:memory|ram)\b", " nodisk inmemory "),
+    (r"\bforce(?:s|d)?\b|\bforcing\b", " require "),
+    (r"\bsingle[- ]activity\b|\bone activity(?! per)\b|\bone window\b", " singleactivity "),
+    (r"\bactivity per screen\b|\bone activity per\b|\b(?:each|every) screen (?:is|has) (?:its own|an?) activity\b|\bmultiple activities\b", " multiactivity "),
+    (r"\bidfa\b|\bgaid\b|\badvertis\w+ (?:identifier|id)\b|\bad id\b", " advertisingid "),
+    (r"\b(?:resettable|random|app[- ]scoped) (?:install|instance|app) ids?\b|\binstall ids?\b|\binstance ids?\b", " installid "),
+    (r"\bpost[- ]event\b|\bafter the (?:event|decision|outcome|prediction)\b|\bfields? recorded after\b|\bfuture (?:data|values?|information)\b|\blabel leak\w*", " futuredata "),
+    (r"\bavailable at (?:prediction|inference|serving|request|decision) time\b|\bat prediction time\b|\bknown at (?:prediction|decision) time\b", " predictiontime "),
+    (r"\bdedup\w*|\bduplicates? (?:are |is )?removed\b|\bremov\w* (?:\w+ ){0,2}duplicat\w+|\bnear[- ]duplicates? (?:are )?removed\b", " dedupe "),
+    (r"\b(?:leave|keep|retain)s? (?:\w+ ){0,2}duplicat\w+|\bduplicates? (?:are |is )?(?:kept|retained|fine|ok|reflect)\b", " keepduplicates "),
+    (r"\bshadow(?:[- ]mode| deploy\w*)?\b|\bdark[- ]launch\b", " shadow "),
+    (r"\b(?:replac\w+|switch\w*|cut[- ]?over|promot\w+) (?:\w+ ){0,6}(?:immediately|at once|the moment|right away)\b|\bimmediately (?:\w+ ){0,3}(?:live|production)\b", " bigbang "),
+    (r"\bhuman (?:annotat\w+|label\w*)\b|\bannotators?\b|\bmanual(?:ly)? label\w*|\bhuman[- ]in[- ]the[- ]loop\b", " manual "),
+    (r"\bautomatic(?:ally)? (?:generat\w+|label\w*)\b|\bself[- ]training\b|\bpseudo[- ]?label\w*|\bgenerate\w* (?:\w+ ){0,3}automatically\b", " automatic "),
+    (r"\bgpus?\b|\ba100s?\b|\bh100s?\b|\bcuda\b", " gpu "),
+    (r"\bcpus?\b|\bcpu[- ]only\b", " cpu "),
+    (r"\boriginal (?:payment )?(?:method|card|account|instrument|source)\b|\bsame (?:card|account|method|instrument)\b", " originalmethod "),
+    (r"\b(?:a )?different (?:\w+ ){0,2}(?:account|card|method|destination)\b|\bany account\b|\bany destination\b", " otherdestination "),
+    (r"\blet(?:s|ting)? (?:them|it|these|those) (?:through|pass)\b|\bflag\w* (?:\w+ ){0,4}(?:but|and) (?:let|allow|approve)\b|\bapproved and reviewed afterwards\b", " nonblocking "),
     # ---- H49: paraphrases folded to one token (round-6 misses), before any other fold can consume their words
     (r"\bvanilla[- ]extract\b", " vanillaextract "),
     (r"\breact[- ]router(?:[- ]dom)?\b|\breach[- ]router\b", " reactrouter "),
@@ -170,7 +296,7 @@ _PHRASES: tuple[tuple[re.Pattern, str], ...] = tuple((re.compile(p), r) for p, r
      r"\bpipeline continues\b|\b(?:(?:do|does|will|would|should) not|never) (?:stop|block|halt|prevent|fail)(?=\s+(?:\w+\s+){0,3}"
      r"(?:from (?:build\w*|run\w*|merg\w*|deploy\w*|releas\w*)|the (?:pipeline|build|run|release|merge)|merges|deploy\w*|"
      r"releas\w*|builds?|pipeline\w*))", " nonblocking "),
-    (r"\bblock(?:s|ed|ing)? (?:the |all |any )?(?:merge|merges|pull|pr|prs|deploy\w*|releas\w*|build\w*|pipeline\w*|mart\w*|"
+    (r"\b(?:block|decline|reject)(?:s|ed|ing)? (?:\w+ ){0,2}(?:transactions?|payments?|requests? above)\b|\bblock(?:s|ed|ing)? (?:the |all |any )?(?:merge|merges|pull|pr|prs|deploy\w*|releas\w*|build\w*|pipeline\w*|mart\w*|"
      r"run\w*|promotion\w*|rollout\w*|publish\w*|load\w*|job\w*|ci)\b|"
      r"\b(?:fail|fails|failed|stops?|halts?|breaks?) the (?:pipeline|build|run|job|deploy\w*|release)\b", " blocking "),
     (r"\bwithout (?:any )?(?:restrictions?|limits?|constraints?|checks?)\b|\bfreely\b|\bnot (?:be )?checked for compatibility\b|"
@@ -276,10 +402,10 @@ _PHRASES: tuple[tuple[re.Pattern, str], ...] = tuple((re.compile(p), r) for p, r
      r" \1 deferred "),
     # automation vs a person: "promoted by CI" is automatic, "a human approves" is manual
     (r"\b(?:promot|deploy|releas|merg|publish)\w* (?:automatically )?(?:by|via|through|from) (?:the )?(?:ci|pipeline|bot)\b|"
-     r"\bautomatic on merge\b|\bpipeline promotes\b|\bwithout (?:any )?(?:human )?(?:approval|review|sign[- ]?off)\b|\bno approval\b",
+     r"\bautomatic on merge\b|\bpipeline promotes\b|\bwithout (?:any |further |additional )?(?:human )?(?:approval|review|sign[- ]?off)\b|\bno approval\b",
      " automatic "),
     (r"\b(?:a )?(?:human|person|engineer|operator|manager|dba)s? (?:approves?|signs? off|applies)\b|"
-     r"\bmanual (?:gate|approval|step|review|sign[- ]?off)s?\b|\b(?:needs?|requires?) (?:a |an )?(?:explicit )?(?:approval|sign[- ]?off)\b",
+     r"\bmanual (?:gate|approval|step|review|sign[- ]?off)s?\b|\b(?:needs?|requires?) (?:\w+ ){0,2}?(?:approval|sign[- ]?off)\b",
      " manual "),
     # transport security
     (r"\bplain[- ]?http\b|\bhttp only\b|\bunencrypted\b|\bclear[- ]?text\b|\bwithout (?:tls|ssl|encryption)\b|\binsecure http\b|\bnot encrypted\b",
@@ -355,6 +481,67 @@ _PHRASES: tuple[tuple[re.Pattern, str], ...] = tuple((re.compile(p), r) for p, r
     (r"\bus-(?:east|west)-\d\b|\bvirginia\b|\boregon\b|\bohio\b|\bunited states\b|\bnorth america\b|\bin the (?:us|usa)\b", " usregion "),
 ))
 
+
+def _required_literals(parsed) -> "tuple[str, ...] | None":
+    """Literal strings of which at least one MUST occur in any text the parsed pattern matches (None: unknown).
+
+    Used to skip a fold without running its regex (H58 added ~70 folds; most texts contain none of their words)."""
+    from re import _constants as const        # noqa: PLC0415  (private, so every use is guarded by the caller's try/except)
+    best: "tuple[str, ...] | None" = None
+
+    def consider(candidate):
+        nonlocal best
+        if candidate and (best is None or min(map(len, candidate)) > min(map(len, best))):
+            best = tuple(candidate)
+
+    run: list[str] = []
+
+    def flush():
+        if len(run) >= 3:
+            consider(("".join(run),))
+        run.clear()
+
+    for op, arg in parsed:
+        if op == const.LITERAL:
+            run.append(chr(arg))
+            continue
+        flush()
+        if op == const.SUBPATTERN:
+            consider(_required_literals(arg[-1]))
+        elif op == const.BRANCH:
+            options = [_required_literals(branch) for branch in arg[1]]
+            if all(options):
+                consider(tuple(key for option in options for key in option))
+        elif op in (const.MAX_REPEAT, const.MIN_REPEAT) and arg[0] >= 1:
+            consider(_required_literals(arg[2]))
+    flush()
+    return best
+
+
+def _gate(pattern: "re.Pattern") -> "tuple[str, ...] | None":
+    try:
+        from re import _parser           # noqa: PLC0415
+        keys = _required_literals(_parser.parse(pattern.pattern))
+    except Exception:       # a different Python: no gate, every fold simply runs
+        return None
+    return tuple(keys) if keys and min(map(len, keys)) >= 3 else None
+
+
+_PHRASE_GATES: tuple["tuple[str, ...] | None", ...] = tuple(_gate(pattern) for pattern, _ in _PHRASES)
+
+
+def _fold(text: str, phrases, gates) -> str:
+    for (pattern, replacement), keys in zip(phrases, gates):
+        if keys is None:
+            text = pattern.sub(replacement, text)
+            continue
+        for key in keys:                # no generator: this loop runs ~260 times per text
+            if key in text:
+                text = pattern.sub(replacement, text)
+                break
+    return text
+
+
 # Schedule words (H29): folded to one token each for the "schedule" category, NOT for the number check.
 _SCHEDULE_PHRASES: tuple[tuple[re.Pattern, str], ...] = tuple((re.compile(p), r) for p, r in (
     (r"\bevery (?:single )?hour\b|\beach hour\b|\bonce (?:a|per|an|each) hour\b|\bhourly\b", " hourly "),
@@ -421,7 +608,7 @@ _CATEGORY_DATA: dict[str, tuple[str, str]] = {
     "validation approach": ("zod yup joi ajv pydantic marshmallow cerberus voluptuous valibot schemalib manual",
                             "validate validation input payload schema"),
     "auth credential storage": ("cookie localstorage sessionstorage", "session token jwt auth authentication login"),
-    "auth mechanism": ("serversession jwt", "auth authentication session token login"),
+    "auth mechanism": ("serversession jwt apikeyauth", "auth authentication session token login"),
     "id scheme": ("uuid ulid autoincrement snowflake", "id ids key keys identifier"),
     "pagination style": ("cursor offset", "page paging paginate pagination list endpoint"),
     "rendering strategy": ("ssr csr ssg", ""),
@@ -436,7 +623,7 @@ _CATEGORY_DATA: dict[str, tuple[str, str]] = {
     "experiment tracker": ("mlflow wandb neptune comet", ""),
     "pipeline scheduler": ("airflow dagster prefect cron luigi cronjob", ""),
     "password hashing": ("argon2 bcrypt scrypt pbkdf2", ""),
-    "release strategy": ("bluegreen canary rolling bigbang", ""),
+    "release strategy": ("bluegreen canary rolling bigbang shadow", ""),
     # H49
     "router library": ("reactrouter wouter tanstackrouter", "routing router route routes"),
     "form library": ("reacthookform formik", "form forms"),
@@ -452,7 +639,7 @@ _CATEGORY_DATA: dict[str, tuple[str, str]] = {
     "markup language": ("restructuredtext markdown asciidoc", "documentation readme write written format"),
     "documentation site generator": ("mkdocs docusaurus sphinx jekyll hugo gitbook", ""),
     "error format": ("plaintext rfc7807", "error errors failure failures response responses"),
-    "validation split": ("randomsplit temporalsplit", ""),
+    "validation split": ("randomsplit temporalsplit groupsplit", ""),
     "training data join": ("latestsnapshot pointintime", ""),
     "data warehouse": ("snowflake bigquery redshift databricks synapse clickhouse", ""),
     "transformation tool": ("dbt spark dataform sqlmesh", "transform transformation transformations"),
@@ -468,21 +655,31 @@ _CATEGORY_DATA: dict[str, tuple[str, str]] = {
     "e-mail provider": ("ses sendgrid mailgun postmark sparkpost", "mail"),
     "timestamp format": ("iso8601 epoch", "date dates timestamp timestamps time"),
     "realtime transport": ("sse websocket longpolling", "live push update updates chat realtime"),
-    "mobile approach": ("nativemobile reactnative flutter ionic xamarin", "mobile app apps"),
+    "mobile approach": ("nativemobile reactnative flutter ionic xamarin webview", "mobile app apps screen screens checkout"),
     "dataframe library": ("pandas polars modin vaex", ""),
     "container base image": ("alpine debian ubuntu distroless busybox", "image images container base"),
     "frontend bundler": ("webpack vite rollup esbuild parcel", "bundle bundler build frontend"),
     "naming case": ("snakecase camelcase pascalcase kebabcase", "name names field fields key keys column columns"),
+    # H58 (round 7)
+    "deep link mechanism": ("universallink customscheme", ""),
+    "analytics identifier": ("advertisingid installid", "analytics event events"),
+    "compute hardware": ("gpu cpu", ""),
+    "local persistence": ("sqlite jsonfiles", "offline local"),
+    "block volume type": ("provisionediops generalssd hddvolume nvmevolume", "volume volumes storage disk disks"),
+    "client secret storage": ("keystorage plainprefs", "token tokens secret session login auth"),
+    "rounding mode": ("halfeven halfup", ""),
+    "distributed transaction approach": ("saga twophasecommit", ""),
+    "imbalance handling": ("classweights resampling", "imbalance imbalanced minority class"),
     "data region": ("euregion usregion", "data customer customers warehouse events stored processed processing host hosted hosting residency storage"),
 }
 # Categories whose members themselves name the topic: two different picks conflict without a shared word.
-IMPLICIT_TOPIC = frozenset({"styling approach", "rendering strategy", "branching model", "delivery semantics",
+IMPLICIT_TOPIC = frozenset({"deep link mechanism", "rounding mode", "distributed transaction approach", "styling approach", "rendering strategy", "branching model", "delivery semantics",
                             "password hashing", "table format", "TLS library", "C library", "async runtime",
                             "hyperparameter tuner", "documentation site generator", "validation split",
                             "training data join", "merge strategy"})
 # Categories whose members are common words or whose topic is the thing scheduled: two decisions must share at least
 # this many content words (and say nearly the same thing apart from the choice) before two different members conflict.
-MIN_ENTITIES: dict[str, int] = {"schedule": 2}
+MIN_ENTITIES: dict[str, int] = {"schedule": 2, "compute hardware": 2}
 STRICT_COVERAGE = frozenset({"schedule", "ORM"})
 # A member counts for a category only when one of these words is in the same sentence.
 CONTEXT_MEMBERS: dict[tuple[str, str], frozenset[str]] = {
@@ -538,12 +735,12 @@ _ANTONYM_DATA: tuple[tuple, ...] = (
     ("asynchronous vs synchronous", "async asynchronous asynchronously await nonblocking", "sync synchronous synchronously blocking"),
     ("enable vs disable", "enable activate true", "disable deactivate off false"),
     ("add vs remove", "add", "remove delete"),
-    ("allow vs forbid", "allow permit", "forbid ban prohibit disallow deny"),
+    ("allow vs forbid", "allow permit", "forbid ban prohibit disallow deny block refuse"),
     ("keep vs replace", "keep retain preserve stay maintain", "replace migrate switch abandon deprecate"),
     ("automatic vs manual", "automatic automatically auto automate automated", "manual"),
     ("monolith vs microservices", "monolith monolithic", "microservice microservices", (), True),
     ("required vs optional", "require required mandatory", "optional skip"),
-    ("include vs exclude", "include", "exclude"),
+    ("include vs exclude", "include", "exclude remove strip scrub redact"),
     ("soft vs hard", "soft", "hard"),
     ("mutable vs immutable", "mutable", "immutable"),
     ("eager vs lazy", "eager eagerly", "lazy lazily"),
@@ -554,7 +751,7 @@ _ANTONYM_DATA: tuple[tuple, ...] = (
     ("centralised vs distributed", "centralized centralised", "distributed decentralized decentralised"),
     ("pinned vs floating versions", "pin pinned lock locked exact", "float floating unpinned latest caret tilde wildcard"),
     ("secrets from connections vs config", "connection vault keychain keyring",
-     "config configuration plaintext hardcode hardcoded inline dotenv env", {"secret"}),
+     "config configuration plaintext hardcode hardcoded inline dotenv env envvars", {"secret"}),
     ("mediated vs direct calls", "bff gateway proxy intermediary", "direct directly"),
     ("eventual vs strong consistency", "eventual eventually", "strong strongly strict linearizable"),
     ("monorepo vs polyrepo", "monorepo", "polyrepo"),
@@ -585,11 +782,37 @@ _ANTONYM_DATA: tuple[tuple, ...] = (
     ("hosted vs self-hosted", "hosted saas managed openai", "local locally selfhosted", ()),
     ("graceful vs abrupt shutdown", "graceful gracefully drain finish finishes complete", "immediately abrupt abruptly kill killed",
      {"shutdown"}),
-    ("any origin vs allow-list", "wildcard", "restrict restricted allowlist", {"cors", "origin"}),
+    ("any origin vs allow-list", "wildcard", "restrict restricted allowlist deny denied", {"cors", "origin", "outbound", "egress", "inbound", "ingress", "traffic"}),
     ("time-based expiry vs invalidation", "lifetime", "invalidate invalidation purge", {"cache"}),
     ("isolated vs shared tenancy", "separate dedicated isolated isolate", "shared share sharing",
      {"tenant", "customer", "schema", "database"}),
     ("direct commits vs pull requests", "directmain", "pullrequest", (), True),
+    # H58 (round 7): domain paraphrases. The fifth item says the sides themselves name the topic.
+    ("private vs public exposure", "private", "public", ()),
+    ("SSH closed vs open", "sshclosed", "sshopen", (), True),
+    ("autoscaled vs fixed size", "autoscale", "fixedsize", ()),
+    ("non-root vs root", "nonroot", "rootuser", ()),
+    ("signed vs unsigned", "signed", "unsigned", ()),
+    ("fixed vs random seed", "fixedseed", "randomseed", (), True),
+    ("default vs tuned threshold", "defaultthreshold", "tunedthreshold", (), True),
+    ("fit on training data only vs on all data", "trainonly", "fulldata", (), True),
+    ("test set touched once vs used for tuning", "testonce", "testtuning", (), True),
+    ("offline-first vs online-only", "offlinefirst", "onlineonly", (), True),
+    ("single vs multi availability zone", "singleaz", "multiaz", (), True),
+    ("remote vs in-repository state", "remotestate", "repodocs", {"state", "tfstate", "terraform"}),
+    ("double vs single entry", "doubleentry", "singleentry", (), True),
+    ("biometric vs PIN", "biometric", "pincode", ()),
+    ("background vs foreground sync", "bgwork", "foreground", {"sync", "refresh", "fetch", "update", "notification"}),
+    ("scheduled vs drift-triggered retraining", "monthly weekly daily hourly eachcommit", "drifttrigger", {"retrain", "retraining"}),
+    ("before consent vs at launch", "afterconsent justintime", "atlaunch", (), True),
+    ("dead-letter vs discard", "deadletter", "discardfailed", (), True),
+    ("follow the system vs fixed appearance", "followsystem", "fixedappearance", (), True),
+    ("opt-in vs automatic collection", "optin", "automatic", {"crash", "report", "reports", "analytics", "telemetry", "data", "event", "events"}),
+    ("single vs many activities", "singleactivity", "multiactivity", (), True),
+    ("prediction-time data vs future data", "predictiontime", "futuredata", (), True),
+    ("deduplicate vs keep duplicates", "dedupe", "keepduplicates", (), True),
+    ("original vs another refund destination", "originalmethod", "otherdestination", (), True),
+    ("before vs after", "before prior", "after afterwards afterward", ()),
     # H49
     ("TanStack Query only vs API data in an app store", "reactqueryonly", "apidatainstore", ()),
     ("offline vs live-network tests", "offline", "livenetwork", {"test"}),
@@ -616,9 +839,7 @@ def _normalise(text: str, schedule: bool = True) -> str:
             text = pattern.sub(replacement, text)
         return text
     text = text.lower().replace("\u2019", "'")
-    for pattern, replacement in _PHRASES:
-        text = pattern.sub(replacement, text)
-    return text
+    return _fold(text, _PHRASES, _PHRASE_GATES)
 
 
 def _tokens(text: str) -> list[str]:
@@ -795,7 +1016,7 @@ def _entities(first: set[str], second: set[str], exclude: set[str]) -> list[str]
 
 # General verbs: two sentences take opposite sides only when the SAME sentence pair shares an object ("Allow Word documents" /
 # "FAQ pages are not allowed" do not: different objects that happen to share a word elsewhere in the two texts).
-SENTENCE_LEVEL = frozenset({"add vs remove", "allow vs forbid", "include vs exclude", "keep vs replace", "required vs optional",
+SENTENCE_LEVEL = frozenset({"before vs after", "add vs remove", "allow vs forbid", "include vs exclude", "keep vs replace", "required vs optional",
                             "blocking vs non-blocking"})
 OBJECT_CHECKED = frozenset({"retry vs never retry"})
 # which requests a rule is about: "do not retry non-idempotent requests" / "retry idempotent GET requests" do not disagree
@@ -805,7 +1026,7 @@ _CODE_WORDS = frozenset(_stem(w) for w in "iso rfc code codes name names id ids 
 _ACTORS = frozenset(_stem(w) for w in "bot bots human humans person people user users engineer engineers developer developers "
                     "admin admins owner owners reviewer reviewers agent agents".split())
 _WEEKDAYS = frozenset("monday tuesday wednesday thursday friday saturday sunday weekday weekdays weekend".split())
-SENTENCE_MIN_SHARED = {"blocking vs non-blocking": 2}      # H49: shared words the two sentences need
+SENTENCE_MIN_SHARED = {"blocking vs non-blocking": 2, "before vs after": 2}      # H49: shared words the two sentences need
 _OLD_WORDS = frozenset(_stem(w) for w in "legacy old deprecated previous obsolete".split())
 _NEW_WORDS = frozenset(_stem(w) for w in "new next replacement modern v2 additional another second".split())
 
@@ -1149,6 +1370,25 @@ def _title_objects(title: str) -> frozenset[str]:
     return frozenset({_stem(w) for w in _tokens(strip_title_prefix(title)) if _content(w)} - _NEUTRAL_VERBS - _UNIT_STEMS)
 
 
+# H58: "Card numbers are never persisted" / "Store card numbers encrypted in the orders table": the other words differ, so the
+# general polarity rule reads two different objects, but a ban on storing a SENSITIVE item is not lifted by a storing sentence.
+_SENSITIVE = frozenset(_stem(w) for w in "card pan cvv cvc ssn passport secret iban".split())
+_STORE_VERBS = frozenset(_stem(w) for w in "store stored storing persist persisted save saved keep retain retained write written".split())
+_NOT_THE_SAME_ITEM = frozenset(_stem(w) for w in "plaintext hash hashed tokenise tokenised tokenize tokenized mask masked redact redacted "
+                               "insecurehttp truncated last4 derived metadata token tokens digit digits four".split())
+
+
+def _sensitive_storage(negated: "Segment", plain: "Segment") -> bool:
+    if not negated.negated or plain.negated:
+        return False
+    stems_n, stems_p = {_stem(w) for w in negated.words}, {_stem(w) for w in plain.words}
+    if not (stems_n & _STORE_VERBS and stems_p & _STORE_VERBS):
+        return False
+    if not negated.content & plain.content & _SENSITIVE:
+        return False
+    return not (stems_n & _NOT_THE_SAME_ITEM or stems_p & _NOT_THE_SAME_ITEM)
+
+
 def contradiction_reasons(new, other, *, categories: bool = True) -> list[str]:
     """Why ``new`` and ``other`` (Decision-like objects) look contradictory or repeated; [] when no signal.
 
@@ -1169,6 +1409,10 @@ def contradiction_reasons(new, other, *, categories: bool = True) -> list[str]:
             continue
         if _twin(a, second) and _twin(b, first):
             continue            # both decisions say both things: they repeat each other, they do not disagree
+        if _sensitive_storage(a, b) or _sensitive_storage(b, a):
+            reasons.append("one says never to store it and the other stores it (opposite polarity on "
+                           + ", ".join(sorted(a.content & b.content & _SENSITIVE)[:3]) + ")")
+            break
         shared = _entities(a.content - _UNIT_STEMS, b.content - _UNIT_STEMS, set())
         smaller = min(len(a.content - _UNIT_STEMS), len(b.content - _UNIT_STEMS)) or 1
         technology = any(_stem(s) in member_stems or s in member_stems for s in shared)
@@ -1185,7 +1429,9 @@ def contradiction_reasons(new, other, *, categories: bool = True) -> list[str]:
     if not any(r.startswith("one says") for r in reasons):
         head_a, head_b = first[0], second[0]
         if head_a.negated != head_b.negated and head_a.content and head_b.content \
-                and len(head_a.content & head_b.content) / len(head_a.content | head_b.content) >= 0.75 \
+                and (len(head_a.content & head_b.content) / len(head_a.content | head_b.content) >= 0.75
+                     or (len(head_a.content & head_b.content) >= 2
+                         and len(head_a.content & head_b.content) / min(len(head_a.content), len(head_b.content)) >= 0.67)) \
                 and not _scoped_apart(head_a, head_b) and not _twin(head_a, second[1:]) and not _twin(head_b, first[1:]):
             reasons.append("one says to do it and the other not to (opposite polarity on "
                            + ", ".join(sorted(head_a.content & head_b.content)[:4]) + ")")
