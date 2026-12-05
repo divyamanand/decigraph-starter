@@ -34,9 +34,12 @@ def cli(monkeypatch, capsys, who, *args):
 def test_bulk_accept_skips_draft_and_proposed_legacy_rfcs_with_a_reason(repo, monkeypatch, capsys):
     docs = repo / "docs" / "rfc"
     docs.mkdir(parents=True)
+    # unrelated subjects on purpose: pathless decisions that share title words are (rightly) candidate conflicts
+    subjects = {21: "Adopt gRPC between services", 22: "Rotate signing certificates yearly",
+                23: "Archive invoices to cold storage", 24: "Localize the onboarding emails"}
     for number, status in ((21, "Draft"), (22, "Proposed"), (23, "Under discussion"), (24, "Accepted")):
         (docs / f"rfc-{number:04d}.md").write_text(
-            f"# RFC {number}: Proposal about topic {number}\n\nStatus: {status}\n\n## Summary\n\nIdea {number}.\n", encoding="utf-8")
+            f"# RFC {number}: {subjects[number]}\n\nStatus: {status}\n\n## Summary\n\nIdea {number}.\n", encoding="utf-8")
     assert cli(monkeypatch, capsys, ASHA, "import", str(docs))[0] == 0
     code, out, _ = cli(monkeypatch, capsys, CARA, "accept", "--all-ready", "--json")
     data = json.loads(out)
