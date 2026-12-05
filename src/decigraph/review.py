@@ -782,6 +782,10 @@ def replay_issues(root: str | Path, directory: str, state: State, current: Decis
         if found is None and pre_config(event.timestamp) is not None:
             early.add(event.event_id)
         groups.setdefault(id(policy), (policy, found is not None, []))[2].append(event)
+    # An event is also judged by the rules in force when its journal file first reached Git: a self-reported
+    # timestamp in an older, looser window must not hide an accept that landed after a stricter config.
+    for event, policy in _landing_policies(root, directory, state, ordered, history):
+        groups.setdefault(id(policy), (policy, True, []))[2].append(event)
     empty = State()
     issues: list[verify.Issue] = []
     seen: set[tuple[str, str]] = set()
@@ -798,7 +802,7 @@ def replay_issues(root: str | Path, directory: str, state: State, current: Decis
         found_here = _policy_violations(policy, events, state, empty, quorum_count=False, source=source)
         found_here += _path_violations(policy, ordered, state, empty, only=ids, source=source)
         for finding in found_here:
-            key = (finding.message, ",".join(finding.decision_ids))
+            key = (finding.message.rpartition(" (rules from ")[0], ",".join(finding.decision_ids))
             if key in seen:
                 continue
             seen.add(key)
@@ -807,6 +811,55 @@ def replay_issues(root: str | Path, directory: str, state: State, current: Decis
                 level = "warning"        # H60: no committed config was in force then, so the defaults (self-approval allowed) were
             issues.append(verify.Issue("policy_violation", level, finding.message, finding.decision_ids))
     return issues
+
+
+def _landing_times(root: str | Path, directory: str) -> dict[str, datetime]:
+    """Journal file name -> when it first reached Git: the LATER of the author and committer date of the oldest commit
+    that added it (either date can be moved by whoever commits; the later of the two is the harder one to set early).
+    One ``git log``."""
+    try:
+        top = gitio.run(root, "rev-parse", "--show-prefix").strip()
+        listing = gitio.run(root, "log", "--diff-filter=A", "--format=%x00%aI%x01%cI", "--name-only", "--",
+                            f"{top}{directory.strip('/')}/journal")
+    except gitio.GitError:
+        return {}
+    found: dict[str, datetime] = {}
+    for block in listing.split("\x00"):
+        lines = [line for line in block.splitlines() if line.strip()]
+        if not lines:
+            continue
+        try:
+            stamps = [datetime.fromisoformat(part.strip()) for part in lines[0].split("\x01")]
+        except ValueError:
+            continue
+        stamps = [stamp if stamp.tzinfo else stamp.replace(tzinfo=timezone.utc) for stamp in stamps]
+        when = max(stamps)
+        for name in lines[1:]:
+            found[name.rsplit("/", 1)[-1]] = when        # the log lists newest first: the oldest commit wins
+    return found
+
+
+def _landing_policies(root: str | Path, directory: str, state: State, ordered: list[JournalEvent],
+                      history) -> list[tuple[JournalEvent, DecisionPolicy]]:
+    """(event, policy in force when its file reached Git) for deciding events whose landing policy differs from the
+    one their own timestamp selects. Skipped when the committed config never changed."""
+    versions = getattr(history, "versions", [])
+    if len({repr(policy.model_dump()) for _, policy in versions}) < 2:
+        return []
+    deciding = [event for event in ordered if event.action in _CHECKED_ACTIONS and event.event_id in state.event_paths]
+    if not deciding:
+        return []
+    landed = _landing_times(root, directory)
+    out: list[tuple[JournalEvent, DecisionPolicy]] = []
+    for event in deciding:
+        when = landed.get(state.event_paths[event.event_id].rsplit("/", 1)[-1])
+        if when is None:
+            continue
+        theirs = history(event.timestamp)
+        mine = history(when)
+        if mine is not None and (theirs is None or mine.model_dump() != theirs.model_dump()):
+            out.append((event, mine))
+    return out
 
 
 def _landed_after_policy(root: str | Path, directory: str, state: State, early: set[str],
