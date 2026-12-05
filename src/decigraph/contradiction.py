@@ -161,7 +161,7 @@ _PHRASES: tuple[tuple[re.Pattern, str], ...] = tuple((re.compile(p), r) for p, r
     (r"\b(?:skip|skips|skipped|skipping|omit\w*|bypass\w*|disabl\w*|turn(?:s|ed|ing)? off|switch\w* off|drop\w*|without)\s+(?:the\s+|all\s+|any\s+|a\s+)?(?:\w+\s+){0,2}?rls\b", " norls "),
     (r"\b(?:skip|skips|skipped|skipping|omit\w*|bypass\w*|disabl\w*|turn(?:s|ed|ing)? off|switch\w* off|drop\w*|without)\s+(?:the\s+|all\s+|any\s+|a\s+)?(?:\w+\s+){0,2}?threeds\b|"
      r"\bnever (?:see|sees|get|gets|face|faces|show|shows|trigger\w*)\s+(?:a |an |the )?threeds\b|\bno threeds\b", " nothreeds "),
-    (r"\b(?:single|one|1|sole)\s+(?:\w+\s+)?(?:sign[- ]?offs?|approvals?)\b", " 1 approval "),
+    (r"\b(?:single|one|sole)\s+(?!reviewer)\w+\s+(?:sign[- ]?offs?|approvals?)\b|\b(?:single|sole)\s+sign[- ]?offs?\b", " 1 approval "),
     (r"\b(?:in|from|via|inside) (?:the |a |each )?(?:request |json |http )?(?:body|payload)\b", " requestbody "),
     (r"\b(?:authenticated|verified|logged[- ]in|current) (?:user )?sessions?\b|\bfrom the sessions?\b|\bsession[- ]derived\b", " fromsession "),
     (r"\b(?:per|by|for each|keyed by|based on)[- ](?:client |source |remote )?ip(?: address(?:es)?)?\b|\bip[- ]based\b", " byip "),
@@ -187,8 +187,8 @@ _PHRASES: tuple[tuple[re.Pattern, str], ...] = tuple((re.compile(p), r) for p, r
     (r"\bfastest\b|\bquickest\b|\bshortest (?:transit|delivery|lead) time\b", " fastest "),
     (r"\bhibernate(?:'s)? (?:auto[- ]?)?ddl\b|\bhbm2ddl\b|\bauto[- ]?ddl\b|\blet hibernate (?:create|update|manage|generate)\b[^.;!?\n]{0,20}\bschema\b|"
      r"\bhibernate (?:creates?|updates?|generates?) (?:the |our )?(?:schema|tables)\b", " autoddl "),
-    (r"\bno re-?(?:attempts?|tries|try)\b|\bwithout re-?(?:attempts?|tries)\b|\bre-?(?:attempts?|tries) (?:are )?(?:disabled|not (?:made|allowed))\b", " noretry "),
-    (r"\bre-?attempts?\b|\bre-?tries\b|\bre-?try\b", " retry "),
+    (r"\bno re-?attempts?\b|\bwithout re-?attempts?\b|\bre-?attempts? (?:are )?(?:disabled|not (?:made|allowed))\b", " noretry "),
+    (r"\bre-?attempts?\b|\bre-tr(?:y|ies)\b", " retry "),
     (r"\b(?:up[- ]?front|in advance|paid in full)\b", " upfront "),
     (r"\b((?:annual|yearly)\b[^.;!?\n]{0,40}?\b(?:billed|charged|paid|invoiced|collected)(?: in)? )(?:monthly|per month|every month|each month)\b", r"\1 instalment "),
     # ---- H58 (round 7): domain paraphrases (mobile, infrastructure, ML, fintech) folded to one token per concept
@@ -768,7 +768,7 @@ _CATEGORY_DATA: dict[str, tuple[str, str]] = {
     "frontend bundler": ("webpack vite rollup esbuild parcel", "bundle bundler build frontend"),
     "shipping carrier": ("dhl ups fedex usps dpd gls postnl royalmail", "carrier carriers shipping shipment parcel parcels freight courier"),
     "payment provider": ("stripe paddle adyen braintree paypal square mollie", "billing payment payments subscription subscriptions invoice invoices checkout"),
-    "email provider": ("sendgrid postmark mailgun sparkpost mailchimp", "email mail transactional notification notifications"),
+    "email provider": ("sendgrid postmark mailgun sparkpost", "email mail transactional notification notifications"),
     "schema migration approach": ("flyway liquibase alembic autoddl", "schema migration migrations ddl tables database"),
     "naming case": ("snakecase camelcase pascalcase kebabcase", "name names field fields key keys column columns"),
     # H58 (round 7)
@@ -1444,6 +1444,10 @@ def _decision_value_reasons(new, other) -> list[str]:
         return []
     if _slot_swap(new.title, other.title):
         return []
+    only_a = {w for w in stems_a if not any(_same(w, x) for x in stems_b)}
+    only_b = {w for w in stems_b if not any(_same(w, x) for x in stems_a)}
+    if len(only_a) == 1 and len(only_b) == 1 and not (only_a | only_b) & CHOICE_STEMS:
+        return []           # the same wording with ONE noun swapped ("exports 3 times" / "imports 6 times"): another object
     levels_a, levels_b = _levels(claim_text(new)), _levels(claim_text(other))
     if levels_a and levels_b and not levels_a & levels_b:
         return []
