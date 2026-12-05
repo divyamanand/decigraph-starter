@@ -1218,17 +1218,62 @@ def cmd_anchor(args: argparse.Namespace) -> None:
     state = (review_module.state_at(root, args.ref, DIRECTORY) if args.ref
              else review_module.worktree_state(root, DIRECTORY))
     hashes = [item.file_hash for item in verify_module.ordered(state.hashed_events())]
+    head = args.ref or "HEAD"
+
+    def resolved(ref: str) -> str | None:
+        try:
+            return gitio.run(root, "rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}").strip() or None
+        except gitio.GitError:
+            return None
+
     if args.verify:
         try:
             matches, why = anchor_module.check(hashes, args.verify)
+            commit = anchor_module.pinned_commit(args.verify)
         except ValueError as error:
             raise CliError(str(error)) from None
+        if not matches and commit:
+            def hashes_at(sha: str) -> list[str]:
+                then = review_module.state_at(root, sha, DIRECTORY)
+                return [item.file_hash for item in verify_module.ordered(then.hashed_events())]
+            matches, detail = anchor_module.check_ancestry(
+                commit, args.verify, hashes,
+                exists=lambda sha: resolved(sha) is not None,
+                is_ancestor=lambda sha: _is_ancestor(root, resolved(sha), head),
+                hashes_at=hashes_at)
+            why = detail if matches else f"{why}; {detail}"
+        elif not matches:
+            why += (". This anchor names no commit, so an honest merge of an older branch cannot be told from an edit: "
+                    "pin with `decigraph anchor` again (it records the commit) or verify with --ref <pinned commit>")
         emit(args, {"matches": matches, "detail": why}, ("anchor matches: " if matches else "anchor does not match: ") + why)
         if not matches:
             raise SystemExit(1)
         return
+    commit = resolved(head) if _journal_committed(root, args.ref) else None
     value = anchor_module.compute(hashes)
-    emit(args, {"anchor": value, "events": len(hashes)}, value)
+    if commit:
+        value = anchor_module.format_anchor(len(hashes), anchor_module.digest(hashes), commit)
+    emit(args, {"anchor": value, "events": len(hashes), "commit": commit}, value)
+
+
+def _is_ancestor(root: Path, commit: str | None, head: str) -> bool:
+    if commit is None:
+        return False
+    try:
+        gitio.run(root, "merge-base", "--is-ancestor", commit, head)
+        return True
+    except gitio.GitError:
+        return False
+
+
+def _journal_committed(root: Path, ref: str | None) -> bool:
+    """Is the journal the anchor is computed from exactly what the commit holds (no uncommitted records)?"""
+    if ref:
+        return True
+    try:
+        return not gitio.run(root, "status", "--porcelain", "--", DIRECTORY).strip()
+    except gitio.GitError:
+        return False
 
 
 def cmd_export(args: argparse.Namespace) -> None:

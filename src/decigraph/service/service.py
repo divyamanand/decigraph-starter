@@ -639,6 +639,7 @@ class DecisionService:
             return result
 
     BULK_WAIVER_MARK = "[bulk-waiver n="
+    BULK_SIGNOFF_MARK = "[bulk: true n="
 
     def waive_candidate_pairs(self, decision_ids: Iterable[str], *, actor: Actor, note: str) -> ActionResult:
         """H41: one human, journaled bulk triage waiver for every candidate-conflict pair AMONG ``decision_ids``.
@@ -1252,6 +1253,11 @@ class DecisionService:
                     "decided_at": now, "approval": {"mode": "human"}}
         return changes
 
+    def _bulk_note(self, note: str, count: int) -> str:
+        """The journal note of a bulk accept/approve: a marker (``[bulk: true n=N]``) review and verify can count, then the
+        person's own note. One decision on its own is not a bulk action."""
+        return f"{self.BULK_SIGNOFF_MARK}{count}] {note}".rstrip() if count > 1 else note
+
     def sign_off_many(self, action: str, references: Iterable[str], *, actor: Actor, note: str = "",
                       skip_legacy: Iterable[str] = ()) -> BulkSignOff:
         """H50: one person accepts or approves many proposals in one lock, one unit of work, one event per decision.
@@ -1298,7 +1304,8 @@ class DecisionService:
             event = None
             if revised:
                 try:
-                    result = self._apply(action, actor, now, before=before, put_decisions=revised, note=note,
+                    result = self._apply(action, actor, now, before=before, put_decisions=revised,
+                                         note=self._bulk_note(note, len(revised)),
                                          bulk=len(revised) > 20, one_event_each=True)
                     warnings, event = result.warnings, result.event
                 except GraphRuleViolation:
@@ -1306,7 +1313,8 @@ class DecisionService:
                     kept: list[Decision] = []
                     for decision in revised:
                         try:
-                            result = self._apply(action, actor, now, before=before, put_decisions=[decision], note=note)
+                            result = self._apply(action, actor, now, before=before, put_decisions=[decision],
+                                                 note=self._bulk_note(note, len(revised)))
                             kept.append(decision)
                             warnings += result.warnings
                             event = result.event

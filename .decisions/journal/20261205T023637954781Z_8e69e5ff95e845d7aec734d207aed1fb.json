@@ -1,0 +1,30 @@
+{
+  "action": "propose",
+  "actor": {
+    "id": "audit-builder",
+    "kind": "agent",
+    "name": null,
+    "on_behalf_of": "noreply@anthropic.com"
+  },
+  "changes": [
+    {
+      "after_hash": "sha256:00da62c5b5cb6aaf3876b4e6a0554d43a020b3b15518332798ab6b8cb8fb9890",
+      "after_revision": 1,
+      "after_status": "proposed",
+      "before_revision": null,
+      "before_status": null,
+      "change": "created",
+      "kind": "decision",
+      "record_id": "dec_583e52c7593b49749cf312fe2b261650"
+    }
+  ],
+  "decision_ids": [
+    "dec_583e52c7593b49749cf312fe2b261650"
+  ],
+  "edge_ids": [],
+  "event_id": "evt_8e69e5ff95e845d7aec734d207aed1fb",
+  "note": "",
+  "prev_hash": null,
+  "schema_version": "1.1",
+  "timestamp": "2026-12-05T02:36:37.954781Z"
+}

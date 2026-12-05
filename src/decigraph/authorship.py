@@ -13,6 +13,10 @@ event file to the commit that added it:
 * ``event_timestamp_skew`` (warning): an event is dated more than a day AFTER its commit's author/committer dates,
   or more than a day before them AND earlier than the event it follows in its chain or the base commit (backdated).
   One finding per commit. Timestamps are self-reported and untrusted.
+  The same code also covers the dates a signer cannot move together with the event: a commit whose committer date
+  is earlier than its parent commit's (a chain backdated with matching ``GIT_*_DATE`` values), and, under
+  ``require_signed_commits``, a GnuPG signature made later than the commit's own date (the signature packet
+  carries the real time; SSH signatures carry none).
 * ``event_recorded_earlier`` (info): an event is dated more than a day before its commit but after its chain
   predecessor and the base commit: work that was committed late.
 * Policy ``trusted_committers`` lists bots whose commits may carry events of anyone; those are not checked.
@@ -238,6 +242,73 @@ SIGNER_NEXT_STEPS = (
 )
 
 
+_VALIDSIG = re.compile(r"^\[GNUPG:\] VALIDSIG \S+ \S+ (\d+)\b", re.M)
+
+
+def parse_signature_time(raw: str) -> datetime | None:
+    """The time a GnuPG signature was made, from ``verify-commit --raw`` output (the VALIDSIG status line)."""
+    match = _VALIDSIG.search(raw or "")
+    if match is None:
+        return None
+    try:
+        return datetime.fromtimestamp(int(match.group(1)), timezone.utc)
+    except (OverflowError, OSError, ValueError):
+        return None
+
+
+def _signature_time(root: str | Path, sha: str) -> datetime | None:
+    """When the commit's GnuPG signature was made (None for SSH signatures, which carry no time, or on any failure)."""
+    import subprocess
+    try:
+        done = subprocess.run(["git", "-C", str(root), "verify-commit", "--raw", sha], capture_output=True,
+                              text=True, encoding="utf-8", errors="replace", timeout=60)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return parse_signature_time(done.stderr + done.stdout)
+
+
+def _parent_time(root: str | Path, sha: str) -> datetime | None:
+    """The newest committer date among the commit's parents (None for a root commit)."""
+    try:
+        out = gitio.run(root, "log", "--no-walk", "--format=%ct", f"{sha}^@")
+    except gitio.GitError:
+        return None
+    times = [int(line) for line in out.split() if line.isdigit()]
+    return datetime.fromtimestamp(max(times), timezone.utc) if times else None
+
+
+def _commit_date_findings(root, policy, commit: AddingCommit, label: str, events: list, signed_by, *,
+                          parent_check: bool = True) -> list:
+    """event_timestamp_skew for dates the author cannot move together with the event: the committer date against the
+    parent commit's, and the real GnuPG signature time against the committer date."""
+    from decigraph.review import Finding
+    found = []
+    tolerance = policy.clock_skew
+    ids = _primaries(events)
+    if commit.committer_time:
+        stamp = datetime.fromtimestamp(commit.committer_time, timezone.utc)
+        parent = _parent_time(root, commit.sha) if parent_check else None
+        if parent is not None and stamp < parent - tolerance:
+            found.append(Finding(
+                "event_timestamp_skew", "warning",
+                f"Commit {label} added {len(events)} journal event(s) but is dated {stamp.isoformat()}, earlier than "
+                f"its parent commit ({parent.isoformat()}): a chain written now and dated into the past, with Git "
+                "dates set to match. Commit dates are self-reported; compare with when the push or the pull "
+                "request really happened.", ids))
+        if policy.require_signed_commits:
+            status, _ = signed_by()
+            if status in ACCEPTED_SIGNATURES:
+                made = _signature_time(root, commit.sha)
+                if made is not None and made - stamp > tolerance:
+                    found.append(Finding(
+                        "event_timestamp_skew", "warning",
+                        f"Commit {label} is dated {stamp.isoformat()} but its GnuPG signature was made "
+                        f"{made.isoformat()}, after the date it claims: the commit date was set by hand "
+                        "(backdated). The signature time is the one date the committer's clock cannot "
+                        "rewrite.", ids))
+    return found
+
+
 def _window_side(event: JournalEvent, commit: AddingCommit) -> str | None:
     """'before' or 'after' when the event is dated more than a day outside the commit's dates, else None."""
     times = [t for t in (commit.author_time, commit.committer_time) if t]
@@ -377,6 +448,9 @@ def check_authorship(root: str | Path, base_commit: str, head: str | None, direc
         skewed = [event for event, _ in group if sides[event.event_id] == "after"
                   or (sides[event.event_id] == "before" and (skew is None or skew.backdated(event)))]
         recorded_earlier = [event for event, _ in group if sides[event.event_id] == "before" and event not in skewed]
+        # One date finding per commit: the parent-date check only speaks when the event window did not already.
+        findings.extend(_commit_date_findings(root, policy, commit, label, [event for event, _ in group], signed_by,
+                                              parent_check=not skewed))
         if skewed:
             findings.append(Finding(
                 "event_timestamp_skew", "warning",

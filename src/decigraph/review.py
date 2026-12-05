@@ -6,6 +6,7 @@ decisions govern the code that was touched.
 """
 from __future__ import annotations
 
+import dataclasses
 import json
 import re
 from dataclasses import dataclass, field
@@ -485,6 +486,49 @@ def _policy_findings(root: Path, base_commit: str, head: str | None, directory: 
             "policy_strengthened", "info",
             f"{path} changed ({', '.join(changed)}); the stricter rules apply once this is merged.", path=path))
     return base_policy, findings
+
+
+_POLICY_CODES = ("policy_weakened", "policy_changed", "policy_strengthened", "policy_change_approved", "policy_bootstrap")
+
+
+def _policy_history_findings(root: Path, base_commit: str, head: str | None, directory: str, policy: DecisionPolicy,
+                             policy_findings: list[Finding]) -> list[Finding]:
+    """The policy file's own history in this change: who authored each commit that touched it, and how it was signed.
+
+    The commits are named in the text of the policy findings (so a plain policy change reads "changed in commit
+    abc12345 by x, not signed"); ``policy_change_unsigned`` (error) is added for a commit with no good signature when
+    the base policy requires signed commits: a commit that carries no journal event is otherwise never asked for a
+    signature, and the policy decides who may approve. Returns the extra findings and rewrites ``policy_findings``
+    in place."""
+    path = f"{directory}/{CONFIG_FILENAME}"
+    try:
+        out = gitio.run(root, "log", "--format=%H\x1f%aE\x1f%G?\x1f%GS", f"{base_commit}..{head or 'HEAD'}", "--", path)
+    except gitio.GitError:
+        return []
+    found: list[Finding] = []
+    seen: list[str] = []
+    for line in out.splitlines():
+        sha, _, rest = line.partition("\x1f")
+        author, _, rest = rest.partition("\x1f")
+        status, _, signer = rest.partition("\x1f")
+        if not sha:
+            continue
+        good = status == "G"
+        who = author or "an unknown author"
+        seen.append(f"{sha[:8]} by {who}, " + (f"signed by {signer or 'a trusted key'}" if good
+                                              else f"not signed (git reports {status or 'N'!r})"))
+        if policy.require_signed_commits and not good:
+            found.append(Finding(
+                "policy_change_unsigned", "error",
+                f"Commit {sha[:8]} changed {path} (authored by {who}) without a good signature (git reports "
+                f"{status or 'N'!r}), and the base policy sets require_signed_commits. The policy decides who may "
+                "approve, so its changes need a signature too: re-sign the commit, or land the change through a "
+                "signed merge by an owner.", path=path))
+    if seen:
+        note = " Changed in commit " + "; ".join(seen[:5]) + (f"; and {len(seen) - 5} more" if len(seen) > 5 else "") + "."
+        policy_findings[:] = [dataclasses.replace(f, message=f.message + note) if f.code in _POLICY_CODES else f
+                              for f in policy_findings]
+    return found
 
 
 _CHECKED_ACTIONS = ("accept", "approve", "reject", "deprecate", "confirm", "supersede", "relink", "correct")
@@ -1310,6 +1354,14 @@ def _bulk_waiver_findings(new_events: list[JournalEvent]) -> list[Finding]:
     return found
 
 
+def _bulk_action_findings(new_events: list[JournalEvent]) -> list[Finding]:
+    """A bulk accept or approve in this change: one warning per person and action with the number of decisions.
+
+    Not a tamper warning: it fails ``--fail-on warnings`` only. It says a batch was decided as one act."""
+    return [Finding("bulk_action", "warning", verify.bulk_message(item), count=item.count)
+            for item in verify.bulk_actions(new_events)]
+
+
 def _quote(text: str, limit: int = 300) -> str:
     text = " ".join(text.split())
     return '"' + (text if len(text) <= limit else text[:limit - 1] + "…") + '"'
@@ -1592,7 +1644,9 @@ def review(root: str | Path, base: str, head: str | None = None, *, directory: s
         return ", ".join(names[:3]) + (f" and {len(names) - 3} more" if len(names) > 3 else "")
 
     policy, policy_findings = _policy_findings(root, base_commit, head, directory, platform)
+    policy_unsigned = _policy_history_findings(root, base_commit, head, directory, policy, policy_findings)
     report.findings.extend(policy_findings)
+    report.findings.extend(policy_unsigned)
     report.findings.extend(_governance_findings(root, base_commit, head, directory))
     report.findings.extend(_journal_findings(root, base_commit, head, directory))
     report.findings.extend(_meta_file_findings(root, base_commit, head, directory))
@@ -1716,6 +1770,7 @@ def review(root: str | Path, base: str, head: str | None = None, *, directory: s
     report.findings.extend(_cluster_candidate_findings(candidates.review_findings(policy, before, after, coverage), before))
     report.covering = sorted((entry for entry in coverage.values() if entry.covered_by), key=lambda entry: entry.decision.id)
     report.findings.extend(_bulk_waiver_findings(new_events))
+    report.findings.extend(_bulk_action_findings(new_events))
 
     validator = GraphValidator()
     before_report = validator.validate(list(before.decisions.values()), list(before.edges.values()))

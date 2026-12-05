@@ -161,8 +161,8 @@ def _helper_in_use(root: Path) -> bool:
     for line in log.splitlines():
         author, _, rest = line.partition("\x1f")
         committer, _, subject = rest.partition("\x1f")
-        if subject.startswith("Record ") and " decision event(s) by " in subject:
-            return True
+        # The subject alone is not evidence: `commit --as-me` uses it too, and those commits are the author's own
+        # and correctly signed. Only a commit made for someone else (author differs from committer) is the trap.
         if author and committer and author.lower() != committer.lower() and "decision event" in subject:
             return True
     return False
@@ -213,6 +213,44 @@ def _signing(root: Path, policy) -> tuple[dict, list[str]]:
         elif status is not None:
             warnings.append(_HEAD_SIGNATURE_HINTS.get(status, f"git reports signature status {status!r} for HEAD."))
     return info, warnings
+
+
+def _policy_weakened(root: Path, policy) -> list[str]:
+    """How the policy in force is weaker than the committed policy it replaced (empty when it is not).
+
+    An uncommitted edit is compared with HEAD's config.yaml; a committed one with the config.yaml before the newest
+    commit that touched it. Only the hard loosenings count (fewer approvals, self-approval on, signing or
+    verify_approvals off, ...): an admin-merged weakening is exactly what no pull request check records."""
+    from decigraph.service.policy import CONFIG_FILENAME, DecisionPolicy
+    relative = f".decisions/{CONFIG_FILENAME}"
+    try:
+        current = (root / relative).read_text(encoding="utf-8")
+    except OSError:
+        return []
+
+    def committed(ref: str) -> str | None:
+        try:
+            return gitio.run(root, "show", f"{ref}:./{relative}")
+        except gitio.GitError:
+            return None
+
+    head_text = committed("HEAD")
+    if head_text is None:
+        return []
+    if head_text != current:
+        before = head_text
+    else:
+        try:
+            last = gitio.run(root, "log", "-1", "--format=%H", "--", relative).strip()
+        except gitio.GitError:
+            return []
+        before = committed(f"{last}^") if last else None
+    if before is None:
+        return []
+    try:
+        return DecisionPolicy.parse(before).hard_weakenings(DecisionPolicy.parse(current))
+    except Exception:       # an unreadable config is reported elsewhere
+        return []
 
 
 def _signing_lines(signing: dict) -> list[str]:
@@ -269,6 +307,7 @@ def inspect(root: Path, verify_approvals: bool, policy=None, decisions=None) -> 
         "approvers_set": None if policy is None else bool(policy.approvers),
         "approvers_without_identity": [] if policy is None or not policy.verify_approvals else sorted(
             {entry.strip().lower() for entry in policy.approvers} - {key.strip().lower() for key in policy.identities}),
+        "policy_weaker_than_committed": [] if policy is None else _policy_weakened(Path(root), policy),
         "recommended_fail_on": "tamper",
         "shallow_clone": shallow,
         "signing": signing,
@@ -290,6 +329,16 @@ def strict_failures(data: dict) -> list[str]:
     if not (data.get("signing") or {}).get("require_signed_commits"):
         missing.append("require_signed_commits is off: commit authorship is advisory "
                        "(set require_signed_commits: true and signing_keys; see docs/ci-signing.md)")
+    signing = data.get("signing") or {}
+    if signing.get("require_signed_commits") and signing.get("head_signature") not in (None, "G"):
+        missing.append(_HEAD_SIGNATURE_HINTS.get(signing["head_signature"],
+                                                 f"git reports signature status {signing['head_signature']!r} for HEAD.")
+                       + " (require_signed_commits is on, so the commit that carries this configuration must be signed)")
+    if data.get("policy_weaker_than_committed"):
+        missing.append("the approval rules are weaker than the committed ones they replaced: "
+                       + "; ".join(data["policy_weaker_than_committed"])
+                       + ". A weakening merged by an administrator leaves no DeciGraph record. Restore the stricter "
+                         "rules, or change the file once more in a reviewed commit so this check compares against the new base")
     if data.get("codeowners") != "present":
         missing.append("CODEOWNERS does not cover .decisions/: add '/.decisions/ @your-org/decision-owners' to "
                        ".github/CODEOWNERS and require Code Owner review in branch protection")
