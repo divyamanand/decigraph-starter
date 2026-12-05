@@ -8,6 +8,18 @@ change is defined in [docs/semver-policy.md](docs/semver-policy.md).
 
 ## [Unreleased]
 
+### Added
+- `decigraph accept` prints "Read these before signing": the other accepted decisions that cover the same path, component or topic (five, then a count);
+  `--json` has `read_before_signing`; a bulk accept lists them per decision. The review comment gains "Read these before approving" for every decision
+  accepted in the change (also in `review --format json` as `covering`). None of it depends on the contradiction word lists, and it is also made when `candidate_check` is off.
+- `revives_retired_decision` (warning, replaces `superseded_repeat`): a new decision that brings back a rejected, superseded or deprecated one, by its title or by the
+  same topic in other words in an overlapping scope. `propose` says "This revives a retired decision" (`retired_matches` in `--json`).
+### Changed
+- Contradiction recall: the word lists cover technology swaps (thiserror/anyhow, env_logger/tracing, SwiftUI/UIKit, DX12/Vulkan/Metal, AES/3DES ...), skipped or
+  disabled safeguards ("skip encryption", "disable MFA", "password only", "retries set to zero", "never rollback"), unlimited and forever as numbers, opt-in versus on by default,
+  where state is stored, encryption in transit only, views versus tables and history versus overwrite. Measured on 46 pairs written beforehand: 32 to 35 caught; 21 to 45 of 45 on the reproductions.
+- An "opposite choices" reason now names the words that put each decision on its side, and a noun such as "unsafe blocks" no longer reads as blocking.
+
 ### Changed (H60, H63; AC4, AC7)
 - Tightening `allow_self_approval` or `approvers` no longer invalidates decisions accepted earlier: `validate`, `verify` and
   `review` judge an old accept by the committed policy in force when it was recorded (counted as `grandfathered`), like

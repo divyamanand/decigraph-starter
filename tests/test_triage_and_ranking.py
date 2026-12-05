@@ -95,7 +95,7 @@ def test_re_proposing_a_superseded_decision_is_flagged_in_review(project):
     project.service.supersede(old.id, new.id, actor=ASHA)
     project.branch()
     project.add("Use Memcached for session caching", paths=["src/web"], accept=False)
-    found = [f for f in project.review().findings if f.code == "superseded_repeat"]
+    found = [f for f in project.review().findings if f.code == "revives_retired_decision"]
     assert len(found) == 1 and found[0].level == "warning" and "superseded" in found[0].message
 
 

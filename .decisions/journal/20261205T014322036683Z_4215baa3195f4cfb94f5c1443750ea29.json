@@ -1,0 +1,30 @@
+{
+  "action": "propose",
+  "actor": {
+    "id": "claude-p5",
+    "kind": "agent",
+    "name": null,
+    "on_behalf_of": "noreply@anthropic.com"
+  },
+  "changes": [
+    {
+      "after_hash": "sha256:0c973cfe3b13b463da7633c8699f772da43c33b85cb69b44937217c1985d9eef",
+      "after_revision": 1,
+      "after_status": "proposed",
+      "before_revision": null,
+      "before_status": null,
+      "change": "created",
+      "kind": "decision",
+      "record_id": "dec_0b616173d2394570b5db825a4454cbb3"
+    }
+  ],
+  "decision_ids": [
+    "dec_0b616173d2394570b5db825a4454cbb3"
+  ],
+  "edge_ids": [],
+  "event_id": "evt_4215baa3195f4cfb94f5c1443750ea29",
+  "note": "",
+  "prev_hash": null,
+  "schema_version": "1.1",
+  "timestamp": "2026-12-05T01:43:22.036683Z"
+}

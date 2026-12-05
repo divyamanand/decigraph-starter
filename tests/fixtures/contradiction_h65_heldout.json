@@ -1,0 +1,1371 @@
+{
+ "about": "Held-out set for the contradiction recall work (written BEFORE any lexicon or rule change, never tuned on). Classes follow the list in the review finding, with technologies and subjects nobody tuned on. The measurement of the unmodified detector is in tests/test_contradiction_h65.py.",
+ "contradicting": [
+  {
+   "id": "x-helm",
+   "class": "tech",
+   "accepted": {
+    "title": "Package Kubernetes manifests with Helm charts",
+    "summary": "Every service ships a chart with values per environment.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Use Kustomize overlays for Kubernetes manifests",
+    "summary": "Services ship a base plus overlays; Helm charts are not used.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "x-jest",
+   "class": "tech",
+   "accepted": {
+    "title": "Frontend unit tests run on Jest",
+    "summary": "Jest with the jsdom environment runs on every commit.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Move frontend unit tests to Vitest",
+    "summary": "Vitest replaces the test runner for the web app.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "x-avro",
+   "class": "tech",
+   "accepted": {
+    "title": "Events on the bus are serialised as Protobuf",
+    "summary": "Schemas live in the proto repository.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Serialise bus events as Avro",
+    "summary": "Avro with the schema registry is the wire format for events.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "x-bazel",
+   "class": "tech",
+   "accepted": {
+    "title": "The monorepo builds with Gradle",
+    "summary": "One Gradle multi-project build produces every artifact.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Build the monorepo with Bazel",
+    "summary": "Bazel targets replace the Gradle build.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "x-compose",
+   "class": "tech",
+   "accepted": {
+    "title": "Android screens are written with Jetpack Compose",
+    "summary": "New screens use Compose only.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Build new Android screens with XML layouts and fragments",
+    "summary": "Views are inflated from XML; Compose is not used for screens.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "x-ansible",
+   "class": "tech",
+   "accepted": {
+    "title": "Servers are configured with Ansible playbooks",
+    "summary": "Playbooks run from the CI runner.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Configure servers with Chef cookbooks",
+    "summary": "Chef replaces Ansible for server configuration.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "x-flask",
+   "class": "tech",
+   "accepted": {
+    "title": "The internal API is written in FastAPI",
+    "summary": "Async handlers with pydantic models.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Write the internal API with Flask",
+    "summary": "Flask blueprints, synchronous handlers.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "x-serde",
+   "class": "tech",
+   "accepted": {
+    "title": "Config files use TOML",
+    "summary": "Operators edit TOML files by hand.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Config files are JSON",
+    "summary": "One JSON document per service, parsed with a schema.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "x-prom",
+   "class": "tech",
+   "accepted": {
+    "title": "Metrics are collected with Prometheus",
+    "summary": "Scrape endpoints on every service.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Send metrics to Datadog",
+    "summary": "Datadog agents replace the Prometheus scrape setup.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "x-nats",
+   "class": "tech",
+   "accepted": {
+    "title": "Services talk through NATS",
+    "summary": "Subjects per bounded context.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Services talk through Kafka topics",
+    "summary": "Kafka replaces NATS as the service bus.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "x-graphql",
+   "class": "tech",
+   "accepted": {
+    "title": "The public API is exposed over GraphQL",
+    "summary": "One schema, persisted queries.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Expose the public API as plain REST resources",
+    "summary": "REST with OpenAPI replaces the GraphQL endpoint.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "x-sqlx",
+   "class": "tech",
+   "accepted": {
+    "title": "Rust database access goes through sqlx",
+    "summary": "Compile-time checked queries.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Use Diesel for database access in Rust",
+    "summary": "Diesel's query DSL replaces sqlx.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "x-ci",
+   "class": "tech",
+   "accepted": {
+    "title": "Builds run on GitHub Actions",
+    "summary": "Workflows in the repository.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Run builds on Jenkins",
+    "summary": "Jenkins pipelines replace GitHub Actions.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "x-vue",
+   "class": "tech",
+   "accepted": {
+    "title": "The web app is built with React",
+    "summary": "Function components and hooks.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Rewrite the web app in Svelte",
+    "summary": "Svelte replaces React for all screens.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "x-opengl",
+   "class": "tech",
+   "accepted": {
+    "title": "The renderer targets Metal on Apple platforms",
+    "summary": "One Metal backend.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "The renderer targets OpenGL on Apple platforms",
+    "summary": "OpenGL ES is the single backend.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "x-perforce",
+   "class": "tech",
+   "accepted": {
+    "title": "Game assets are versioned in Git LFS",
+    "summary": "Large binaries stay in LFS.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Version game assets in Perforce Helix Core",
+    "summary": "Perforce depots hold all binary assets.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "n-retry",
+   "class": "negation",
+   "accepted": {
+    "title": "Retry failed webhook deliveries up to five times",
+    "summary": "Exponential backoff between attempts.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Do not retry failed webhook deliveries",
+    "summary": "A failed delivery is dropped and logged.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "n-rollback",
+   "class": "negation",
+   "accepted": {
+    "title": "Failed migrations roll back automatically",
+    "summary": "The deploy runs the down script.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Never roll back a failed migration",
+    "summary": "Fix forward with a new migration instead.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "n-encrypt",
+   "class": "negation",
+   "accepted": {
+    "title": "Encrypt database backups at rest",
+    "summary": "Backups use a KMS key.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Skip encryption for database backups",
+    "summary": "Backups stay in the private bucket unencrypted.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "n-mfa",
+   "class": "negation",
+   "accepted": {
+    "title": "Staff accounts require multi-factor authentication",
+    "summary": "TOTP or hardware key.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Disable MFA for the staff console",
+    "summary": "Passwords only for the staff console.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "n-plain",
+   "class": "negation",
+   "accepted": {
+    "title": "Store access tokens hashed",
+    "summary": "Only the hash is persisted.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Keep access tokens in plaintext columns",
+    "summary": "The tokens table holds the raw token so support can look them up.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "n-transit",
+   "class": "negation",
+   "accepted": {
+    "title": "Data is encrypted at rest and in transit",
+    "summary": "TLS everywhere plus disk encryption.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Encrypt in transit only",
+    "summary": "Disk encryption is dropped; TLS stays.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "n-cache",
+   "class": "negation",
+   "accepted": {
+    "title": "Cache product pages at the CDN",
+    "summary": "Five minute TTL.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Never cache product pages",
+    "summary": "Every request goes to the origin.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "n-log",
+   "class": "negation",
+   "accepted": {
+    "title": "Log every request body for debugging",
+    "summary": "Bodies are written to the log pipeline.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Request bodies must never be logged",
+    "summary": "Only the request id and status are logged.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "n-validate",
+   "class": "negation",
+   "accepted": {
+    "title": "Validate uploads with a virus scan",
+    "summary": "Every upload is scanned before it is stored.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Skip virus scanning for uploads",
+    "summary": "Scanning is turned off for uploads.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "n-audit",
+   "class": "negation",
+   "accepted": {
+    "title": "Record an audit entry for every admin action",
+    "summary": "Entries are append-only.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Admin actions are not audited",
+    "summary": "Audit logging is removed from the admin tool.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "n-snap",
+   "class": "negation",
+   "accepted": {
+    "title": "Take a snapshot before every release",
+    "summary": "A snapshot job gates the deploy.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Releases must not wait for a snapshot",
+    "summary": "The snapshot step is removed from the pipeline.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "v-ios",
+   "class": "number",
+   "accepted": {
+    "title": "The app supports iOS 15 and newer",
+    "summary": "Minimum deployment target is iOS 15.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Raise the minimum supported iOS to 17",
+    "summary": "The deployment target is iOS 17.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "v-attempts",
+   "class": "number",
+   "accepted": {
+    "title": "Lock the account after 10 failed sign-in attempts",
+    "summary": "The counter resets after an hour.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Lock the account after 3 failed sign-in attempts",
+    "summary": "Three strikes then a lockout.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "v-hz",
+   "class": "number",
+   "accepted": {
+    "title": "Telemetry is sampled at 10 Hz",
+    "summary": "The sensor loop reads ten times a second.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Sample telemetry at 50 Hz",
+    "summary": "The sensor loop reads fifty times a second.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "v-plan",
+   "class": "number",
+   "accepted": {
+    "title": "The free plan allows 5 workspaces",
+    "summary": "Paid plans lift the limit.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "The free plan allows 1 workspace",
+    "summary": "Extra workspaces need a paid plan.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "v-node",
+   "class": "number",
+   "accepted": {
+    "title": "CI runs on Node 18",
+    "summary": "The Docker image pins Node 18.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "CI runs on Node 22",
+    "summary": "The Docker image pins Node 22.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "v-page",
+   "class": "number",
+   "accepted": {
+    "title": "List endpoints return 25 items per page",
+    "summary": "The default page size is 25.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "List endpoints return 500 items per page",
+    "summary": "The default page size is 500.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "v-session",
+   "class": "number",
+   "accepted": {
+    "title": "Sessions expire after 8 hours",
+    "summary": "Idle or not.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Sessions expire after 15 minutes",
+    "summary": "Fifteen minutes of inactivity ends the session.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "o-news",
+   "class": "optin",
+   "accepted": {
+    "title": "The newsletter subscription is opt-in",
+    "summary": "Users tick a box to subscribe.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Subscribe new users to the newsletter by default",
+    "summary": "The box is ticked at sign-up.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "o-telemetry",
+   "class": "optin",
+   "accepted": {
+    "title": "Usage analytics are off until the user opts in",
+    "summary": "A consent dialog appears on first launch.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Usage analytics are on by default",
+    "summary": "Users may opt out in settings.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "o-consent",
+   "class": "optin",
+   "accepted": {
+    "title": "Ask for consent before loading marketing tags",
+    "summary": "Tags load after the banner is accepted.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Load marketing tags first and ask for consent afterwards",
+    "summary": "The banner appears after the page has rendered.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "o-feature",
+   "class": "optin",
+   "accepted": {
+    "title": "New features are enabled for everyone on release",
+    "summary": "No flags after launch.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "New features stay opt-in behind a settings toggle",
+    "summary": "Users switch them on themselves.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "s-local",
+   "class": "location",
+   "accepted": {
+    "title": "Drafts are stored on the device only",
+    "summary": "Nothing is synced.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Store drafts on the server",
+    "summary": "Drafts sync to the backend so any device can resume them.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "s-prefs",
+   "class": "location",
+   "accepted": {
+    "title": "User preferences live in the backend profile",
+    "summary": "Fetched at sign-in.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Keep user preferences in local storage",
+    "summary": "Preferences stay on the device.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "m-view",
+   "class": "materialize",
+   "accepted": {
+    "title": "Staging models are materialised as views",
+    "summary": "Cheap and always fresh.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Materialise staging models as tables",
+    "summary": "Staging models are built as tables nightly.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "m-incr",
+   "class": "materialize",
+   "accepted": {
+    "title": "The events model is built incrementally",
+    "summary": "Only new partitions are processed.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Rebuild the events model completely every night",
+    "summary": "A full refresh replaces the table.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "m-scd",
+   "class": "materialize",
+   "accepted": {
+    "title": "Customer dimension keeps full history as SCD Type 2",
+    "summary": "A new row per change with validity dates.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Customer dimension simply overwrites changed attributes",
+    "summary": "Overwrite in place, no history rows.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "m-retain",
+   "class": "materialize",
+   "accepted": {
+    "title": "Delete raw events after 90 days",
+    "summary": "Retention is ninety days.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Keep raw events forever",
+    "summary": "No expiry on the raw events bucket.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "r-alt",
+   "class": "alternative",
+   "accepted": {
+    "title": "Use PostgreSQL for the ledger",
+    "summary": "Strong consistency.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": [
+     {
+      "name": "MongoDB",
+      "rejected_reason": "weak transactions"
+     }
+    ]
+   },
+   "new": {
+    "title": "Run the ledger on a document database",
+    "summary": "Store ledger entries in a document store.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "r-alt2",
+   "class": "alternative",
+   "accepted": {
+    "title": "Deploy with blue-green releases",
+    "summary": "Two environments.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": [
+     {
+      "name": "Canary releases",
+      "rejected_reason": "too much tooling"
+     }
+    ]
+   },
+   "new": {
+    "title": "Roll out by canary releases",
+    "summary": "Gradual traffic shift.",
+    "paths": [
+     "src"
+    ]
+   }
+  }
+ ],
+ "consistent": [
+  {
+   "id": "c-1",
+   "kind": "same-topic",
+   "a": {
+    "title": "Encrypt database backups at rest",
+    "summary": "KMS key."
+   },
+   "b": {
+    "title": "Backups are kept for 35 days",
+    "summary": "A lifecycle rule expires them."
+   }
+  },
+  {
+   "id": "c-2",
+   "kind": "same-topic",
+   "a": {
+    "title": "Staff accounts require multi-factor authentication",
+    "summary": "TOTP or hardware key."
+   },
+   "b": {
+    "title": "Staff sessions expire after 8 hours",
+    "summary": "Re-authenticate daily."
+   }
+  },
+  {
+   "id": "c-3",
+   "kind": "same-topic",
+   "a": {
+    "title": "Retry failed webhook deliveries up to five times",
+    "summary": "Backoff."
+   },
+   "b": {
+    "title": "Webhook payloads are signed with HMAC",
+    "summary": "A header carries the signature."
+   }
+  },
+  {
+   "id": "c-4",
+   "kind": "same-topic",
+   "a": {
+    "title": "Services talk through NATS",
+    "summary": "Subjects per context."
+   },
+   "b": {
+    "title": "NATS subjects are named by bounded context",
+    "summary": "context.event.version."
+   }
+  },
+  {
+   "id": "c-5",
+   "kind": "same-topic",
+   "a": {
+    "title": "The app supports iOS 15 and newer",
+    "summary": "Min target."
+   },
+   "b": {
+    "title": "The app supports iPad in landscape",
+    "summary": "Split view is enabled."
+   }
+  },
+  {
+   "id": "c-6",
+   "kind": "same-topic",
+   "a": {
+    "title": "Lock the account after 5 failed sign-in attempts",
+    "summary": "Hourly reset."
+   },
+   "b": {
+    "title": "Failed sign-in attempts are logged with the source address",
+    "summary": "For the audit trail."
+   }
+  },
+  {
+   "id": "c-7",
+   "kind": "same-topic",
+   "a": {
+    "title": "Sessions expire after 8 hours",
+    "summary": "Idle or not."
+   },
+   "b": {
+    "title": "Session cookies are HttpOnly and Secure",
+    "summary": "No script access."
+   }
+  },
+  {
+   "id": "c-8",
+   "kind": "same-topic",
+   "a": {
+    "title": "Usage analytics are off until the user opts in",
+    "summary": "Consent dialog."
+   },
+   "b": {
+    "title": "Analytics events are batched every minute",
+    "summary": "One request per batch."
+   }
+  },
+  {
+   "id": "c-9",
+   "kind": "same-topic",
+   "a": {
+    "title": "Staging models are materialised as views",
+    "summary": "Cheap."
+   },
+   "b": {
+    "title": "Marts are materialised as tables",
+    "summary": "Fast for dashboards."
+   }
+  },
+  {
+   "id": "c-10",
+   "kind": "layered",
+   "a": {
+    "title": "Config files use TOML",
+    "summary": "Operators edit them."
+   },
+   "b": {
+    "title": "API payloads are JSON",
+    "summary": "UTF-8, no BOM."
+   }
+  },
+  {
+   "id": "c-11",
+   "kind": "layered",
+   "a": {
+    "title": "Use gRPC between internal services",
+    "summary": "Protobuf contracts."
+   },
+   "b": {
+    "title": "The public API is REST with OpenAPI",
+    "summary": "Documented resources."
+   }
+  },
+  {
+   "id": "c-12",
+   "kind": "layered",
+   "a": {
+    "title": "Cache product pages at the CDN",
+    "summary": "Five minute TTL."
+   },
+   "b": {
+    "title": "Never cache checkout pages",
+    "summary": "They are personal."
+   }
+  },
+  {
+   "id": "c-13",
+   "kind": "layered",
+   "a": {
+    "title": "Encrypt backups at rest",
+    "summary": "KMS."
+   },
+   "b": {
+    "title": "Skip TLS inspection on the internal mesh",
+    "summary": "mTLS terminates at the sidecar."
+   }
+  },
+  {
+   "id": "c-14",
+   "kind": "layered",
+   "a": {
+    "title": "Drafts are stored on the device",
+    "summary": "Local."
+   },
+   "b": {
+    "title": "Published documents are stored on the server",
+    "summary": "Source of truth."
+   }
+  },
+  {
+   "id": "c-15",
+   "kind": "layered",
+   "a": {
+    "title": "Retry idempotent reads three times",
+    "summary": "Backoff."
+   },
+   "b": {
+    "title": "Never retry payment captures",
+    "summary": "Risk of double charge."
+   }
+  },
+  {
+   "id": "c-16",
+   "kind": "same-topic",
+   "a": {
+    "title": "The free plan allows 5 workspaces",
+    "summary": "Paid lifts it."
+   },
+   "b": {
+    "title": "The free plan includes 2 GB of storage",
+    "summary": "Per account."
+   }
+  },
+  {
+   "id": "c-17",
+   "kind": "same-topic",
+   "a": {
+    "title": "Telemetry is sampled at 10 Hz",
+    "summary": "Sensor loop."
+   },
+   "b": {
+    "title": "Telemetry is sent over MQTT",
+    "summary": "QoS 1."
+   }
+  },
+  {
+   "id": "c-18",
+   "kind": "same-topic",
+   "a": {
+    "title": "CI runs on Node 18",
+    "summary": "Pinned image."
+   },
+   "b": {
+    "title": "CI caches the npm directory between runs",
+    "summary": "Keyed by lockfile."
+   }
+  },
+  {
+   "id": "c-19",
+   "kind": "same-topic",
+   "a": {
+    "title": "Use PostgreSQL for the ledger",
+    "summary": "Consistency."
+   },
+   "b": {
+    "title": "The ledger table is partitioned by month",
+    "summary": "Range partitions."
+   }
+  },
+  {
+   "id": "c-20",
+   "kind": "same-topic",
+   "a": {
+    "title": "Deploy with blue-green releases",
+    "summary": "Two environments."
+   },
+   "b": {
+    "title": "Deploys are announced in the release channel",
+    "summary": "A bot posts."
+   }
+  },
+  {
+   "id": "c-21",
+   "kind": "same-topic",
+   "a": {
+    "title": "Load marketing tags after consent",
+    "summary": "Banner first."
+   },
+   "b": {
+    "title": "The consent banner is available in six languages",
+    "summary": "Translated."
+   }
+  },
+  {
+   "id": "c-22",
+   "kind": "same-topic",
+   "a": {
+    "title": "Delete raw events after 90 days",
+    "summary": "Retention."
+   },
+   "b": {
+    "title": "Raw events are written as Parquet",
+    "summary": "Partitioned by day."
+   }
+  },
+  {
+   "id": "c-23",
+   "kind": "same-topic",
+   "a": {
+    "title": "Customer dimension keeps full history as SCD Type 2",
+    "summary": "Validity dates."
+   },
+   "b": {
+    "title": "The customer dimension is documented in the data catalogue",
+    "summary": "Owners listed."
+   }
+  },
+  {
+   "id": "c-24",
+   "kind": "same-topic",
+   "a": {
+    "title": "Log every request id",
+    "summary": "Correlation."
+   },
+   "b": {
+    "title": "Request bodies are never logged",
+    "summary": "Privacy."
+   }
+  },
+  {
+   "id": "c-25",
+   "kind": "same-topic",
+   "a": {
+    "title": "Build the monorepo with Bazel",
+    "summary": "Targets."
+   },
+   "b": {
+    "title": "Bazel remote cache runs in the build cluster",
+    "summary": "Shared by CI."
+   }
+  },
+  {
+   "id": "c-26",
+   "kind": "same-topic",
+   "a": {
+    "title": "Use Jetpack Compose for new screens",
+    "summary": "Compose only."
+   },
+   "b": {
+    "title": "Screens are tested with screenshot tests",
+    "summary": "Paparazzi."
+   }
+  },
+  {
+   "id": "c-27",
+   "kind": "same-topic",
+   "a": {
+    "title": "Metrics are collected with Prometheus",
+    "summary": "Scrape."
+   },
+   "b": {
+    "title": "Alerts page the on-call through PagerDuty",
+    "summary": "Severity routing."
+   }
+  },
+  {
+   "id": "c-28",
+   "kind": "same-topic",
+   "a": {
+    "title": "Run builds on Jenkins",
+    "summary": "Pipelines."
+   },
+   "b": {
+    "title": "Build logs are kept for 30 days",
+    "summary": "Rotated."
+   }
+  },
+  {
+   "id": "c-29",
+   "kind": "same-topic",
+   "a": {
+    "title": "The renderer targets Metal on Apple platforms",
+    "summary": "One backend."
+   },
+   "b": {
+    "title": "The renderer targets Vulkan on Android",
+    "summary": "Single backend there."
+   }
+  },
+  {
+   "id": "c-30",
+   "kind": "same-topic",
+   "a": {
+    "title": "Sample telemetry at 50 Hz in flight",
+    "summary": "Fast loop."
+   },
+   "b": {
+    "title": "Sample telemetry at 1 Hz on the ground",
+    "summary": "Slow loop."
+   }
+  },
+  {
+   "id": "c-31",
+   "kind": "same-topic",
+   "a": {
+    "title": "Free plan: 5 workspaces",
+    "summary": "Per account."
+   },
+   "b": {
+    "title": "Team plan: 50 workspaces",
+    "summary": "Per account."
+   }
+  },
+  {
+   "id": "c-32",
+   "kind": "same-topic",
+   "a": {
+    "title": "Minimum iOS is 15",
+    "summary": "Target."
+   },
+   "b": {
+    "title": "Minimum Android is 8",
+    "summary": "API 26."
+   }
+  },
+  {
+   "id": "c-33",
+   "kind": "same-topic",
+   "a": {
+    "title": "Keep audit logs for seven years",
+    "summary": "Compliance."
+   },
+   "b": {
+    "title": "Keep debug logs for seven days",
+    "summary": "Cost."
+   }
+  },
+  {
+   "id": "c-34",
+   "kind": "same-topic",
+   "a": {
+    "title": "Skip virus scanning for internal uploads",
+    "summary": "Trusted network."
+   },
+   "b": {
+    "title": "Scan every public upload for viruses",
+    "summary": "Untrusted."
+   }
+  },
+  {
+   "id": "c-35",
+   "kind": "same-topic",
+   "a": {
+    "title": "Disable debug endpoints in production",
+    "summary": "Off."
+   },
+   "b": {
+    "title": "Enable verbose logging in staging",
+    "summary": "Debug level."
+   }
+  },
+  {
+   "id": "c-36",
+   "kind": "same-topic",
+   "a": {
+    "title": "Newsletter signup is opt-in on the web",
+    "summary": "Checkbox."
+   },
+   "b": {
+    "title": "Newsletter emails go out on Tuesdays",
+    "summary": "Weekly."
+   }
+  },
+  {
+   "id": "c-37",
+   "kind": "same-topic",
+   "a": {
+    "title": "Fix forward on failed deploys",
+    "summary": "No rollback of data."
+   },
+   "b": {
+    "title": "Deploys use feature flags for risky changes",
+    "summary": "Flags default off."
+   }
+  },
+  {
+   "id": "c-38",
+   "kind": "same-topic",
+   "a": {
+    "title": "Store tokens hashed",
+    "summary": "Only hash."
+   },
+   "b": {
+    "title": "Tokens expire after one hour",
+    "summary": "Short lived."
+   }
+  },
+  {
+   "id": "c-39",
+   "kind": "same-topic",
+   "a": {
+    "title": "Encrypt in transit with TLS 1.3",
+    "summary": "Everywhere."
+   },
+   "b": {
+    "title": "Encrypt disk volumes with a customer key",
+    "summary": "At rest."
+   }
+  },
+  {
+   "id": "c-40",
+   "kind": "same-topic",
+   "a": {
+    "title": "Customer dimension overwrites changed attributes",
+    "summary": "Type 1."
+   },
+   "b": {
+    "title": "The orders fact table keeps full history",
+    "summary": "Append only."
+   }
+  }
+ ]
+}

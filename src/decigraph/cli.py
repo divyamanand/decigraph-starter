@@ -16,7 +16,7 @@ from pydantic import ValidationError
 
 from decigraph import (__version__, doctor as doctor_module, merge_driver, meta_files, export, gitio, overlap, quorum as quorum_module,
                        review as review_module, serialize, trace)
-from decigraph import importer
+from decigraph import candidates, importer
 from decigraph import verify as verify_module
 from decigraph.diagnose import describe_validation_error
 from decigraph.identity import current_actor
@@ -454,18 +454,36 @@ def cmd_show(args: argparse.Namespace) -> None:
     emit(args, data, "\n".join(lines))
 
 
-def _single(name: str, done: str, call: Callable) -> Callable[[argparse.Namespace], None]:
+def _single(name: str, done: str, call: Callable, reading=None) -> Callable[[argparse.Namespace], None]:
     def handler(args: argparse.Namespace) -> None:
         service = open_service(args)
         actor = current_actor(service.repository_root, agent_id=args.as_agent)
-        report_result(args, call(service, args, actor), done)
+        result = call(service, args, actor)
+        extra, lines = reading(service, result) if reading is not None else (None, None)
+        report_result(args, result, done, extra=extra, extra_lines=lines)
     handler.__name__ = f"cmd_{name}"
     return handler
 
 
-def _bulk_sign_off(name: str, done: str, call: Callable) -> Callable[[argparse.Namespace], None]:
+def _accepted_now(service) -> list:
+    return service.list(DecisionQuery(statuses={"accepted"}, limit=1_000_000))
+
+
+def _read_before_signing(service, result) -> tuple[dict, list[str]]:
+    """AD1: the other accepted decisions that cover the accepted decision's scope or topic (a person reads them; no wording check)."""
+    chosen = [d for d in result.decisions if d.status == "accepted"]
+    entry = candidates.covering_accepted(chosen, _accepted_now(service)).get(chosen[0].id) if chosen else None
+    data = {"read_before_signing": candidates.cover_json(entry) if entry else [],
+            "read_before_signing_total": entry.total if entry else 0}
+    if entry is None or not entry.covered_by:
+        return data, []
+    return data, ["Read these before signing (accepted decisions that cover the same scope or topic; if one clashes, "
+                  "`decigraph link <new> conflicts_with <old>` or supersede it):", *candidates.cover_lines(entry)]
+
+
+def _bulk_sign_off(name: str, done: str, call: Callable, reading=None) -> Callable[[argparse.Namespace], None]:
     """accept / approve: one id as before; several ids or a selector (H50) judge every decision on its own."""
-    single = _single(name, done, call)
+    single = _single(name, done, call, reading)
 
     def handler(args: argparse.Namespace) -> None:
         ids = list(args.ids)
@@ -511,7 +529,7 @@ def _bulk_sign_off(name: str, done: str, call: Callable) -> Callable[[argparse.N
             skip_legacy=() if args.include_legacy else chosen)
         if held:
             result = dataclasses.replace(result, skipped=[*result.skipped, *held])
-        _report_sign_off(args, result, unchecked=unchecked)
+        _report_sign_off(args, result, unchecked=unchecked, service=service if name == "accept" else None)
     handler.__name__ = f"cmd_{name}"
     return handler
 
@@ -552,7 +570,10 @@ def _hold_back_conflicts(service, proposals: list, *, include_legacy: bool) -> t
     return list(held.values()), 0
 
 
-def _report_sign_off(args: argparse.Namespace, result, unchecked: int = 0) -> None:
+COVER_LISTED_DECISIONS = 8      # decisions whose covering decisions the text summary spells out (--json has every one)
+
+
+def _report_sign_off(args: argparse.Namespace, result, unchecked: int = 0, service=None) -> None:
     accepted = [d for d in result.decisions if d.status == "accepted"]
     waiting = [d for d in result.decisions if d.status != "accepted"]
     groups: dict[str, list] = {}
@@ -586,12 +607,26 @@ def _report_sign_off(args: argparse.Namespace, result, unchecked: int = 0) -> No
         data["not_checked_for_conflicts"] = unchecked
         lines.append(f"Not checked for conflicts: {unchecked} decisions (more than {CONFLICT_CHECK_MAX} in one bulk "
                      "accept); `decigraph review` lists the candidate conflicts among them.")
+    covered = []
+    if service is not None and accepted:
+        entries = candidates.covering_accepted(accepted, _accepted_now(service))
+        covered = [entries[d.id] for d in accepted if entries[d.id].covered_by]
+        data["read_before_signing"] = [{"id": e.decision.id, "title": e.decision.title, "total": e.total,
+                                        "covering": candidates.cover_json(e)} for e in covered]
+    if covered:
+        lines.append("Read these before signing (accepted decisions that cover the same scope or topic as the ones you just accepted):")
+        for entry in covered[:COVER_LISTED_DECISIONS]:
+            lines.append(f"  {entry.decision.short_id}  {entry.decision.title}")
+            lines += candidates.cover_lines(entry, "    ")
+        if len(covered) > COVER_LISTED_DECISIONS:
+            lines.append(f"  ... and {len(covered) - COVER_LISTED_DECISIONS} more accepted decisions have covering decisions (--json lists them all)")
     emit(args, data, "\n".join(lines))
     if not result.decisions and result.skipped:
         raise SystemExit(1)
 
 
-cmd_accept = _bulk_sign_off("accept", "Recorded.", lambda s, a, actor: s.accept(a.id, actor=actor, note=a.note or "", expected_revision=a.expected_revision))
+cmd_accept = _bulk_sign_off("accept", "Recorded.", lambda s, a, actor: s.accept(a.id, actor=actor, note=a.note or "", expected_revision=a.expected_revision),
+                            _read_before_signing)
 cmd_approve = _bulk_sign_off("approve", "Approval recorded.", lambda s, a, actor: s.approve(a.id, actor=actor, note=a.note or "", expected_revision=a.expected_revision))
 def _need_reason(args: argparse.Namespace, verb: str) -> str:
     """H54: a missing --reason is a decigraph message, not an argparse usage error."""

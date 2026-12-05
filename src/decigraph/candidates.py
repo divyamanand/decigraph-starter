@@ -51,7 +51,8 @@ H57 (scope-agnostic topical pass): when the new or the accepted decision has NO 
     overlapping scopes: ``candidate_conflict`` (``triage_required`` under required_triage). Measured: false positives on the
     408 + 330 + 130 consistent pairs with no scope are 0, 2, 3 (one path: 0, 2, 4); recall 240 of 290 (one path 264).
 
-``superseded_repeat`` (warning): a new decision repeats the title of a SUPERSEDED decision.
+``revives_retired_decision`` (warning): a new decision repeats a REJECTED, SUPERSEDED or DEPRECATED decision (the same title, or
+    the same topic in other words in an overlapping scope), so a retired choice is coming back. Read why it was retired.
 ``triage_required`` (error): with ``required_triage: true`` in config.yaml every ``candidate_conflict`` becomes
     this error until the pair is linked (conflicts_with, supersedes, depends_on, or a related_to/depends_on waiver by a person who proposed neither decision).
     Turning required_triage off is a policy weakening.
@@ -110,7 +111,7 @@ from decigraph.schema import Decision
 CONFLICT_CODE = "candidate_conflict"
 DUPLICATE_CODE = "duplicate_decision"
 TRIAGE_CODE = "triage_required"
-SUPERSEDED_CODE = "superseded_repeat"
+REVIVES_CODE = "revives_retired_decision"
 CROSS_PATH_CODE = "cross_path_candidate"
 # Different paths (the scopes do not overlap), but the TITLES share this many strong words: a restated choice in a
 # sibling folder is still the same topic ("Use gRPC for the control plane" in swarm/api, "REST endpoints for the control
@@ -230,6 +231,7 @@ def _pair(left: Decision, right: Decision) -> frozenset[str]:
     return frozenset((left.id, right.id))
 
 
+@lru_cache(maxsize=65536)
 def _strong_title_words(title: str) -> frozenset[str]:
     """Title words that name a topic: no filler, no technology choice, no side of an opposite pair, nothing generic."""
     weak = contradiction.CHOICE_STEMS | {contradiction.title_stem(w) for w in _WEAK_TITLE_WORDS}
@@ -300,7 +302,7 @@ def _pair_reasons(new: Decision, other: Decision, text: str, duplicate: str | No
 
 
 def heuristic_checker(to_check: list[Decision], accepted: list[Decision],
-                      linked: set[frozenset[str]]) -> list[CandidateFinding]:
+                      linked: set[frozenset[str]], coverage: "dict[str, Covering] | None" = None) -> list[CandidateFinding]:
     findings: list[CandidateFinding] = []
     seen: set[frozenset[str]] = set()
     left_out = 0
@@ -315,6 +317,8 @@ def heuristic_checker(to_check: list[Decision], accepted: list[Decision],
         overlapping = {found.decision.id for found in report.overlaps}
         compared = _most_alike(report.overlaps, new, duplicates)
         left_out += len(report.overlaps) - len(compared)
+        if coverage is not None and new.status == "accepted":      # AD1: the overlaps are already found; reuse them
+            coverage[new.id] = _cover_entry(new, report.overlaps, topics, COVER_CAP)
         for found in compared:
             other = found.decision
             key = _pair(new, other)
@@ -440,29 +444,39 @@ def register_checker(name: str, checker: Checker) -> None:
     CHECKERS[name] = checker
 
 
-def review_findings(policy, before, after) -> list[CandidateFinding]:
-    """The review call site. ``before`` and ``after`` are review States (``.decisions``, ``.edges``)."""
+def review_findings(policy, before, after, coverage: "dict[str, Covering] | None" = None) -> list[CandidateFinding]:
+    """The review call site. ``before`` and ``after`` are review States (``.decisions``, ``.edges``).
+
+    ``coverage`` (filled in) gets, for each decision accepted in this change, the other accepted decisions covering its scope or
+    topic; that listing does not depend on the candidate check, so it is also made when the check is off.
+    """
     checker = CHECKERS.get(getattr(policy, "candidate_check", "heuristic"))
-    if checker is None or checker is _off_checker:
-        return []
-    triage = bool(getattr(policy, "required_triage", False))
     to_check = [item for item in after.decisions.values()
                 if item.status in overlap.LIVE_STATUSES
                 and (item.id not in before.decisions
                      or (item.status == "accepted" and before.decisions[item.id].status != "accepted"))]
-    if not to_check:
+    if checker is None or checker is _off_checker or not to_check:
+        if coverage is not None and to_check:
+            coverage.update(covering_accepted([i for i in to_check if i.status == "accepted"],
+                                              [i for i in after.decisions.values() if i.status == "accepted"]))
         return []
+    triage = bool(getattr(policy, "required_triage", False))
     accepted = [item for item in after.decisions.values() if item.status == "accepted"]
     events = list(getattr(after, "events", None) or [])
     hashes = getattr(after, "edge_hashes", None)
     latest = _latest_edge_events(events)
     linked = {_pair_of(edge) for edge in after.edges.values()
               if _resolves(edge, after.decisions, events, hashes, latest)}
-    found = checker(to_check, accepted, linked)
+    if checker is heuristic_checker:
+        found = checker(to_check, accepted, linked, coverage)
+    else:
+        found = checker(to_check, accepted, linked)
+        if coverage is not None:
+            coverage.update(covering_accepted([i for i in to_check if i.status == "accepted"], accepted))
     if triage:
         found = [_as_triage(item) for item in found]
     if checker is heuristic_checker:
-        found += superseded_findings(to_check, list(after.decisions.values()), linked)
+        found += retired_findings(to_check, list(after.decisions.values()), linked)
     return found
 
 
@@ -556,24 +570,152 @@ def _as_triage(item: CandidateFinding) -> CandidateFinding:
         item.decision_ids)
 
 
-def superseded_findings(to_check: list[Decision], everything: list[Decision],
-                        linked: set[frozenset[str]]) -> list[CandidateFinding]:
-    """New decisions whose title repeats a SUPERSEDED decision: someone already replaced that choice."""
+RETIRED_STATUSES = ("rejected", "superseded", "deprecated")
+REVIVE_MIN_SHARED = 2          # strong title words a paraphrase must share with the retired decision
+REVIVE_PER_DECISION = 3
+_RETIRED_POSTINGS_MAX = 60
+
+
+_LEADING_NEGATIONS = frozenset(contradiction.NEGATIONS) | {"stop", "ban", "forbid", "disable"}
+
+
+def _negated_title(title: str) -> bool:
+    """The title opens with a negation ("Do not allow ...", "Never ..."); a "without" later on is a qualifier."""
+    return bool(set(contradiction._tokens(contradiction._normalise(title))[:3]) & _LEADING_NEGATIONS)
+
+
+def is_revival(new: Decision, earlier: Decision, shared: int | None = None) -> bool:
+    """Does ``new`` bring back the retired decision ``earlier``: its title again, or the same topic in other words (an overlapping
+    scope, at least two strong title words in common, the same stance, and nothing that contradicts it)."""
+    if new.id == earlier.id:
+        return False
+    tokens, theirs = _title_set(new.title), _title_set(earlier.title)
+    if _negated_title(new.title) != _negated_title(earlier.title):
+        return False                # a proposal that says the opposite of a retired one agrees with the retirement
+    if overlap.jaccard(tokens, theirs) >= overlap.NEAR_DUPLICATE_THRESHOLD or (tokens and tokens == theirs):
+        return True
+    mine, other = _strong_title_words(new.title), _strong_title_words(earlier.title)
+    common = len(mine & other) if shared is None else shared
+    smaller = min(len(mine), len(other)) or 1
+    if common < REVIVE_MIN_SHARED or (common / smaller < 0.5 and common < 3):
+        return False
+    if not (overlap.scope_less(new) or overlap.scope_less(earlier)
+            or overlap.scopes_overlap(new.scope.paths, new.scope.components, earlier.scope.paths, earlier.scope.components)):
+        return False
+    return all(overlap.is_repeat_reason(reason) for reason in contradiction.contradiction_reasons(new, earlier))     # not a contradiction
+
+
+def retired_findings(to_check: list[Decision], everything: list[Decision],
+                     linked: set[frozenset[str]]) -> list[CandidateFinding]:
+    """New decisions that revive a RETIRED one (rejected, superseded, deprecated): its title again, or the same topic in
+    other words in an overlapping scope. The retired decision is looked up through its strong title words, so the cost
+    does not grow with the number of retired decisions."""
+    old = [item for item in everything if item.status in RETIRED_STATUSES]
+    if not old:
+        return []
+    postings: dict[str, list[Decision]] = {}
+    for item in old:
+        for word in _strong_title_words(item.title):
+            postings.setdefault(word, []).append(item)
     findings = []
-    old = [item for item in everything if item.status == "superseded"]
     for new in sorted(to_check, key=lambda item: (item.created_at, item.id)):
-        tokens = contradiction.title_stems(new.title)
-        for earlier in old:
-            if earlier.id == new.id or frozenset((new.id, earlier.id)) in linked:
+        mine = _strong_title_words(new.title)
+        tokens = _title_set(new.title)
+        counts: dict[str, int] = {}
+        found: dict[str, Decision] = {}
+        for word in mine:
+            posting = postings.get(word, ())
+            if len(posting) > _RETIRED_POSTINGS_MAX:
                 continue
-            score = overlap.jaccard(tokens, contradiction.title_stems(earlier.title))
-            if score >= overlap.NEAR_DUPLICATE_THRESHOLD or (tokens and tokens == contradiction.title_stems(earlier.title)):
-                findings.append(CandidateFinding(
-                    SUPERSEDED_CODE, "warning",
-                    f"'{new.title}' repeats superseded decision '{earlier.title}' ({earlier.short_id}). That choice "
-                    "was already replaced; check `decigraph show` for why before bringing it back, or link them.",
-                    (new.id, earlier.id)))
+            for item in posting:
+                counts[item.id] = counts.get(item.id, 0) + 1
+                found[item.id] = item
+        for item in old:        # an exact or near-identical title needs no shared strong word (every word may be generic)
+            if item.id not in found and len(old) <= _RETIRED_POSTINGS_MAX and tokens and tokens == _title_set(item.title):
+                counts[item.id], found[item.id] = REVIVE_MIN_SHARED, item
+        made = 0
+        for identifier in sorted(counts, key=lambda i: (-counts[i], i)):
+            earlier = found[identifier]
+            if earlier.id == new.id or frozenset((new.id, earlier.id)) in linked or made >= REVIVE_PER_DECISION:
+                continue
+            if not is_revival(new, earlier, counts[identifier]):
+                continue
+            how = {"rejected": "was rejected", "superseded": "was superseded", "deprecated": "was deprecated"}[earlier.status]
+            findings.append(CandidateFinding(
+                REVIVES_CODE, "warning",
+                f"'{new.title}' revives a retired decision: '{earlier.title}' ({earlier.short_id}) {how}. "
+                f"Read why (`decigraph show {earlier.short_id}`) before bringing the choice back; if the situation changed, say so "
+                f"in the new decision and link it (`decigraph link {new.short_id} related_to {earlier.short_id} -m \"why now\"`).",
+                (new.id, earlier.id)))
+            made += 1
     return findings
+
+
+# ---------------------------------------------------------------- "read these before signing" (AD1)
+# Contradiction detection is a word-level heuristic and misses most real wording (see contradiction.py). This does not depend on it:
+# for a decision being accepted it names the OTHER accepted decisions that cover the same path, component or topic, so a person reads them.
+COVER_CAP = 5            # lines per decision; the rest is a count
+COVER_SCAN = 300         # scope candidates examined per decision (a repository-wide scope matches everything)
+
+
+@dataclass(frozen=True)
+class Covering:
+    decision: Decision
+    covered_by: tuple[tuple[Decision, str], ...]       # (accepted decision, why it is listed), at most COVER_CAP
+    total: int                                        # every accepted decision found, before the cap
+    complete: bool = True                             # False when the scan stopped early (total is then "at least")
+
+
+def _cover_entry(new: Decision, scope_hits, topics: "_TopicIndex | None", cap: int, complete: bool = True) -> Covering:
+    mine = _strong_title_words(new.title)
+    rows: dict[str, list] = {}
+    for found in scope_hits:
+        other = found.decision
+        if other.id == new.id or other.status != "accepted":
+            continue
+        nested = overlap.nested_only(new.scope.paths, new.scope.components, other.scope.paths, other.scope.components)
+        shared = len(mine & _strong_title_words(other.title))
+        rows[other.id] = [other, f"same scope ({found.reason})", shared, nested]
+    if topics is not None:
+        for other, words, _count in topics.neighbours(new, set(rows), min_shared=1 if overlap.scope_less(new) else CROSS_PATH_MIN_SHARED, limit=cap * 4):
+            if other.id != new.id and other.status == "accepted":
+                rows[other.id] = [other, "same topic (" + ", ".join(words[:3]) + ")", len(words), False]
+    ranked = sorted(rows.values(), key=lambda row: (-row[2], row[3], not row[1].startswith("same scope"), row[0].short_id))
+    return Covering(new, tuple((row[0], row[1]) for row in ranked[:cap]), len(ranked), complete)
+
+
+def covering_accepted(targets: list[Decision], accepted: list[Decision], cap: int = COVER_CAP) -> dict[str, Covering]:
+    """For each target the other accepted decisions that cover its path, component or topic (one pass over an index)."""
+    pool = overlap.OverlapIndex(accepted)
+    topics = _TopicIndex([item for item in accepted if item.status == "accepted"])
+    result: dict[str, Covering] = {}
+    for new in targets:
+        _, near = pool.pool(new.scope.paths, new.scope.components, (), 1.0)
+        hits, complete = [], True
+        for identifier in sorted(near):
+            other = pool.items[identifier]
+            if other.id == new.id or other.status != "accepted":
+                continue
+            if len(hits) >= COVER_SCAN:
+                complete = False
+                break
+            reason = overlap.scopes_overlap(new.scope.paths, new.scope.components, other.scope.paths, other.scope.components)
+            if reason:
+                hits.append(overlap.Overlap(other, reason))
+        result[new.id] = _cover_entry(new, hits, topics, cap, complete)
+    return result
+
+
+def cover_lines(entry: Covering, indent: str = "  ") -> list[str]:
+    lines = [f"{indent}{other.short_id}  {other.title}  ({why})" for other, why in entry.covered_by]
+    if entry.total > len(entry.covered_by):
+        more = entry.total - len(entry.covered_by)
+        lines.append(f"{indent}... and {more}{'' if entry.complete else '+'} more (`decigraph why <path>` lists them all)")
+    return lines
+
+
+def cover_json(entry: Covering) -> list[dict]:
+    return [{"id": other.id, "short_id": other.short_id, "title": other.title, "why": why} for other, why in entry.covered_by]
 
 
 def _pair_of(edge) -> frozenset[str]:

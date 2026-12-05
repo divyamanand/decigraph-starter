@@ -83,6 +83,16 @@ How the lexicon works
   opposite polarity. Measured in tests/test_contradiction_h58.py: tuned-on 86 of 99 (unmodified detector 29), never-tuned 11 of 37
   (unmodified 9): the lexicon covers what it names and little else.
 
+* AD1 (round 8): the classes the last review found missed, as folds in ``_PHRASES`` and entries in ``CATEGORIES``/``ANTONYMS``: technology swaps
+  (thiserror/anyhow, env_logger/tracing, SwiftUI/UIKit, Compose/XML views, DX12/Vulkan/Metal, AES/3DES, generics/trait objects), skipping or
+  disabling a safeguard ("skip encryption", "disable MFA", "password only", "retries set to zero") is a negation of that safeguard, "unlimited" and
+  "forever" are very large numbers, opt-in vs on by default, stored on the device vs on the server, encryption at rest vs in transit only, views vs
+  tables, SCD type 1 vs 2 (history vs overwrite), "roll back" vs "fix forward". An "opposite choices" reason names the words that put each side where
+  it is, so a wrong reason ("unsafe blocks" read as blocking) shows. Written first (tests/fixtures/contradiction_h65_heldout.json, 46 contradicting and 40
+  consistent pairs, never tuned on): 32 of 46 before, 35 of 46 after, 1 of 40 consistent flagged before and after. The reproductions
+  (tests/fixtures/contradiction_h65_tuning.json): 21 of 45 before, 45 of 45 after. The held-out gain is small: the lexicon fixes the classes it names.
+  The control that does not depend on any of this is a person reading the accepted decisions that cover the same scope (candidates.covering_accepted).
+
 What is still missed
 --------------------
 * Contradictions with no shared vocabulary or lexicon entry ("never log personal data" vs "log full
@@ -187,7 +197,9 @@ _PHRASES: tuple[tuple[re.Pattern, str], ...] = tuple((re.compile(p), r) for p, r
     (r"\bsagas?\b|\bcompensat\w+ (?:transactions?|actions?|steps?)\b|\bcompensates? failures?\b", " saga "),
     (r"\btwo[- ]phase commit\b|\b2pc\b|\bdistributed transactions?\b|\bxa transactions?\b", " twophasecommit "),
     (r"\bweb[- ]?views?\b|\bhybrid (?:app|shell)\b|\bhosted (?:web )?pages?\b|\bin[- ]app browser\b", " webview "),
-    (r"\bnatively\b|\bnative (?:ui|screens?|views?|code|apps?|swift|kotlin)\b|\bnative swift\b|\bswift or kotlin\b|\bswiftui\b|\bjetpack compose\b", " nativemobile "),
+    (r"\bnatively\b|\bnative (?:ui|screens?|views?|code|apps?|swift|kotlin)\b|\bnative swift\b|\bswift or kotlin\b", " nativemobile "),
+    (r"\bswiftui\b", " nativemobile swiftui "),
+    (r"\bjetpack compose\b", " nativemobile jetpackcompose "),
     (r"\bkey ?chain\b|\bkey ?store\b|\bencrypted (?:preferences|storage|store)\b|\bsecure enclave\b", " keystorage "),
     (r"\bshared ?preferences\b|\buser ?defaults\b|\basync ?storage\b|\bplain (?:preferences|prefs)\b|\bnsuserdefaults\b", " plainprefs "),
     (r"\b(?:no|never|not|without)\b[^.;!?\n]{0,40}\bbefore (?:the |a )?(?:user |customer )?(?:gives? |has |is |have )?(?:given |granted )?consent\w*|"
@@ -479,6 +491,60 @@ _PHRASES: tuple[tuple[re.Pattern, str], ...] = tuple((re.compile(p), r) for p, r
     (r"\b(?:inside|within|in|across|only in|stays? in) (?:the )?(?:eu|european union|europe)\b|\beu[- ](?:only|regions?|region)\b|\beu-[a-z]+-\d\b|"
      r"\b(?:frankfurt|ireland|gdpr)\b", " euregion "),
     (r"\bus-(?:east|west)-\d\b|\bvirginia\b|\boregon\b|\bohio\b|\bunited states\b|\bnorth america\b|\bin the (?:us|usa)\b", " usregion "),
+    # ---- AD1 (round 8): wording classes the review found missed. Each fold turns a paraphrase into a token a category or an antonym pair names.
+    # "skip / omit / bypass / turn off X" is "not X"; "disable X" is "not X" only for a safeguard (the enable/disable pair keeps its own word)
+    (r"\b(?:skip|skips|skipped|skipping|omit|omits|omitted|omitting|bypass|bypasses|bypassed|bypassing|forgo|forgoes|forgoing|"
+     r"disable|disables|disabled|disabling|drop|drops|dropped|dropping|remove|removes|removed|removing|"
+     r"(?:turn|turns|turned|turning|switch|switches|switched|switching) off)(?=\s+(?:the\s+|all\s+|any\s+|our\s+)?(?:\w+\s+){0,2}"
+     r"(?:securehttp|mfa|audit\w*|log\w*|scan\w*|sign\w*|validat\w*|backups?|checksums?|monitor\w*|alerts?|verif\w*|authenticat\w*|auth|"
+     r"rate[- ]limit\w*|csrf|captcha|tls|retries|retry)\b)", " not "),
+    # multi-factor and its absence
+    (r"\bpassword[- ]only\b|\bpasswords? (?:alone|only)\b|\bsingle[- ]factor\b|\bone[- ]factor\b|\bno (?:second|2nd|additional|extra) factor\b|"
+     r"\bwithout (?:a |any )?(?:second|2nd|extra) factor\b", " not mfa "),
+    (r"\bmfa\b|\b2fa\b|\btwo[- ]factor\b|\bmulti[- ]?factor\b|\b(?:second|2nd) factor\b", " mfa "),
+    # retries set to zero
+    (r"\bretr(?:y|ies) (?:are |is )?(?:set |limited |capped )?(?:to |at )?(?:zero|0)\b|\b(?:zero|0) retr(?:y|ies)\b|\bretr(?:y|ies) (?:are |is )?disabled\b|"
+     r"\b(?:max|maximum) retr(?:y|ies) (?:of |is |= ?)?(?:zero|0)\b", " noretry "),
+    # roll back / roll forward
+    (r"\broll(?:s|ed|ing)? ?back\b|\brollbacks?\b", " rollback "),
+    (r"\bfix(?:es|ed|ing)? forward\b|\broll(?:s|ed|ing)? forward\b|\bforward[- ]only\b", " norollback "),
+    (r"\bearnable\b|\bearned\b|\bearns?\b|\bearning\b", " earn "),
+    # SCD types and history vs overwrite
+    (r"\bscd[- ]?(?:type[- ]?)?(?:2|two|ii)\b|\btype[- ]?(?:2|two) (?:scd|slowly changing)\b|\bfull history\b|\bkeeps? (?:the )?(?:change )?history\b|"
+     r"\bhistory rows?\b|\bvalidity dates?\b|\beffective[- ]dat\w+\b|\bnew row (?:for|per|on|with) (?:each|every) change\b", " scdhistory "),
+    (r"\bscd[- ]?(?:type[- ]?)?(?:1|one|i)\b|\btype[- ]?(?:1|one) (?:scd|slowly changing)\b|\boverwrit\w+ (?:the |any )?(?:old|previous|existing|changed|"
+     r"prior|current)? ?(?:value|values|attributes?|rows?|records?|data)\b|\boverwrites?\b(?= changed)|\bno history\b|\bwithout history\b|\bloses? history\b",
+     " scdoverwrite "),
+    # views vs tables, rebuilt completely
+    (r"\bmateriali[sz]\w*(?: \w+){0,2} (?:as )?views?\b|\b(?:as|are|is) (?:plain |simple |lightweight )?views?\b|\bplain views?\b", " matview "),
+    (r"\bmateriali[sz]\w*(?: \w+){0,2} (?:as )?tables?\b|\b(?:as|are|is) (?:persisted |physical )?tables?\b|\bmateriali[sz]\w+\b", " mattable "),
+    (r"\b(?:rebuil[dt]|recomput\w+|reload\w*|reprocess\w*|recreat\w+)(?: \w+){0,4} (?:completely|entirely|fully|from scratch|in full)\b|"
+     r"\b(?:completely|entirely|fully) (?:rebuil[dt]|reloaded|recomputed)\b|\bfull (?:reload|rebuild)s?\b|\btruncate[- ]and[- ]reload\b", " fullrefresh "),
+    # opt-in vs on by default
+    (r"\b(?:on|enabled|enrolled|opted[- ]in|subscribed|ticked|checked|selected) by default\b|\bdefault[- ](?:on|enabled)\b|\bopt[- ]?out\b|"
+     r"\bautomatically (?:enrolled|subscribed|opted)\b|\bpre[- ]?(?:ticked|checked|selected)\b|\bturned on by default\b", " defaulton "),
+    # where state is stored
+    (r"\b(?:stor\w*|kept|keep|keeps|saved?|saves|persist\w*|held|hold|lives?|stay|stays)(?: \w+){0,2} (?:locally|on[- ]device|on the device|in the browser|"
+     r"on the phone|on the client|device[- ]only)\b|\b(?:local|device)[- ]only\b", " ondevice "),
+    (r"\b(?:stor\w*|kept|keep|keeps|saved?|saves|persist\w*|held|hold|lives?|sync\w*)(?: \w+){0,2} (?:on|to|in|with) (?:the |our )?(?:server|backend|cloud)\b|"
+     r"\bserver[- ]side\b|\bserver copy\b|\bbackend profile\b|\bsynced? (?:to|with) (?:the )?(?:server|backend|cloud)\b", " onserver "),
+    # encryption scope
+    (r"\bin[- ]transit only\b|\btransit only\b|\b(?:no|dropped?|drop|remove\w*|skip\w*|without|not)\s+(?:the\s+)?(?:at[- ]rest|disk|storage)\s+(?:securehttp|encryption)\b|"
+     r"\bat[- ]rest\s+(?:securehttp|encryption)\s+(?:is\s+|are\s+)?(?:dropped|removed|skipped|disabled)\b", " transitonly "),
+    (r"\bat[- ]rest\b", " atrest "),
+    # ciphers
+    (r"\b3des\b|\btriple[- ]des\b|\btdes\b|\bdes\b", " tripledes "),
+    (r"\baes[- ]?(?:\d+|gcm|cbc|ctr)?\b", " aes "),
+    # Rust and Apple/Android UI specifics
+    (r"\benv[_ -]logger\b", " envlogger "),
+    (r"\btrait objects?\b|\bdyn(?:amic)? dispatch\b|\bbox<dyn\b|\bdyn\b", " dyndispatch "),
+    (r"\bgenerics?\b|\bmonomorphi[sz]\w*|\bstatic dispatch\b", " staticdispatch "),
+    (r"\buikit\b|\bstoryboards?\b|\bview controllers?\b", " nativemobile uikit "),
+    (r"\bxml (?:layouts?|views?)\b|\bandroid views?\b|\bfragments?\b", " nativemobile androidviews "),
+    (r"\bcheck(?:s|ed|ing)?[- ]out\b", " checkout "),
+    (r"\b(prefer\w*|favou?r\w*)((?:\s+\w+){1,3}?)\s+over\b", r" \1\2 rather than"),
+    (r"\b(securehttp|mfa|audit\w*|logging|scan\w*|validation|backups?|verification|authentication|monitoring)\s+(?:is|are)\s+(?:removed|dropped|disabled|skipped|turned off|switched off)\b", r" not \1 "),
+    (r"\b(unsafe|code|catch|try|finally|critical|config|yaml|json|markdown|text|build) blocks?\b", r" \1 section "),
 ))
 
 
@@ -671,10 +737,24 @@ _CATEGORY_DATA: dict[str, tuple[str, str]] = {
     "distributed transaction approach": ("saga twophasecommit", ""),
     "imbalance handling": ("classweights resampling", "imbalance imbalanced minority class"),
     "data region": ("euregion usregion", "data customer customers warehouse events stored processed processing host hosted hosting residency storage"),
+    # AD1 (round 8)
+    "Rust error crate": ("thiserror anyhow eyre snafu", ""),
+    "Rust logging crate": ("envlogger tracing slog log4rs", ""),
+    "Apple UI framework": ("swiftui uikit appkit", ""),
+    "Android UI toolkit": ("jetpackcompose androidviews", ""),
+    "symmetric cipher": ("aes tripledes rc4 blowfish chacha20", ""),
+    "graphics API": ("dx12 vulkan metal opengl directx", ""),
+    "build tool": ("gradle bazel maven buck pants", "build builds"),
+    "configuration management": ("ansible chef puppet saltstack", ""),
+    "database access crate": ("sqlx diesel seaorm", ""),
+    "dimension history": ("scdhistory scdoverwrite", ""),
+    "model materialization": ("matview mattable", ""),
 }
 # Categories whose members themselves name the topic: two different picks conflict without a shared word.
 IMPLICIT_TOPIC = frozenset({"deep link mechanism", "rounding mode", "distributed transaction approach", "styling approach", "rendering strategy", "branching model", "delivery semantics",
-                            "password hashing", "table format", "TLS library", "C library", "async runtime",
+                            "password hashing", "table format", "TLS library", "C library", "async runtime", "Rust error crate", "Rust logging crate",
+                            "Apple UI framework", "Android UI toolkit", "symmetric cipher", "graphics API", "configuration management",
+                            "database access crate",
                             "hyperparameter tuner", "documentation site generator", "validation split",
                             "training data join", "merge strategy"})
 # Categories whose members are common words or whose topic is the thing scheduled: two decisions must share at least
@@ -735,7 +815,7 @@ _ANTONYM_DATA: tuple[tuple, ...] = (
     ("asynchronous vs synchronous", "async asynchronous asynchronously await nonblocking", "sync synchronous synchronously blocking"),
     ("enable vs disable", "enable activate true", "disable deactivate off false"),
     ("add vs remove", "add", "remove delete"),
-    ("allow vs forbid", "allow permit", "forbid ban prohibit disallow deny block refuse"),
+    ("allow vs forbid", "allow permit", "forbid forbidden ban banned prohibit prohibited disallow disallowed deny denied block blocked refuse refused"),
     ("keep vs replace", "keep retain preserve stay maintain", "replace migrate switch abandon deprecate"),
     ("automatic vs manual", "automatic automatically auto automate automated", "manual"),
     ("monolith vs microservices", "monolith monolithic", "microservice microservices", (), True),
@@ -820,6 +900,14 @@ _ANTONYM_DATA: tuple[tuple, ...] = (
     ("backward-compatible vs unrestricted schemas", "backward backwards compatible", "unrestricted",
      {"schema", "event", "api", "contract", "message"}),
     ("changes in the same release vs a later one", "together", "later", {"migration", "migrate", "destructive", "ship", "drop", "column"}),
+    # AD1 (round 8)
+    ("static vs dynamic dispatch", "staticdispatch", "dyndispatch", (), True),
+    ("rollback vs fix forward", "rollback", "norollback", (), True),
+    ("opt-in vs on by default", "optin", "defaulton", (), True),
+    ("stored on the device vs on the server", "ondevice", "onserver", (), True),
+    ("encryption at rest vs in transit only", "atrest", "transitonly", (), True),
+    ("encrypted vs plaintext", "securehttp", "plaintext unencrypted", {"column", "data", "field", "backup", "token", "store", "stored"}),
+    ("history kept vs overwritten", "scdhistory", "scdoverwrite", (), True),
 )
 ANTONYMS: tuple[tuple[str, frozenset[str], frozenset[str], frozenset[str], bool], ...] = tuple(
     (item[0], frozenset(_stem(w) for w in item[1].split()), frozenset(_stem(w) for w in item[2].split()),
@@ -898,8 +986,9 @@ class Segment:
 
 _LEXICON_STEMS = frozenset(w for _, l, r, _, _ in ANTONYMS for w in l | r)
 # H49: words that say WHICH part a decision governs; two decisions naming different ones do not disagree on a choice
-_LEVELS = frozenset(_stem(w) for w in "s2s web unittests integration e2e smoke contract frontend backend mobile ios android staff employee "
+_LEVELS = frozenset(_stem(w) for w in "binary binaries library libraries windows macos linux apple s2s web unittests integration e2e smoke contract frontend backend mobile ios android staff employee "
                     "employees customer customers vendor vendors marketing".split())
+_PLATFORMS = frozenset(_stem(w) for w in "ios android windows macos linux apple web".split())     # AD1: Metal on Apple, Vulkan on Android
 # Pairs about how something is STORED: a sentence about showing it ("reports render money as decimal dollars") is not a side.
 _STORAGE_PAIRS = frozenset({"decimal vs integer cents", "UTC vs local time", "floating point vs integer cents"})
 _PRESENTATION = frozenset(_stem(w) for w in "display displays displayed render renders rendered show shows shown format "
@@ -1020,7 +1109,7 @@ def _entities(first: set[str], second: set[str], exclude: set[str]) -> list[str]
 
 # General verbs: two sentences take opposite sides only when the SAME sentence pair shares an object ("Allow Word documents" /
 # "FAQ pages are not allowed" do not: different objects that happen to share a word elsewhere in the two texts).
-SENTENCE_LEVEL = frozenset({"before vs after", "add vs remove", "allow vs forbid", "include vs exclude", "keep vs replace", "required vs optional",
+SENTENCE_LEVEL = frozenset({"history kept vs overwritten", "stored on the device vs on the server", "encrypted vs plaintext", "opt-in vs on by default", "before vs after", "add vs remove", "allow vs forbid", "include vs exclude", "keep vs replace", "required vs optional",
                             "blocking vs non-blocking"})
 OBJECT_CHECKED = frozenset({"retry vs never retry"})
 # which requests a rule is about: "do not retry non-idempotent requests" / "retry idempotent GET requests" do not disagree
@@ -1086,7 +1175,8 @@ for _names, _kind, _factor in (
         ("row rows", "count:row", 1.0), ("line lines", "count:line", 1.0), ("request requests", "count:request", 1.0),
         ("connection connections", "count:connection", 1.0), ("character characters char chars", "count:char", 1.0),
         ("reviewer reviewers approval approvals approver approvers review reviews", "count:review", 1.0),
-        ("trial trials", "count:trial", 1.0)):
+        ("trial trials", "count:trial", 1.0), ("project projects", "count:project", 1.0), ("workspace workspaces", "count:workspace", 1.0),
+        ("seat seats", "count:seat", 1.0), ("device devices", "count:device", 1.0), ("member members", "count:member", 1.0)):
     for _unit in _names.split():
         _UNITS[_unit] = (_kind, _factor)
 _QUANTITY = re.compile(r"(?<![\w.])(\d[\d,]*(?:p\d+)?|" + "|".join(sorted(_NUMBER_WORDS, key=len, reverse=True))
@@ -1107,12 +1197,20 @@ _VERSIONED = ("python java node nodejs ruby php go golang rust kotlin scala type
 _VERSION = re.compile(r"(?<![\w.])(" + "|".join(_VERSIONED.split()) + r")\s+v?(\d+(?:p\d+)*)(?![\w])")
 
 
+# AD1: "unlimited projects" and "retain events forever" are very large numbers, so "3 projects" / "13 months" can disagree with them
+_INFINITE = re.compile(r"\bunlimited\b|\bforever\b|\bindefinitely\b|\bnever (?:expires?|expired|deleted|purged|removed)\b|\bno expiry\b")
+
+
+def _infinite(match: "re.Match") -> str:
+    return " 1000000000 " if match.group(0) == "unlimited" else " 1000000000 years "
+
+
 @lru_cache(maxsize=16384)
 def _quantities(text: str) -> tuple[tuple[str, float, frozenset[str], str, str, frozenset[str]], ...]:
     """(kind, value in base units, subject stems near the number, "lower"/"upper"/"", "interval"/"", the sentence's
     content stems) for each quantity."""
     found = []
-    for sentence in _SENTENCE.split(_normalise(text, schedule=False)):
+    for sentence in _SENTENCE.split(_INFINITE.sub(_infinite, _normalise(text, schedule=False))):
         for match in _QUANTITY.finditer(sentence):
             raw, unit = match.group(1), match.group(2)
             number = float(_NUMBER_WORDS[raw]) if raw in _NUMBER_WORDS else float(raw.replace(",", "").replace("p", "."))
@@ -1212,7 +1310,7 @@ _UNIT_STEMS = (frozenset(_stem(w) for w in set(_UNITS) | set(_NUMBER_WORDS)) | f
 
 
 # H49: "downsampled metrics for 13 months" and "metrics for 15 days at full resolution" are different tiers, not one value
-_TIERS = frozenset(_stem(w) for w in "downsampled downsample rollup rollups archive archived archival cold hot tier tiered aggregate "
+_TIERS = frozenset(_stem(w) for w in "free paid team enterprise starter pro premium basic downsampled downsample rollup rollups archive archived archival cold hot tier tiered aggregate "
                    "aggregated compacted summary summaries".split())
 
 
@@ -1443,7 +1541,8 @@ def contradiction_reasons(new, other, *, categories: bool = True) -> list[str]:
     # H49: decisions that govern different parts ("frontend" / "backend", "unit" / "integration", "staff" / "customer")
     # or different things named in the title do not disagree on a choice or a number
     levels_a, levels_b = _levels(claim_text(new)), _levels(claim_text(other))
-    apart = bool(levels_a and levels_b and not levels_a & levels_b)
+    apart = bool(levels_a and levels_b and not levels_a & levels_b) \
+        or bool(levels_a & _PLATFORMS and levels_b & _PLATFORMS and not levels_a & levels_b & _PLATFORMS)
     object_a, object_b = _title_objects(new.title), _title_objects(other.title)
     titles_apart = False
 
@@ -1478,7 +1577,12 @@ def contradiction_reasons(new, other, *, categories: bool = True) -> list[str]:
                 if not entities:
                     continue
             if entities or must_share or implicit:      # a pair that names its own subject needs no shared entity word
-                reasons.append(f"opposite choices ({name})" + (f" about {', '.join(entities[:3])}" if entities else ""))
+                # AD1: say which words put each decision on its side, so a wrong reason ("blocks" is a noun here) is visible
+                side_a, side_b = (_left, _right) if "left" in a else (_right, _left)
+                words_a = sorted({w for g in taking_a for w in g.words if _stem(w) in side_a})[:3]
+                words_b = sorted({w for g in taking_b for w in g.words if _stem(w) in side_b})[:3]
+                because = f": '{', '.join(words_a)}' vs '{', '.join(words_b)}'" if words_a and words_b else ""
+                reasons.append(f"opposite choices ({name}{because})" + (f" about {', '.join(entities[:3])}" if entities else ""))
 
     # technology categories
     if categories and not apart:

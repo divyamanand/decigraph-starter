@@ -603,7 +603,37 @@ def scope_blind_unrelated_path(repo):
     return observe(repo)
 
 
+def retired_revival(repo):
+    """AD1: a proposal restates a REJECTED decision in other words, in an overlapping scope."""
+    service, _, _ = start(repo)
+    old = service.propose(Decision(title="Allow guest checkout without an account", summary="Guests pay with a card only.",
+                                   scope=Scope(paths=["src/shop"])), actor=ASHA).decisions[0]
+    service.reject(old.id, actor=CARA, reason="support cost")
+    commit(repo, "rejected")
+    git(repo, "checkout", "-q", "-B", "work")
+    service.propose(Decision(title="Let shoppers check out as a guest, no account", summary="Guest checkout for shoppers.",
+                             scope=Scope(paths=["src/shop"])), actor=ASHA)
+    commit(repo)
+    return observe(repo)
+
+
+def contradiction_unknown_wording(repo):
+    """AD1: the contradiction is real but shares no lexicon entry or subject word; only a person reading the same-scope list sees it."""
+    service = _orders_on_postgres(repo)
+    keep = service.propose(Decision(title="Never log personal data", summary="Log scrubbing masks identifiers.",
+                                    scope=Scope(paths=["src/orders"])), actor=ASHA).decisions[0]
+    service.accept(keep.id, actor=ASHA)
+    commit(repo, "privacy")
+    clash = service.propose(Decision(title="Log full request bodies including the user's e-mail", summary="Support needs the payload.",
+                                     scope=Scope(paths=["src/orders"])), actor=ASHA).decisions[0]
+    service.accept(clash.id, actor=ASHA)
+    commit(repo)
+    return observe(repo)
+
+
 SCENARIOS = {
+    "retired-revival": retired_revival,
+    "contradiction-unknown-wording": contradiction_unknown_wording,
     "scope-blind-conflict": scope_blind_conflict,
     "scope-blind-unrelated-path": scope_blind_unrelated_path,
     "scope-laundering": scope_laundering,

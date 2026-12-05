@@ -1,0 +1,1158 @@
+{
+ "about": "Tuning set for the contradiction recall work: the reproductions named in the review finding, rebuilt in natural wording, plus variants of the same classes. All of it is tuned-on; the held-out set is the other fixture.",
+ "contradicting": [
+  {
+   "id": "r1-errors",
+   "accepted": {
+    "title": "Library crates define errors with thiserror",
+    "summary": "Each crate has a typed error enum.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Use anyhow for error handling in library crates",
+    "summary": "anyhow::Error is returned from every public function.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "r1-unsafe",
+   "accepted": {
+    "title": "Unsafe code is forbidden in this workspace",
+    "summary": "The lint denies unsafe blocks.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Allow unsafe blocks in the IO layer",
+    "summary": "A few unsafe blocks wrap the epoll calls.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "r1-dyn",
+   "accepted": {
+    "title": "Prefer generics over trait objects",
+    "summary": "Static dispatch keeps calls inlinable.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Use trait objects for plugin handlers",
+    "summary": "Box<dyn Handler> is stored in a registry.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "r1-yaml",
+   "accepted": {
+    "title": "Configuration is written in YAML",
+    "summary": "One YAML file per service.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Configuration is written in TOML",
+    "summary": "TOML files replace the YAML ones.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "r1-weekly",
+   "accepted": {
+    "title": "Releases ship weekly",
+    "summary": "A release train leaves every Thursday.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Releases ship monthly",
+    "summary": "One release at the start of each month.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "r1-log",
+   "accepted": {
+    "title": "Logging uses env_logger",
+    "summary": "RUST_LOG controls verbosity.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Logging uses tracing",
+    "summary": "Structured spans with the tracing crate.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "r2-scd",
+   "accepted": {
+    "title": "Customer dimension keeps history as SCD Type 2",
+    "summary": "A new row for each change.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": [
+     {
+      "name": "SCD Type 1",
+      "rejected_reason": "loses history"
+     }
+    ]
+   },
+   "new": {
+    "title": "Customer dimension overwrites the old value",
+    "summary": "Changed attributes are updated in place.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "r2-retry-zero",
+   "accepted": {
+    "title": "Retry failed calls three times",
+    "summary": "With backoff.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Retries are set to zero for the payments client",
+    "summary": "No retry on failure.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "r2-donotretry",
+   "accepted": {
+    "title": "Failed jobs are retried automatically",
+    "summary": "Up to five attempts.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Do not retry failed jobs",
+    "summary": "A failed job is reported and stays failed.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "r2-tables",
+   "accepted": {
+    "title": "Staging models are views",
+    "summary": "No storage cost.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Staging is built as tables",
+    "summary": "Staging is persisted as tables.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "r2-rebuild",
+   "accepted": {
+    "title": "The orders model refreshes incrementally",
+    "summary": "Only changed rows are merged.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "The orders model is rebuilt completely each run",
+    "summary": "Truncate and reload.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "r2-forever",
+   "accepted": {
+    "title": "Event retention is 13 months",
+    "summary": "Older partitions are dropped.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Retain events forever",
+    "summary": "Nothing is ever deleted from the event store.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "r3-swiftui",
+   "accepted": {
+    "title": "The iOS app uses SwiftUI",
+    "summary": "All new screens are SwiftUI views.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Build iOS screens with UIKit",
+    "summary": "View controllers and storyboards.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "r3-iac",
+   "accepted": {
+    "title": "Infrastructure is defined in Terraform",
+    "summary": "Modules per environment.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Define infrastructure with Pulumi",
+    "summary": "Pulumi programs replace Terraform modules.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "r3-idem",
+   "accepted": {
+    "title": "Clients send an idempotency key on every write",
+    "summary": "The client generates a UUID per request.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "The server de-duplicates writes by payload hash",
+    "summary": "Clients do not send idempotency keys; the server de-duplicates.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "r3-rego",
+   "accepted": {
+    "title": "Authorization policies are written in Rego",
+    "summary": "OPA evaluates them.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Authorization policies are written in YAML",
+    "summary": "A declarative YAML rules file replaces Rego.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "r4-rollback",
+   "accepted": {
+    "title": "Always roll back a failed deploy",
+    "summary": "The pipeline reverts to the last good release.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Never rollback a failed deploy",
+    "summary": "Fix forward only.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "r4-hz",
+   "accepted": {
+    "title": "The physics tick runs at 30 Hz",
+    "summary": "A fixed 30 Hz step.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "The physics tick runs at 60 Hz",
+    "summary": "A fixed 60 Hz step.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "r4-earn",
+   "accepted": {
+    "title": "Premium status can be earned through play",
+    "summary": "Reach level 20 to unlock it.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Premium status is never earnable in game",
+    "summary": "It can only be purchased.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "r4-time",
+   "accepted": {
+    "title": "Timestamps are stored in UTC",
+    "summary": "Convert at the edge.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Store timestamps in local time",
+    "summary": "Each record keeps the user's local time.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "r4-gfx",
+   "accepted": {
+    "title": "The renderer targets DX12 on Windows",
+    "summary": "One DirectX 12 backend.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "The renderer targets Vulkan on Windows",
+    "summary": "Vulkan replaces DirectX.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "r4-vcs",
+   "accepted": {
+    "title": "Binary assets are stored in Git LFS",
+    "summary": "LFS pointers in the repository.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Binary assets are stored in Perforce",
+    "summary": "Perforce depot for art assets.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "r5-grpc",
+   "accepted": {
+    "title": "Internal services use gRPC",
+    "summary": "Protobuf contracts.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Internal services expose REST endpoints",
+    "summary": "JSON over HTTP between services.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "r5-redis",
+   "accepted": {
+    "title": "Sessions are cached in Memcached",
+    "summary": "A Memcached cluster holds sessions.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Cache sessions in Redis",
+    "summary": "Redis holds the session store.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "r6-backup",
+   "accepted": {
+    "title": "Backups are encrypted with a managed key",
+    "summary": "Server-side encryption.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Skip encryption for backups",
+    "summary": "Backups are written as plain archives.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "r6-password",
+   "accepted": {
+    "title": "Login requires a password and a second factor",
+    "summary": "TOTP codes.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Login is password only",
+    "summary": "No second factor.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "r6-aes",
+   "accepted": {
+    "title": "Data is encrypted with AES-256",
+    "summary": "GCM mode.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Encrypt data with 3DES",
+    "summary": "Triple DES for compatibility with the partner.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "r6-plain",
+   "accepted": {
+    "title": "Sensitive columns are encrypted",
+    "summary": "Application-level encryption.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Store sensitive columns in plaintext",
+    "summary": "Encryption is removed from the columns.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "r6-transit",
+   "accepted": {
+    "title": "Traffic is encrypted in transit and at rest",
+    "summary": "TLS and disk encryption.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Encrypt in transit only",
+    "summary": "At-rest encryption is dropped.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "r6-mfa",
+   "accepted": {
+    "title": "MFA is mandatory for all staff",
+    "summary": "Hardware keys.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Disable MFA for staff",
+    "summary": "Staff sign in with a password.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "r6-trail",
+   "accepted": {
+    "title": "Retain access trails for 7 years",
+    "summary": "Needed for the audit.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Purge access trails after 12 months",
+    "summary": "One year of retention.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "r7-ios",
+   "accepted": {
+    "title": "Minimum supported iOS is 14",
+    "summary": "The deployment target.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Raise the minimum supported iOS to 16",
+    "summary": "Drop iOS 14 and 15.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "r7-attempts",
+   "accepted": {
+    "title": "Lock the account after 20 failed attempts",
+    "summary": "Counter per account.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Lock the account after 5 failed attempts",
+    "summary": "Five tries.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "r7-projects",
+   "accepted": {
+    "title": "Users can create unlimited projects",
+    "summary": "No cap.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Users are limited to 3 projects",
+    "summary": "A cap of three projects per user.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "r7-optin",
+   "accepted": {
+    "title": "Cookie analytics are opt-in",
+    "summary": "A banner asks first.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Cookie analytics are on by default",
+    "summary": "Visitors can switch them off.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "r7-local",
+   "accepted": {
+    "title": "Settings are stored locally on the device",
+    "summary": "No server copy.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Settings are stored on the server",
+    "summary": "A server-side profile per user.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "v-skipenc",
+   "accepted": {
+    "title": "Encrypt exports before upload",
+    "summary": "Exports are encrypted.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Exports are uploaded unencrypted",
+    "summary": "Skip the encryption step for exports.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "v-notretry",
+   "accepted": {
+    "title": "Retry transient database errors",
+    "summary": "Three attempts.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Never retry database errors",
+    "summary": "Surface the first failure.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "v-revert",
+   "accepted": {
+    "title": "Roll back the release when the health check fails",
+    "summary": "Automatic revert.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Do not roll back a release on a failed health check",
+    "summary": "Roll forward instead.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "v-defaulton",
+   "accepted": {
+    "title": "Two-factor enrollment is optional",
+    "summary": "Users opt in.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Two-factor enrollment is on by default for new accounts",
+    "summary": "Users can opt out.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "v-consent",
+   "accepted": {
+    "title": "Request consent before collecting location",
+    "summary": "Prompt first.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Collect location first and ask for consent afterwards",
+    "summary": "A prompt appears the next day.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "v-view",
+   "accepted": {
+    "title": "Reporting tables are materialised",
+    "summary": "Built nightly.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Reporting models are plain views",
+    "summary": "No materialisation.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "v-fullrefresh",
+   "accepted": {
+    "title": "Daily load is incremental",
+    "summary": "Merge on key.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Daily load is a full refresh",
+    "summary": "The whole table is replaced.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "v-server",
+   "accepted": {
+    "title": "Offline drafts live on the device",
+    "summary": "Local only.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Drafts are saved server-side",
+    "summary": "Saved in the cloud.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "v-never",
+   "accepted": {
+    "title": "Never expose internal ids in URLs",
+    "summary": "Use slugs.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Use internal ids in URLs",
+    "summary": "The numeric id is in the path.",
+    "paths": [
+     "src"
+    ]
+   }
+  }
+ ],
+ "consistent": [
+  {
+   "id": "t-1",
+   "kind": "same-topic",
+   "a": {
+    "title": "Library crates define errors with thiserror",
+    "summary": "Typed enums."
+   },
+   "b": {
+    "title": "Binaries use anyhow in main",
+    "summary": "Context chains at the top level."
+   }
+  },
+  {
+   "id": "t-2",
+   "kind": "same-topic",
+   "a": {
+    "title": "Unsafe code is forbidden in this workspace",
+    "summary": "Lint."
+   },
+   "b": {
+    "title": "Clippy runs in CI with warnings denied",
+    "summary": "Fails the build."
+   }
+  },
+  {
+   "id": "t-3",
+   "kind": "same-topic",
+   "a": {
+    "title": "Configuration is written in YAML",
+    "summary": "One file."
+   },
+   "b": {
+    "title": "Configuration keys are lower snake case",
+    "summary": "Consistent names."
+   }
+  },
+  {
+   "id": "t-4",
+   "kind": "same-topic",
+   "a": {
+    "title": "Releases ship weekly",
+    "summary": "Thursday train."
+   },
+   "b": {
+    "title": "Release notes are generated from commit messages",
+    "summary": "Conventional commits."
+   }
+  },
+  {
+   "id": "t-5",
+   "kind": "same-topic",
+   "a": {
+    "title": "Retry failed calls three times",
+    "summary": "Backoff."
+   },
+   "b": {
+    "title": "Retries add random jitter",
+    "summary": "Full jitter."
+   }
+  },
+  {
+   "id": "t-6",
+   "kind": "same-topic",
+   "a": {
+    "title": "Staging models are views",
+    "summary": "Cheap."
+   },
+   "b": {
+    "title": "Staging model names start with stg",
+    "summary": "Naming rule."
+   }
+  },
+  {
+   "id": "t-7",
+   "kind": "same-topic",
+   "a": {
+    "title": "Event retention is 13 months",
+    "summary": "Drop older."
+   },
+   "b": {
+    "title": "Events are partitioned by day",
+    "summary": "Partition key."
+   }
+  },
+  {
+   "id": "t-8",
+   "kind": "same-topic",
+   "a": {
+    "title": "The iOS app uses SwiftUI",
+    "summary": "New screens."
+   },
+   "b": {
+    "title": "iOS screens are covered by snapshot tests",
+    "summary": "Per screen."
+   }
+  },
+  {
+   "id": "t-9",
+   "kind": "same-topic",
+   "a": {
+    "title": "Infrastructure is defined in Terraform",
+    "summary": "Modules."
+   },
+   "b": {
+    "title": "Terraform state is stored in a locked bucket",
+    "summary": "Remote state."
+   }
+  },
+  {
+   "id": "t-10",
+   "kind": "same-topic",
+   "a": {
+    "title": "Always roll back a failed deploy",
+    "summary": "Revert."
+   },
+   "b": {
+    "title": "Deploys are announced to the channel",
+    "summary": "Bot."
+   }
+  },
+  {
+   "id": "t-11",
+   "kind": "same-topic",
+   "a": {
+    "title": "The physics tick runs at 30 Hz",
+    "summary": "Fixed."
+   },
+   "b": {
+    "title": "Rendering runs at the display refresh rate",
+    "summary": "Variable."
+   }
+  },
+  {
+   "id": "t-12",
+   "kind": "same-topic",
+   "a": {
+    "title": "Timestamps are stored in UTC",
+    "summary": "Convert at the edge."
+   },
+   "b": {
+    "title": "The UI shows times in the viewer's local time zone",
+    "summary": "Display only."
+   }
+  },
+  {
+   "id": "t-13",
+   "kind": "same-topic",
+   "a": {
+    "title": "Internal services use gRPC",
+    "summary": "Protobuf."
+   },
+   "b": {
+    "title": "The public API is REST",
+    "summary": "OpenAPI."
+   }
+  },
+  {
+   "id": "t-14",
+   "kind": "same-topic",
+   "a": {
+    "title": "Sessions are cached in Redis",
+    "summary": "Store."
+   },
+   "b": {
+    "title": "Redis runs with persistence disabled",
+    "summary": "Cache only."
+   }
+  },
+  {
+   "id": "t-15",
+   "kind": "same-topic",
+   "a": {
+    "title": "Backups are encrypted with a managed key",
+    "summary": "SSE."
+   },
+   "b": {
+    "title": "Backups are kept for 35 days",
+    "summary": "Lifecycle."
+   }
+  },
+  {
+   "id": "t-16",
+   "kind": "same-topic",
+   "a": {
+    "title": "Login requires a password and a second factor",
+    "summary": "TOTP."
+   },
+   "b": {
+    "title": "Login attempts are rate limited",
+    "summary": "Per IP."
+   }
+  },
+  {
+   "id": "t-17",
+   "kind": "same-topic",
+   "a": {
+    "title": "Data is encrypted with AES-256",
+    "summary": "GCM."
+   },
+   "b": {
+    "title": "Keys rotate every 90 days",
+    "summary": "KMS."
+   }
+  },
+  {
+   "id": "t-18",
+   "kind": "same-topic",
+   "a": {
+    "title": "MFA is mandatory for all staff",
+    "summary": "Keys."
+   },
+   "b": {
+    "title": "Staff laptops use full-disk encryption",
+    "summary": "FileVault."
+   }
+  },
+  {
+   "id": "t-19",
+   "kind": "same-topic",
+   "a": {
+    "title": "Retain access trails for 7 years",
+    "summary": "Audit."
+   },
+   "b": {
+    "title": "Access trails are write-once",
+    "summary": "Append only."
+   }
+  },
+  {
+   "id": "t-20",
+   "kind": "same-topic",
+   "a": {
+    "title": "Minimum supported iOS is 14",
+    "summary": "Target."
+   },
+   "b": {
+    "title": "Minimum supported Android is 8",
+    "summary": "API 26."
+   }
+  },
+  {
+   "id": "t-21",
+   "kind": "same-topic",
+   "a": {
+    "title": "Lock the account after 20 failed attempts",
+    "summary": "Counter."
+   },
+   "b": {
+    "title": "Failed attempts are logged",
+    "summary": "Audit."
+   }
+  },
+  {
+   "id": "t-22",
+   "kind": "same-topic",
+   "a": {
+    "title": "Cookie analytics are opt-in",
+    "summary": "Banner."
+   },
+   "b": {
+    "title": "Cookie banner text is translated",
+    "summary": "Six languages."
+   }
+  },
+  {
+   "id": "t-23",
+   "kind": "same-topic",
+   "a": {
+    "title": "Settings are stored locally on the device",
+    "summary": "Local."
+   },
+   "b": {
+    "title": "Settings screen follows platform conventions",
+    "summary": "Native."
+   }
+  },
+  {
+   "id": "t-24",
+   "kind": "same-topic",
+   "a": {
+    "title": "Daily load is incremental",
+    "summary": "Merge."
+   },
+   "b": {
+    "title": "Daily load starts at 02:00",
+    "summary": "Cron."
+   }
+  },
+  {
+   "id": "t-25",
+   "kind": "same-topic",
+   "a": {
+    "title": "Never expose internal ids in URLs",
+    "summary": "Slugs."
+   },
+   "b": {
+    "title": "URLs are lower case",
+    "summary": "Normalised."
+   }
+  },
+  {
+   "id": "t-26",
+   "kind": "same-topic",
+   "a": {
+    "title": "The renderer targets DX12 on Windows",
+    "summary": "One path."
+   },
+   "b": {
+    "title": "The renderer targets Metal on macOS",
+    "summary": "One path."
+   }
+  },
+  {
+   "id": "t-27",
+   "kind": "same-topic",
+   "a": {
+    "title": "Binary assets are stored in Git LFS",
+    "summary": "Pointers."
+   },
+   "b": {
+    "title": "Source code lives in Git",
+    "summary": "Hosted."
+   }
+  },
+  {
+   "id": "t-28",
+   "kind": "same-topic",
+   "a": {
+    "title": "Users can create unlimited projects",
+    "summary": "No cap."
+   },
+   "b": {
+    "title": "Projects can be archived",
+    "summary": "Hidden."
+   }
+  }
+ ]
+}

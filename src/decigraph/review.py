@@ -117,6 +117,8 @@ class ReviewReport:
     shallow: bool = False
     # The commit the comparison started from, when it is not the tip of the base ref.
     merge_base: str | None = None
+    # For every decision accepted in this change: the other accepted decisions covering its scope or topic (a person reads them).
+    covering: list[candidates.Covering] = field(default_factory=list)
 
     def count(self, level: str, *, new_only: bool = True) -> int:
         return sum(1 for finding in self.findings if finding.level == level and (finding.new or not new_only))
@@ -1601,8 +1603,10 @@ def review(root: str | Path, base: str, head: str | None = None, *, directory: s
     report.findings.extend(_migrate_findings(policy, new_events, before, after, directory))
     report.findings.extend(_rename_findings(root, base_commit, head, after))
     report.findings.extend(_supersede_scope_findings(report, after))
+    coverage: dict[str, candidates.Covering] = {}
     report.findings.extend(Finding(item.code, item.level, item.message, item.decision_ids)
-                           for item in candidates.review_findings(policy, before, after))
+                           for item in candidates.review_findings(policy, before, after, coverage))
+    report.covering = sorted((entry for entry in coverage.values() if entry.covered_by), key=lambda entry: entry.decision.id)
     report.findings.extend(_bulk_waiver_findings(new_events))
 
     validator = GraphValidator()
@@ -1696,6 +1700,7 @@ def _conflict_text(report: ReviewReport, finding: Finding) -> str:
 
 MAX_ROWS = 50           # rows per table in the pull-request comment; ``--json`` is never cut
 MAX_OVERLAP_ROWS = 5    # info-only "same code" pairs: a few examples, then a count
+MAX_COVERING_DECISIONS = 10   # decisions accepted here whose covering decisions are listed in the comment (JSON has all)
 
 
 def _more(items: list, shown: int, label: str) -> str:
@@ -1817,6 +1822,22 @@ def to_markdown(report: ReviewReport, *, fail_on: str = "conflicts", max_files: 
         lines += [f"- {_cell(finding.message)}" for finding in unchecked]
         lines += ["", "</details>", ""]
 
+    if report.covering:
+        shown = report.covering if show_all else report.covering[:MAX_COVERING_DECISIONS]
+        lines += ["### Read these before approving", "",
+                  "Accepted decisions that already cover the same scope or topic as a decision accepted here. A word-level check cannot "
+                  "tell whether they agree, so a person has to read them.", ""]
+        for entry in shown:
+            lines.append(f"- {_cell(_name(report, entry.decision.id))} is covered by:")
+            lines += [f"  - {_cell(_name(report, other.id))} ({_cell(why)})" for other, why in entry.covered_by]
+            if entry.total > len(entry.covered_by):
+                lines.append(f"  - and {entry.total - len(entry.covered_by)}{'' if entry.complete else '+'} more "
+                             f"(`decigraph why <path>` lists them all)")
+        if len(report.covering) > len(shown):
+            lines += ["", f"… {len(report.covering) - len(shown)} more accepted decisions have covering decisions "
+                          f"({len(report.covering)} in total). Use `decigraph review --show-all` or `--format json` for all of them."]
+        lines.append("")
+
     overlaps = [finding for finding in report.findings
                 if finding.code == "accepted_scope_overlap" and len(finding.decision_ids) >= 2]
     if overlaps:
@@ -1891,4 +1912,6 @@ def to_json(report: ReviewReport, *, fail_on: str = "conflicts") -> dict:
                           for e in report.edges_removed],
         "governed": [{"path": name, "decisions": [{"id": d.id, "title": d.title} for d in decisions]}
                      for name, decisions in report.governed],
+        "covering": [{"id": entry.decision.id, "title": entry.decision.title, "total": entry.total, "complete": entry.complete,
+                      "covered_by": candidates.cover_json(entry)} for entry in report.covering],
     }

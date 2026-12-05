@@ -30,6 +30,7 @@ from decigraph.schema import Decision
 NEAR_DUPLICATE_THRESHOLD = 0.8
 MAX_OVERLAPS = 8          # `propose` lists at most this many same-scope decisions, most relevant first
 LIVE_STATUSES = ("accepted", "proposed")
+RETIRED_STATUSES = ("superseded", "rejected", "deprecated")
 _WORD = re.compile(r"[a-z0-9]+")
 
 
@@ -217,7 +218,7 @@ class OverlapIndex:
             if item.id in self.items:
                 continue
             self.items[item.id] = item
-            if item.status == "superseded":
+            if item.status in RETIRED_STATUSES:
                 self._superseded.append(item)
                 continue
             if item.status not in LIVE_STATUSES:
@@ -318,6 +319,11 @@ class OverlapReport:
     elsewhere: list[Overlap] = field(default_factory=list)
 
 
+def _revives(new: Decision, earlier: Decision) -> bool:
+    from decigraph import candidates
+    return candidates.is_revival(new, earlier)
+
+
 def find_overlaps(decisions: Iterable[Decision], scope_paths_: Iterable[str], title: str, *,
                   components: Iterable[str] = (), exclude_id: str | None = None,
                   threshold: float = NEAR_DUPLICATE_THRESHOLD, new: Decision | None = None,
@@ -353,13 +359,15 @@ def find_overlaps(decisions: Iterable[Decision], scope_paths_: Iterable[str], ti
     for item in decisions:
         if item.id == exclude_id:
             continue
-        if item.status == "superseded" and tokens:
+        if item.status in RETIRED_STATUSES and tokens:
             from decigraph import contradiction
             score = max(jaccard(tokens, title_tokens(item.title)),
                         jaccard(contradiction.title_stems(title), contradiction.title_stems(item.title)))
             if normalise_title(item.title) == normal or score >= threshold:
                 superseded.append(Duplicate(item, "exact" if normalise_title(item.title) == normal else "near",
                                             round(score, 2)))
+            elif new is not None and _revives(new, item):
+                superseded.append(Duplicate(item, "paraphrase", round(score, 2)))
             continue
         if item.status not in LIVE_STATUSES:
             continue
@@ -453,7 +461,12 @@ def to_json(report: OverlapReport) -> dict:
         "overlaps_total": report.total_overlaps or len(report.overlaps),
         "superseded_matches": [{**brief(found.decision), "kind": found.kind, "similarity": found.similarity,
                                 "advice": "this decision was superseded; check why before proposing it again"}
-                               for found in report.superseded],
+                               for found in report.superseded if found.decision.status == "superseded"],
+        # AD1: a proposal that revives a REJECTED, SUPERSEDED or DEPRECATED decision (same title, or the same topic in other words)
+        "retired_matches": [{**brief(found.decision), "kind": found.kind, "similarity": found.similarity,
+                             "advice": f"revives a retired decision ({found.decision.status}): read why with `decigraph show "
+                                       f"{found.decision.short_id}` before proposing it again"}
+                            for found in report.superseded],
         "candidate_conflicts": [{**brief(found.decision), "reasons": list(found.reasons)}
                                 for found in report.overlaps if found.reasons],
         # H49: ACCEPTED decisions that repeat or contradict the proposal, in scope or not, with the reason; look here first
@@ -516,8 +529,8 @@ def to_lines(report: OverlapReport) -> list[str]:
         if hidden > 0:
             lines.append(f"  ... and {hidden} more; `decigraph why <path>` lists them all")
     for found in report.superseded:
-        lines.append(f"Repeats superseded decision {found.decision.short_id} ({found.decision.title!r}); "
-                     "check why it was replaced (`decigraph show`) before proposing it again.")
+        lines.append(f"This revives a retired decision: {found.decision.short_id} ({found.decision.title!r}) was "
+                     f"{found.decision.status}. Check why (`decigraph show {found.decision.short_id}`) before proposing it again.")
     for found in report.duplicates:
         if found.decision.status == "accepted" and found.kind in ("exact", "near"):
             lines.append(f"Repeats accepted decision {found.decision.short_id} ({found.decision.title!r}) "
