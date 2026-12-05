@@ -68,6 +68,10 @@ def _proposer(decision: Decision) -> str:
     return label[len("human:"):] if label.startswith("human:") else label
 
 
+def proposer_of(decision: Decision) -> str:
+    return _proposer(decision)
+
+
 def decision_problems(policy: DecisionPolicy, decisions: list[Decision]) -> list[tuple[Decision, str]]:
     """Decisions that are actually stuck.
 

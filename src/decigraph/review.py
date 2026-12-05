@@ -1565,10 +1565,15 @@ def _quorum_reach_findings(root: Path, base_commit: str, head: str | None, direc
     already = set(reachability.policy_problems(base_policy))
     found = [Finding("quorum_unreachable", "warning", text.partition(": ")[2], path=path, new=text not in already)
              for text in reachability.policy_problems(head_policy)]
-    base_scopes = {text for _, text in reachability.decision_problems(
-        base_policy, list(after.decisions.values()))}
+    base_problems = reachability.decision_problems(base_policy, list(after.decisions.values()))
+    base_scopes = {text for _, text in base_problems}
+    base_stuck = {decision.id for decision, _ in base_problems}
+    made_stuck = []
     for decision, text in reachability.decision_problems(head_policy, list(after.decisions.values())):
         retire = f"decigraph reject {decision.id} --reason \"cannot reach quorum\""
+        if decision.id not in added and decision.id not in base_stuck:
+            made_stuck.append(decision)          # AF5: one finding for what THIS policy change strands
+            continue
         if text in base_scopes and decision.id not in added:
             # H68: a proposal the base already could not satisfy is one info line, not a new warning on every pull request
             found.append(Finding("stuck_proposal", "info", f"Stuck proposal: {text} To retire it: `{retire}`.",
@@ -1576,6 +1581,25 @@ def _quorum_reach_findings(root: Path, base_commit: str, head: str | None, direc
         else:
             found.append(Finding("quorum_unreachable", "warning", f"{text} If it should not wait for that, retire it: "
                                  f"`{retire}`.", (decision.id,), new=True))
+    stuck_ids = {d.id for d in made_stuck}
+    for decision in after.decisions.values():       # AF5: the approvers list alone (no path rule) can strand a proposal too
+        if (decision.status == "proposed" and decision.id not in added and decision.id not in stuck_ids
+                and reachability.eligible(base_policy, decision) >= base_policy.required_approvals
+                and reachability.eligible(head_policy, decision) < head_policy.required_approvals):
+            made_stuck.append(decision)
+    if made_stuck:
+        names = "; ".join(f"'{d.title}' (proposed by {reachability.proposer_of(d) or 'unknown'})" for d in made_stuck[:5]) + (
+            f" and {len(made_stuck) - 5} more" if len(made_stuck) > 5 else "")
+        found.append(Finding(
+            "policy_makes_unratifiable", "warning",
+            f"This change makes {len(made_stuck)} existing decision(s) impossible to ratify under the new rules "
+            f"({head_policy.required_approvals} approval(s) needed, self-approval "
+            f"{'allowed' if head_policy.allow_self_approval else 'not allowed'}): {names}. Their proposer cannot count "
+            "toward the quorum and nobody else is left to supply it. Fix: add another approver in the same pull "
+            "request (a CODEOWNER approves it), or loosen required_approvals, or retire them first "
+            "(`decigraph reject <id> --reason \"cannot reach quorum\"`); a correction of an accepted decision "
+            "needs a fresh quorum too, so the same people are stuck there.",
+            tuple(d.id for d in made_stuck), path=path))
     found += _narrowing_findings(base_policy, head_policy, after, path, added)
     return found
 
