@@ -468,7 +468,7 @@ def _single(name: str, done: str, call: Callable, reading=None) -> Callable[[arg
 
 
 def _accepted_now(service) -> list:
-    return service.list(DecisionQuery(statuses={"accepted"}, limit=1_000_000))
+    return service.accepted_rows()          # light rows: the listing reads id, title, status and scope only
 
 
 def _read_before_signing(service, result) -> tuple[dict, list[str]]:

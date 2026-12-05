@@ -62,3 +62,21 @@ Known limits after wave 12:
 - T4 and Q4 wrote some code before the failing test (T4: profile-first for speed; tests not seen failing against old code). Noted per the process rule.
 - Wave-12 builders' proposed decisions (about 15) sit in .decisions/ awaiting a human.
 - r5: per-clone merge driver is still not installed by anything in a fresh clone/sandbox; r6: signed-commit recipes for multi-author rebases and agent swarms in one checkout are not solved; r6: the Action has still never run end to end (CampX rule).
+
+## Wave 13 (AD1-AD6), found at merge or flagged by builders
+Design choices that change or weaken a documented guarantee (a human should confirm):
+- AD2 (Q5): an accept in the SAME SECOND as the commit that tightens the rules is now grandfathered (it used to fail closed). Commit dates are author-controlled and one-second resolution makes the case ambiguous, but a forger who controls the date can now pick the earlier rules for an accept made at the boundary.
+- AD2 (Q5): an old relink written by an earlier version with a note like "kept accepted over rejected" counts as the explicit override for a dropped rejection (backward compatibility); a hand-written one would too (any event can be forged by whoever can forge identity).
+- AD2 (Q5): a `correct` event that stays accepted starts a new accepted run, so it is held to the CURRENT required_approvals.
+- AD3 (Q5): plain `repair` after a visible hash_mismatch still needs only an approver; the new `--keep-over-rejection` refusal applies to the already-consistent paths (acknowledge/pending). A relink that decides a status needs an approver (bot, agent and merge queue refused): documented, not changed.
+- AD4 (R5): review does not emit `approver_without_identity` (it broke the clean-tightening recipe); it appears in doctor, validate and `doctor --strict`. "In flight" means proposed decisions only. A weakening PR never passes on approval alone: route is policy-only PR, CODEOWNER approval, administrator merge with the check overridden.
+- AD1 (P5): the "Read these before signing" list prints AFTER the accept is recorded, so it cannot gate anything; it is a nudge for the next sign-off. Scope scans stop at 300 candidates (count shown as N+). Revival paraphrases with fewer than two shared strong title words are not found.
+- AD1 (P5): held-out recall 69.6% -> 76.1% (35/46) only; the held-out FP figure is no longer fully clean (6 of 40 held-out negatives were seen and guarded after the first pass). Unlisted wording is still missed one time in four or worse.
+- AD6 (S5): bulk accept now checks conflicts for up to 10,000 chosen decisions, which costs time: 4,000 accepts about 24-27 s (was about 12 s); templated numbered titles are mostly held as candidate conflicts (`--include-conflicts` bypasses). Review clusters near-duplicate pairs (at least 5 decisions and as many pairs as decisions) into ONE item per cluster with one `triage waive --ids` command; a lone pair, small flood or star stays as pairs; for more than 8 ids the waive command names `--from-import <file>` as a placeholder.
+Merge-time fixes: pm-guide had `triage_required` in two rows (merged into one); a single `accept` at 5,000 decisions took 2.06 s (budget 1.5 s) because the new coverage listing loaded every accepted record and built two indexes: it now reads light rows from the metadata index (`service.accepted_rows`), 0.61 s.
+Known limits / not done:
+- Merge driver does not combine disjoint fields (implement/comment vs scope amend): one side is still a conflict resolved by hand (dropped change reported).
+- The false "approved their own proposal" line in `repair --acknowledge` (r6) could not be reproduced; only a weak regression guard exists.
+- New CLI behaviour (`reject --from-import`, `status --mine`) has no docs-claims row.
+- 3,800-decision review is 26-28 s against a 30 s test budget: find_overlaps + heuristic_checker dominate; any added per-decision work will break it. Worth a real speed-up (not another cap) before more checks are added.
+- Wave 13 builders' proposed decisions (about 15) sit in .decisions/ awaiting a human.
