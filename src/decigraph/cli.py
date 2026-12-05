@@ -769,7 +769,7 @@ def _bulk_retire(name: str, done: str, call: Callable, chosen_status: str) -> Ca
                            f'--tag TAG: decigraph {name} --tag legacy-status:rejected --reason "why"')
         if args.expected_revision is not None:
             raise CliError("--expected-revision names one decision's revision; use it with a single id")
-        reason = _need_reason(args, name)
+        reason = "" if args.dry_run else _need_reason(args, name)      # a preview writes nothing, so it needs no reason
         service = open_service(args)
         actor = current_actor(service.repository_root, agent_id=args.as_agent)
         chosen: list[str] = []
@@ -918,8 +918,29 @@ def cmd_triage(args: argparse.Namespace) -> None:
 
 
 cmd_unlink = _single("unlink", "Unlinked.", lambda s, a, actor: s.unlink(a.source, a.relation, a.target, actor=actor, reason=a.reason or ""))
+_HEX_COMMIT = re.compile(r"[0-9a-fA-F]{4,64}")
+
+
+def _resolve_commits(root: Path, values: list[str]) -> list[str]:
+    """`--commit HEAD` means a different commit tomorrow: a symbolic ref is stored as the SHA it names today.
+    A hex id is kept as given (it may name a commit this clone does not have yet); anything else must resolve."""
+    resolved = []
+    for value in values:
+        text = value.strip()
+        if not text or _HEX_COMMIT.fullmatch(text):
+            resolved.append(text)
+            continue
+        try:
+            resolved.append(gitio.run(root, "rev-parse", "--verify", "--end-of-options", f"{text}^{{commit}}").strip())
+        except gitio.GitError:
+            raise CliError(f"--commit {text!r} is not a commit this clone knows. Give a commit id (a branch or HEAD is stored as the "
+                           "commit it points to today).") from None
+    return resolved
+
+
 cmd_implement = _single("implement", "Implementation recorded.", lambda s, a, actor: s.implement(
-    a.id, actor=actor, commits=a.commit or [], pull_requests=a.pr or [], status=a.status, notes=a.notes))
+    a.id, actor=actor, commits=_resolve_commits(s.repository_root, a.commit or []), pull_requests=a.pr or [],
+    status=a.status, notes=a.notes))
 
 
 def cmd_confirm(args: argparse.Namespace) -> None:
@@ -1768,13 +1789,28 @@ _NO_DRIVER_HINT = frozenset({"cmd_init", "cmd_doctor", "cmd_merge_driver", "cmd_
                              "cmd_graph", "cmd_hook", "cmd_mcp", "cmd_migrate"})
 
 
+def _hint_due(root: Path) -> bool:
+    """The merge-driver hint is printed once per clone per day, not on every command (the stamp lives in the Git directory)."""
+    import time
+    try:
+        git_dir = Path(gitio.run(root, "rev-parse", "--absolute-git-dir").strip())
+        stamp = git_dir / "decigraph-driver-hint"
+        if stamp.exists() and time.time() - stamp.stat().st_mtime < 86400:
+            return False
+        stamp.write_text("hint shown\n", encoding="utf-8")
+    except (OSError, gitio.GitError):
+        pass
+    return True
+
+
 def _hint_missing_driver(args: argparse.Namespace) -> None:
     """After a write command: one line when this clone has no merge driver (git config is per clone, H48)."""
     if getattr(args.handler, "__name__", "") in _NO_DRIVER_HINT:
         return
     try:
         root = find_root(args.root)
-        if (root / ".git").exists() and (root / DIRECTORY).is_dir() and not merge_driver.installed(root, DIRECTORY)["git_config"]:
+        if (root / ".git").exists() and (root / DIRECTORY).is_dir() and not merge_driver.installed(root, DIRECTORY)["git_config"] \
+                and _hint_due(root):
             print("hint: the DeciGraph git merge driver is not set up in this clone, so merging branches that changed the "
                   "same decision will conflict; run `decigraph merge-driver --install` (once per clone).", file=sys.stderr)
     except Exception:

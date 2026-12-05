@@ -319,6 +319,25 @@ def _config_text(root: Path, ref: str | None, directory: str) -> str | None:
         return None
 
 
+def _stale_base_findings(root: Path, base: str, merge_base: str | None, directory: str) -> list[Finding]:
+    """The policy is read from the merge base. When the base branch moved on and its tip has a different config.yaml
+    (a stale fork branch checked locally), the rules in force today are not the ones applied here."""
+    if not merge_base:
+        return []
+    try:
+        tip = gitio.run(root, "rev-parse", "--verify", f"{base}^{{commit}}").strip()
+    except gitio.GitError:
+        return []
+    if _config_text(root, tip, directory) == _config_text(root, merge_base, directory):
+        return []
+    return [Finding(
+        "base_policy_moved_on", "warning",
+        f"{base} has moved on since this branch forked ({merge_base[:8]}) and its {directory}/{CONFIG_FILENAME} is different "
+        f"now, but this review applied the policy from the fork point, so newer rules (approvals, signing, approvers) were NOT "
+        f"applied. Merge {base} into the branch first (that is what the pull-request check reviews), then review again.",
+        path=f"{directory}/{CONFIG_FILENAME}")]
+
+
 def _config_exists(root: Path, ref: str, directory: str) -> bool:
     """True when config.yaml exists at the ref (whether or not it can be read or parsed)."""
     try:
@@ -1721,6 +1740,7 @@ def review(root: str | Path, base: str, head: str | None = None, *, directory: s
         level = "error" if code == "path_approver_not_listed" else "warning"
         report.findings.append(Finding(code, level, warning, path=f"{directory}/{CONFIG_FILENAME}",
                                        new=(code, warning) not in already_weak))
+    report.findings.extend(_stale_base_findings(root, base, report.merge_base, directory))
     if (before.decisions or before.events) and not after.decisions and not after.events:
         report.findings.append(Finding(
             "decisions_removed", "error",
