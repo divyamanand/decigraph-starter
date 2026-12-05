@@ -150,12 +150,12 @@ def plan(root: str | Path, directory: str = ".decisions", *, acknowledge: bool =
         else:
             others = tuple(sorted({status or "" for hash_, status in leaves.items() if hash_ != current}))
             dropped = tuple(verify.dropped_message(title, item) for item in verify.dropped_changes(group, decision_id, current))
-            items.append(RepairItem(decision_id, title, "relink",
-                                    "the merge kept one branch's file; record that choice in the journal",
-                                    kept_status=leaves[current], other_statuses=others, current_hash=current,
-                                    revision=decision.revision, dropped=dropped,
-                                    dropped_refs=tuple(verify.dropped_ref(item) for item in
-                                                       verify.dropped_changes(group, decision_id, current))))
+            items.append(_guard_rejection(RepairItem(
+                decision_id, title, "relink", "the merge kept one branch's file; record that choice in the journal",
+                kept_status=leaves[current], other_statuses=others, current_hash=current,
+                revision=decision.revision, dropped=dropped,
+                dropped_refs=tuple(verify.dropped_ref(item) for item in
+                                   verify.dropped_changes(group, decision_id, current))), group, keep_over_rejection))
     return items
 
 
