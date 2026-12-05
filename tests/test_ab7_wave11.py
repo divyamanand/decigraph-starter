@@ -324,9 +324,12 @@ PATH_POOL = ("required_approvals: 2\nallow_self_approval: false\npath_approvers:
              "    approvers: [asha@example.com, ben@example.com]\n")
 
 
-def test_two_person_path_rule_is_not_unreachable_by_itself():
+def test_two_person_path_rule_warns_at_policy_level_only_without_self_approval():
+    """H64 (supersedes the H54 wording): doctor and the checklist promise a warning for exactly required_approvals people."""
     policy = DecisionPolicy.parse(PATH_POOL)
-    assert reachability.policy_problems(policy) == []
+    problems = reachability.policy_problems(policy)
+    assert len(problems) == 1 and "exactly 2 eligible approvers" in problems[0] and "src/db" in problems[0]
+    assert reachability.policy_problems(DecisionPolicy.parse(PATH_POOL.replace("allow_self_approval: false", "allow_self_approval: true"))) == []
 
 
 def test_it_warns_only_for_decisions_a_pool_member_proposed_and_names_who_can_propose():
@@ -465,7 +468,8 @@ def test_init_config_has_no_uncommented_optional_keys(git_repo, monkeypatch):
     path = git_repo / ".decisions" / "config.yaml"
     text = path.read_text(encoding="utf-8")
     live = {line.split(":")[0] for line in text.splitlines() if line and not line.startswith(("#", " "))}
-    assert live == {"allow_agent_accept", "required_approvals", "required_triage"}, live
+    assert live == {"allow_agent_accept", "required_triage"}, live        # H64: required_approvals is commented out at its default
+    assert "# required_approvals: 1" in text
     for key in ("approvers", "allow_self_approval", "verify_approvals", "candidate_check"):
         assert f"# {key}:" in text
     default = DecisionPolicy.load(git_repo / ".decisions")

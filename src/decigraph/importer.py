@@ -35,6 +35,10 @@ _LEGACY_LABEL = {"proposed_by": "author", "author": "author", "created_at": "dat
 # Legacy statuses that mean "this was not (or is no longer) the live decision": bulk accept skips them by default.
 DEAD_LEGACY_STATUSES = frozenset({"rejected", "deprecated", "superseded", "obsolete", "withdrawn", "retired",
                                   "declined", "abandoned", "replaced"})
+# H62: legacy statuses that mean "not decided yet": bulk accept skips these too (an unfinished RFC is not a decision).
+UNDECIDED_LEGACY_STATUSES = frozenset({"draft", "proposed", "proposal", "pending", "wip", "open", "idea", "under",
+                                       "in", "review", "discussion", "under-discussion", "in-review", "in-progress",
+                                       "rfc", "wip", "new"})
 LEGACY_TAG = "legacy-status:"
 ALIAS_TAG = "id:"
 
@@ -57,7 +61,7 @@ def schema_help() -> str:
         "    the decision's context (original status, author, date, deciders, approvers), and the legacy status also\n"
         "    as a `legacy-status:<value>` tag. A readable id is kept as an `id:ADR-007` tag (show/approve/accept/link\n"
         "    accept ADR-7, adr-0007 and the like). `decigraph accept --all-ready/--from-import` skip legacy\n"
-        "    Rejected/Deprecated/Superseded ADRs unless --include-legacy.\n"
+        "    Rejected/Deprecated/Superseded ADRs and undecided Draft/Proposed ones unless --include-legacy.\n"
         "  Markdown (MADR, Nygard / adr-tools): the first # heading is the title (an `N.` or `ADR-N` prefix is the\n"
         "    number); Status from front matter, a `* Status:` bullet, a `Status:` line or a `## Status` section;\n"
         "    Context, Decision (or Decision Outcome), Consequences, Considered Options sections; Date and Deciders\n"
@@ -117,6 +121,18 @@ def legacy_status_of(decision) -> str | None:
     for tag in decision.scope.tags:
         if tag.startswith(LEGACY_TAG):
             return tag[len(LEGACY_TAG):]
+    return None
+
+
+def legacy_skip_reason(decision) -> str | None:
+    """Why bulk accept leaves a decision alone because of the legacy status it was imported with, or None."""
+    legacy = legacy_status_of(decision)
+    if legacy in DEAD_LEGACY_STATUSES:
+        return (f"its legacy status was {legacy}: not accepted by default "
+                "(use --include-legacy to accept it anyway, or `decigraph reject` it)")
+    if legacy in UNDECIDED_LEGACY_STATUSES:
+        return (f"its legacy status was {legacy}: it was never decided, so it is not accepted by default "
+                "(use --include-legacy to accept it anyway)")
     return None
 
 
@@ -262,8 +278,8 @@ _LABEL = re.compile(
     r"^\s*(?:[*+\-]\s+)?[*_]*(status|date|deciders?|decision[- ]makers?|supersedes|superseded[- ]by|"
     r"technical story)[*_]*\s*[:：]\s*[*_]*\s*(.*?)\s*$", re.IGNORECASE)
 _TITLE_NUMBER = re.compile(r"^(?:ADR[-\s_]*)?0*(\d+)\s*[.:)\-–—]\s*(.*)$", re.IGNORECASE)
-_ADR_TITLE_NUMBER = re.compile(r"^ADR[-\s_]*0*(\d+)\s*[:.\-–—]?\s*(.*)$", re.IGNORECASE)
-_STEM_NUMBER = re.compile(r"^(?:adr[-_ ]*)?0*(\d+)(?:[-_. ]|$)", re.IGNORECASE)
+_ADR_TITLE_NUMBER = re.compile(r"^(ADR|RFC)[-\s_]*0*(\d+)\s*[:.\-–—]?\s*(.*)$", re.IGNORECASE)
+_STEM_NUMBER = re.compile(r"^(?:(adr|rfc)[-_ ]*)?0*(\d+)(?:[-_. ]|$)", re.IGNORECASE)
 _REF_PATTERNS = (re.compile(r"ADR[-\s_]*0*(\d+)", re.IGNORECASE), re.compile(r"\[\s*0*(\d+)\s*[.:)\]]"),
                  re.compile(r"(?<![\w/])(?:\.{0,2}/)?(?:[\w.-]+/)*0*(\d{1,5})[-_][\w.-]*\.md"),
                  re.compile(r"^\s*[#\s]*0*(\d{1,5})\s*$"))
@@ -277,8 +293,8 @@ def _plain(text: str) -> str:
     return re.sub(r"[*_`]+", "", text).strip()
 
 
-def _adr_id(number: int) -> str:
-    return f"ADR-{number:04d}"
+def _adr_id(number: int, prefix: str = "ADR") -> str:
+    return f"{prefix.upper()}-{number:04d}"
 
 
 def _references(text: str) -> list[str]:
@@ -391,11 +407,14 @@ def markdown_item(text: str, stem: str = "") -> dict | None:
     # Number and title.
     title = _plain(title_raw)
     number: int | None = None
-    match = _ADR_TITLE_NUMBER.match(title) or _TITLE_NUMBER.match(title)
-    if match and match.group(2).strip():
+    prefix = "ADR"
+    match = _ADR_TITLE_NUMBER.match(title)
+    if match and match.group(3).strip():
+        prefix, number, title = match.group(1), int(match.group(2)), match.group(3).strip()
+    elif (match := _TITLE_NUMBER.match(title)) and match.group(2).strip():
         number, title = int(match.group(1)), match.group(2).strip()
     elif (stem_match := _STEM_NUMBER.match(stem)) is not None:
-        number = int(stem_match.group(1))
+        prefix, number = stem_match.group(1) or "ADR", int(stem_match.group(2))
     title = title.strip(" #")
     if not title or _TEMPLATE_TITLE.search(title) or "template" in stem.lower():
         return None
@@ -440,7 +459,7 @@ def markdown_item(text: str, stem: str = "") -> dict | None:
     alternatives = [{"name": _plain(option)[:200]} for option in _bullets(options)
                     if _plain(option) and _plain(option)[:200].lower() != chosen_name]
     consequences = _bullets(consequences_text) or ([consequences_text.strip()] if consequences_text.strip() else [])
-    item: dict = {"title": title, "summary": summary, "id": _adr_id(number) if number is not None else f"md-{stem}"}
+    item: dict = {"title": title, "summary": summary, "id": _adr_id(number, prefix) if number is not None else f"md-{stem}"}
     if context:
         item["context"] = context
     if rationale:

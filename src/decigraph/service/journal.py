@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import json
 import uuid
+from collections.abc import Iterable
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Annotated, Literal
@@ -138,6 +139,24 @@ class JournalRepository:
             if trusted:
                 return found
         return self.scan_previous_hash(decision_id)
+
+    def previous_hashes(self, decision_ids: Iterable[str]) -> dict[str, str | None]:
+        """``previous_hash`` of many decisions with one look at the journal folder (H62: bulk accept was quadratic)."""
+        from decigraph import journal_index
+        wanted = list(dict.fromkeys(decision_ids))
+        index = journal_index.for_directory(self.storage_dir)
+        found: dict[str, str | None] = {}
+        if index is not None:
+            try:
+                index.refresh()
+                for identifier in wanted:
+                    trusted, value = index.previous_hash(identifier, refresh=False)
+                    if trusted:
+                        found[identifier] = value
+            except OSError:
+                found = {}
+        return {identifier: found[identifier] if identifier in found else self.scan_previous_hash(identifier)
+                for identifier in wanted}
 
     def mismatched(self, hashes: dict[str, str]) -> list[str]:
         """Decision ids (of ``hashes``: id -> content hash of its file now) that differ from the newest recorded hash."""

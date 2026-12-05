@@ -358,10 +358,10 @@ def check_authorship(root: str | Path, base_commit: str, head: str | None, direc
             every = [event for events in foreign.values() for event in events]
             who = "; ".join(f"{person} ({', '.join(sorted({e.actor.display() for e in events}))})"
                             for person, events in sorted(foreign.items()))
-            ids = ", ".join(event.event_id for event in every[:3]) + (" ..." if len(every) > 3 else "")
+            ids = ", ".join(f"{event.event_id} {event.action}" for event in every[:3]) + (" ..." if len(every) > 3 else "")
             findings.append(Finding(
                 "actor_commit_mismatch", "error",
-                f"{len(every)} journal event(s) ({ids}; {every[0].action}) name {who}, but commit "
+                f"{len(every)} journal event(s) ({ids}) name {who}, but commit "
                 f"{label} that added them was authored by {commit.author_email}, who is not that person. They may "
                 "have been written by hand for someone else. The committer e-mail and Co-authored-by trailers "
                 "are not trusted." + NEXT_STEPS,

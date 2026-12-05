@@ -462,9 +462,18 @@ def _is_own_proposal(decision: Decision, actor) -> bool:
     return proposer == actor.label() or (bool(principal) and principal == actor.principal())
 
 
+_PRINCIPAL_MAPS: dict[int, tuple] = {}
+
+
 def _distinct_principals(decision: Decision, events: list[JournalEvent]) -> int:
     """Approvals counted by person: labels of agents acting for one person count once."""
-    principal_of = {event.actor.label(): event.actor.principal() for event in events}
+    cached = _PRINCIPAL_MAPS.get(id(events))
+    if cached is None or cached[0] is not events or cached[1] != len(events):
+        # H62: built once per event list, not once per decision (thousands of decisions x thousands of events)
+        _PRINCIPAL_MAPS.clear()
+        cached = _PRINCIPAL_MAPS[id(events)] = (
+            events, len(events), {event.actor.label(): event.actor.principal() for event in events})
+    principal_of = cached[2]
     people = set()
     for signoff in decision.approvals:
         label = signoff.by.lower()
@@ -1230,7 +1239,7 @@ def _approval_binding_findings(before: State, after: State, directory: str) -> l
 
 
 def _quorum_reach_findings(root: Path, base_commit: str, head: str | None, directory: str,
-                           base_policy: DecisionPolicy, after: State) -> list[Finding]:
+                           base_policy: DecisionPolicy, after: State, added: set[str] = frozenset()) -> list[Finding]:
     """quorum_unreachable (warning): the rules that will govern after this change cannot gather their approvals.
 
     Reported as new only when the head's rules introduce the problem; a problem the base already had is folded away.
@@ -1243,8 +1252,35 @@ def _quorum_reach_findings(root: Path, base_commit: str, head: str | None, direc
              for text in reachability.policy_problems(head_policy)]
     base_scopes = {text for _, text in reachability.decision_problems(
         base_policy, list(after.decisions.values()))}
-    found += [Finding("quorum_unreachable", "warning", text, (decision.id,), new=text not in base_scopes)
+    found += [Finding("quorum_unreachable", "warning", text, (decision.id,), new=text not in base_scopes or decision.id in added)
               for decision, text in reachability.decision_problems(head_policy, list(after.decisions.values()))]
+    return found
+
+
+LARGE_CHANGE = 300      # H62: above this many touched decisions, overlap is summarised per component (not pair by pair)
+
+
+def _overlap_summaries(decisions: dict, touched: set[str]) -> list[Finding]:
+    """One info finding per component shared by a changed accepted decision and others (pair counts, no pair list)."""
+    groups: dict[str, list[str]] = {}
+    for decision in sorted(decisions.values(), key=lambda item: item.id):
+        if decision.status != "accepted":
+            continue
+        for component in {c.lower() for c in decision.scope.components}:
+            groups.setdefault(component, []).append(decision.id)
+    found: list[Finding] = []
+    for component, members in sorted(groups.items()):
+        changed = [i for i in members if i in touched]
+        if not changed:
+            continue
+        total, mine = len(members), len(changed)
+        pairs = mine * (total - mine) + mine * (mine - 1) // 2
+        if pairs:
+            found.append(Finding(
+                "accepted_scope_overlap", "info",
+                f"{mine} changed and {total - mine} other accepted decisions share component {component} "
+                f"({pairs} overlapping pairs; `decigraph validate --overlaps` lists every pair).",
+                tuple(changed[:2]), count=pairs))
     return found
 
 
@@ -1360,7 +1396,8 @@ def review(root: str | Path, base: str, head: str | None = None, *, directory: s
     report.findings.extend(_governance_findings(root, base_commit, head, directory))
     report.findings.extend(_journal_findings(root, base_commit, head, directory))
     report.findings.extend(_meta_file_findings(root, base_commit, head, directory))
-    report.findings.extend(_quorum_reach_findings(root, base_commit, head, directory, policy, after))
+    report.findings.extend(_quorum_reach_findings(root, base_commit, head, directory, policy, after,
+                                                  added=set(after.decisions) - set(before.decisions)))
     for issue in verify.check_chain(before.hashed_events(), new_hashed, policy.clock_skew):
         title = report.titles.get(issue.decision_ids[0], issue.decision_ids[0])
         report.findings.append(Finding(issue.code, issue.level, f"'{title}': {issue.message}", issue.decision_ids))
@@ -1469,8 +1506,11 @@ def review(root: str | Path, base: str, head: str | None = None, *, directory: s
 
     validator = GraphValidator()
     before_report = validator.validate(list(before.decisions.values()), list(before.edges.values()))
+    many = len(touched) > LARGE_CHANGE
     after_analysis = MergeAnalyzer(validator).analyze(list(after.decisions.values()), list(after.edges.values()),
-                                                      overlaps=touched)
+                                                      overlaps=False if many else touched)
+    if many:       # H62: thousands of changed decisions: summarise overlap per component instead of listing every pair
+        report.findings.extend(_overlap_summaries(after.decisions, touched))
     known = {(issue.code, issue.decision_ids, issue.edge_id) for issue in before_report.issues}
     for issue in after_analysis.validation.errors:
         message = issue.message
@@ -1575,8 +1615,12 @@ def to_markdown(report: ReviewReport, *, fail_on: str = "conflicts", max_files: 
     failed = report.failed(fail_on)
     parts = [f"{errors} error{'s' * (errors != 1)}", f"{conflicts} conflict{'s' * (conflicts != 1)}",
              f"{warnings} warning{'s' * (warnings != 1)}"]
-    lines = [MARKER, "## Decision review", "",
-             f"**{'Failed' if failed else 'Passed'}** — " + ", ".join(parts)
+    lines = [MARKER, "## Decision review", ""]
+    if any(finding.code == "verification_skipped_local" for finding in report.findings):
+        # H64: the first thing a reader sees, above the verdict (a green banner would otherwise read as "all checked")
+        lines += ["**Not checked here:** approvals against GitHub reviews (`verify_approvals` is on, and a local run has "
+                  "no pull request or token). CI checks them and fails the pull request when they are missing.", ""]
+    lines += [f"**{'Failed' if failed else 'Passed'}** — " + ", ".join(parts)
              + f". Compared {_TICK}{report.base}{_TICK}"
              + (f" (merge base {_TICK}{report.merge_base[:8]}{_TICK})" if report.merge_base else "")
              + (" with the working tree" if report.head == "working tree" else f" with {_TICK}{report.head}{_TICK}")
@@ -1584,9 +1628,6 @@ def to_markdown(report: ReviewReport, *, fail_on: str = "conflicts", max_files: 
     if report.shallow:
         lines += ["History here is shallow, so the comparison is against the tip of the base branch. "
                   "Fetch full history (fetch-depth: 0) for exact results.", ""]
-    if any(finding.code == "verification_skipped_local" for finding in report.findings):
-        lines += ["**Not checked here:** approvals against GitHub reviews (`verify_approvals` is on, and a local run has "
-                  "no pull request or token). CI checks them and fails the pull request when they are missing.", ""]
     body_start = len(lines)
 
     existing = [finding for finding in report.findings
@@ -1610,7 +1651,12 @@ def to_markdown(report: ReviewReport, *, fail_on: str = "conflicts", max_files: 
         for finding in problem_rows[:row_cap]:
             lines.append(f"| {finding.level} | {_cell(finding.message)} | {'yes' if finding.new else 'no'} |")
         if len(problem_rows) > row_cap:
-            lines += ["", _more(problem_rows, row_cap, "problems")]
+            totals: dict[str, int] = {}
+            for finding in problem_rows:
+                totals[finding.code] = totals.get(finding.code, 0) + 1
+            lines += ["", _more(problem_rows, row_cap, "problems"),
+                      f"More than {row_cap} problems: " + ", ".join(
+                          f"{code}: {count}" for code, count in sorted(totals.items(), key=lambda pair: (-pair[1], pair[0])))]
         lines.append("")
 
     if report.corrections:

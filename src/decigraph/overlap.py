@@ -45,6 +45,7 @@ def _token_set(title: str) -> frozenset[str]:
     return frozenset(near_tokens(title))
 
 
+@lru_cache(maxsize=65536)
 def near_tokens(title: str) -> tuple[str, ...]:
     """Title tokens with spellings of one technology folded ("Pg", "Postgres", "PostgreSQL"), for near-duplicate scoring."""
     from decigraph import contradiction
@@ -75,6 +76,11 @@ def _literal_prefix(pattern: str) -> list[str]:
 
 def paths_overlap(left: str, right: str) -> bool:
     """True when some file could fall under both scope patterns."""
+    if not (scope_paths.is_glob(left) or scope_paths.is_glob(right)):
+        # plain folders and files (the common case, and the hot loop at thousands of decisions): string checks only
+        first, second = scope_paths.normalize(left), scope_paths.normalize(right)
+        return (first == second or first.startswith(second + "/") or second.startswith(first + "/")
+                or first in scope_paths._WHOLE_REPOSITORY or second in scope_paths._WHOLE_REPOSITORY)
     if scope_paths.covers(left, right) or scope_paths.covers(right, left):
         return True
     if scope_paths.is_glob(left) and scope_paths.is_glob(right):
@@ -294,6 +300,7 @@ def find_overlaps(decisions: Iterable[Decision], scope_paths_: Iterable[str], ti
     wanted_paths, wanted_components = list(scope_paths_), list(components)
     tokens, normal = title_tokens(title), normalise_title(title)
     near_new = near_tokens(title)
+    near_set = _token_set(title)
     near: set[str] | None = None
     if index is not None:
         decisions, near = index.pool(wanted_paths, wanted_components, near_new, threshold)
@@ -322,7 +329,8 @@ def find_overlaps(decisions: Iterable[Decision], scope_paths_: Iterable[str], ti
             if normalise_title(item.title) == normal:
                 duplicates.append(Duplicate(item, "exact", 1.0))
             else:
-                score = jaccard(near_new, near_tokens(item.title))
+                other = _token_set(item.title)
+                score = len(near_set & other) / len(near_set | other) if near_set and other else 0.0
                 if score >= threshold:
                     duplicates.append(Duplicate(item, "near", round(score, 2)))
     overlaps.sort(key=lambda found: (found.decision.status != "accepted", found.decision.id))

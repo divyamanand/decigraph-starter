@@ -95,6 +95,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
+from functools import lru_cache
 from typing import Callable, Iterable
 
 from decigraph import contradiction, overlap
@@ -128,6 +129,11 @@ _FILLER = frozenset("""a an the and or of for to in on at by with from as is are
 those our all any use using used adopt adopting choose select standardise standardize prefer pick introduce
 than not no longer instead""".split())
 SAME_SLOT_PURPOSE_SIMILARITY = 2 / 3
+# H62: a new decision is compared in full with at most this many accepted decisions of overlapping scope (the most alike by
+# title words, plus every title duplicate); in a repository with thousands of decisions in one folder or component the
+# all-pairs comparison made review take minutes. The pairs left out are counted in one info finding.
+MAX_COMPARED_PER_DECISION = 12
+COMPARE_CAPPED_CODE = "candidate_compare_capped"
 
 
 @dataclass(frozen=True)
@@ -198,6 +204,21 @@ def _same_slot(left: str, right: str) -> bool:
             and not ({contradiction.family(w) for w in first[0]} & {contradiction.family(w) for w in second[0]}))
 
 
+@lru_cache(maxsize=65536)
+def _title_set(title: str) -> frozenset[str]:
+    return frozenset(contradiction.title_stems(title))
+
+
+def _most_alike(overlaps: list, new: Decision, duplicates: dict) -> list:
+    """The overlaps to compare in full: all of them up to the cap, else the closest by shared title words."""
+    if len(overlaps) <= MAX_COMPARED_PER_DECISION:
+        return overlaps
+    mine = _title_set(new.title)
+    ranked = sorted(overlaps, key=lambda found: (found.decision.id not in duplicates,
+                                                 -len(mine & _title_set(found.decision.title)), found.decision.id))
+    return ranked[:MAX_COMPARED_PER_DECISION]
+
+
 def _pair(left: Decision, right: Decision) -> frozenset[str]:
     return frozenset((left.id, right.id))
 
@@ -258,6 +279,7 @@ def heuristic_checker(to_check: list[Decision], accepted: list[Decision],
                       linked: set[frozenset[str]]) -> list[CandidateFinding]:
     findings: list[CandidateFinding] = []
     seen: set[frozenset[str]] = set()
+    left_out = 0
     topics = _TopicIndex([item for item in accepted if item.status == "accepted"])
     pool = overlap.OverlapIndex(accepted) if len(accepted) >= 30 else None     # bulk checks: not all-pairs
     # Newest first, so that a pair of two new decisions is reported from the newer one.
@@ -267,7 +289,9 @@ def heuristic_checker(to_check: list[Decision], accepted: list[Decision],
         duplicates = {found.decision.id: found for found in report.duplicates}
         text = _decision_text(new)
         overlapping = {found.decision.id for found in report.overlaps}
-        for found in report.overlaps:
+        compared = _most_alike(report.overlaps, new, duplicates)
+        left_out += len(report.overlaps) - len(compared)
+        for found in compared:
             other = found.decision
             key = _pair(new, other)
             if key in linked or key in seen or other.status != "accepted":
@@ -306,6 +330,12 @@ def heuristic_checker(to_check: list[Decision], accepted: list[Decision],
                 "required_triage on, this pair blocks the merge as triage_required until someone does).",
                 (new.id, other.id)))
         findings.extend(_cross_path_findings(new, topics, overlapping, linked, seen))
+    if left_out:
+        findings.append(CandidateFinding(
+            COMPARE_CAPPED_CODE, "info",
+            f"{left_out} candidate pair(s) were not compared in full: a decision is checked against the "
+            f"{MAX_COMPARED_PER_DECISION} accepted decisions of overlapping scope whose titles are most alike (and every "
+            "title duplicate). Split very large folders or components into smaller scopes to have every pair compared.", ()))
     return findings
 
 

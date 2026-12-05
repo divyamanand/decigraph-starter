@@ -20,6 +20,10 @@ CODEOWNERS_ADVICE = (
 
 
 def _editable() -> bool:
+    """True only for a real editable install: pip's record says so AND the code is not inside site-packages (H64: a
+    regular install from a local folder was reported as editable)."""
+    if "site-packages" in Path(__file__).resolve().parts or "dist-packages" in Path(__file__).resolve().parts:
+        return False
     try:
         text = metadata.distribution("decigraph-core").read_text("direct_url.json")
         return bool(text and json.loads(text).get("dir_info", {}).get("editable"))
@@ -193,6 +197,8 @@ def inspect(root: Path, verify_approvals: bool, policy=None, decisions=None) -> 
         "merge_driver": "installed" if all(driver.values()) else "missing",
         "codeowners": "present" if covered else "absent",
         "codeowners_source": owners.source,
+        "github_dir_owned": owners.status == "present" and bool(owners.owners_for(".github/"))
+        and bool(owners.owners_for(".github/workflows/x.yml")),
         "verify_approvals": verify_approvals,
         "recommended_fail_on": "tamper",
         "shallow_clone": shallow,
@@ -218,6 +224,9 @@ def strict_failures(data: dict) -> list[str]:
     if data.get("codeowners") != "present":
         missing.append("CODEOWNERS does not cover .decisions/: add '/.decisions/ @your-org/decision-owners' to "
                        ".github/CODEOWNERS and require Code Owner review in branch protection")
+    if data.get("codeowners") == "present" and not data.get("github_dir_owned", True):
+        missing.append("CODEOWNERS covers .decisions/ but not .github/: whoever can edit the workflow can switch the "
+                       "gate off. Add '/.github/ @your-org/decision-owners' to .github/CODEOWNERS")
     if data.get("merge_driver") != "installed":
         missing.append("the Git merge driver is not installed in this clone: run `decigraph doctor --fix`")
     return missing
@@ -239,7 +248,7 @@ def to_text(data: dict) -> str:
            + ("is on PATH" if data["merge_driver_command"]["resolves"] else "is NOT on PATH (see warnings)")
            if data.get("merge_driver_command") else ""),
         f"DeciGraph version: {data['version']}" + (" (editable install: runs from a source checkout)"
-                                                    if data["editable_install"] else ""),
+                                                    if data["editable_install"] else " (regular install)"),
     ]
     if data["warnings"]:
         lines += ["", "Warnings:"] + [f"  - {warning}" for warning in data["warnings"]]

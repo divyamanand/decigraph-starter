@@ -689,10 +689,16 @@ class DecisionService:
             verdict = "which counts as a triage waiver"
         else:
             verdict = f"which does not count as a triage waiver: {problem}"
+        if relation not in ("conflicts_with", "supersedes") and problem is not None:
+            # H64: unlinking and linking again yourself would not count either; say who can settle it
+            advice = ("Linking it again yourself would not help. Ask a person who proposed neither decision to link it "
+                      "(`decigraph link A related_to B -m \"independent: why\"`); an unlink first is only needed to "
+                      "replace a link that does count.")
+        else:
+            advice = "To change the link, `decigraph unlink` it and link again."
         return ValidationIssue(
             "link_unchanged", "info",
-            f"Already linked by {who}, {verdict}; nothing changed. To change the link, `decigraph unlink` it and link "
-            "again.", tuple(item.id for item in ends))
+            f"Already linked by {who}, {verdict}; nothing changed. {advice}", tuple(item.id for item in ends))
 
     def _replaceable_waiver(self, existing: Edge, edge: Edge, actor: Actor, ends, latest: dict | None = None) -> str:
         """H41: why ``existing`` (same pair, same relation) does not settle triage although this new link would;
@@ -1232,11 +1238,9 @@ class DecisionService:
                 if current.id in seen:
                     continue
                 seen.add(current.id)
-                legacy = importer.legacy_status_of(current)
                 try:
-                    if current.id in rule_chosen and legacy in importer.DEAD_LEGACY_STATUSES:
-                        raise InvalidAction(f"its legacy status was {legacy}: not accepted by default "
-                                            "(use --include-legacy to accept it anyway, or `decigraph reject` it)")
+                    if current.id in rule_chosen and (why := importer.legacy_skip_reason(current)):
+                        raise InvalidAction(why)
                     self._policy.check_scope(action, actor, current.scope)
                     revised.append(self._revise(current, now, **rule(current, now)))
                 except (PolicyViolation, InvalidAction) as error:
@@ -1470,10 +1474,11 @@ class DecisionService:
         events: list[JournalEvent] = []
         if one_event_each:
             # Bulk accept/approve: exactly the event a single action would write, once per decision.
+            heads = self.journal.previous_hashes(decision.id for decision in put_decisions)
             for position, decision in enumerate(put_decisions):
                 events.append(JournalEvent(
                     timestamp=now + timedelta(microseconds=position), actor=actor, action=action,
-                    decision_ids=[decision.id], note=note, prev_hash=self.journal.previous_hash(decision.id),
+                    decision_ids=[decision.id], note=note, prev_hash=heads[decision.id],
                     changes=[change for change in changes if change.record_id == decision.id]))
         else:
             events.append(JournalEvent(

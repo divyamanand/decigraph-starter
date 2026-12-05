@@ -13,6 +13,7 @@ _GLOB_CHARS = frozenset("*?[")
 _WHOLE_REPOSITORY = frozenset({"", ".", "*", "**"})
 
 
+@lru_cache(maxsize=65536)
 def normalize(path: str) -> str:
     """Forward slashes, no empty or "." segments, ".." folded into the segment before it."""
     parts: list[str] = []
@@ -26,6 +27,7 @@ def normalize(path: str) -> str:
     return "/".join(parts)
 
 
+@lru_cache(maxsize=65536)
 def is_glob(pattern: str) -> bool:
     return any(char in _GLOB_CHARS for char in pattern)
 
@@ -59,6 +61,7 @@ def _glob_covers(pattern: str, path: str) -> bool:
     return any(reachable)
 
 
+@lru_cache(maxsize=262144)
 def covers(pattern: str, path: str) -> bool:
     """True when "path" falls under the scope pattern."""
     wanted, candidate = normalize(pattern), normalize(path)

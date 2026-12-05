@@ -8,6 +8,21 @@ change is defined in [docs/semver-policy.md](docs/semver-policy.md).
 
 ## [Unreleased]
 
+### Changed (H62 AC6, H64 AC8)
+- Bulk `accept` is linear: one journal listing per batch (4,000 accepts in about 12 s, was 131 s); `review` of 3,800 added
+  accepted decisions takes about 25 s (was 137 s): path and title look-ups are cached, each new decision is compared in
+  full with the 12 most alike accepted decisions of overlapping scope (`candidate_compare_capped`, info, counts the rest),
+  and overlap is summarised per component above 300 changed decisions.
+- Bulk `accept` skips imported Draft / Proposed / Under discussion ADRs and RFCs (`--include-legacy`), skips and lists
+  proposals the candidate check flags against an accepted decision (`--include-conflicts`; up to 1,000 chosen), and
+  `RFC N:` headings get readable ids (`show RFC-21`). `review` prints per-code totals when problems exceed the table.
+- `doctor --strict` also needs CODEOWNERS for `.github/`; the version line says "regular install" unless it really is an
+  editable one; a path rule with exactly `required_approvals` people warns `quorum_unreachable` at policy level when
+  self-approval is off; a `quorum_unreachable` on a decision added by the pull request is "introduced here"; the local
+  review "Not checked here" note comes first; `actor_commit_mismatch` labels each event with its own action; `init` writes
+  `required_approvals` commented out at its default; "Nothing was approved." (typo); the no-op waiver `link` message no
+  longer tells the proposer to unlink and relink; rollout checklist and pm-guide wording corrected.
+
 ### Changed (H54, AB7)
 - CI detection: `decigraph review` counts as CI when any of `CI`, `GITHUB_ACTIONS`, `GITLAB_CI`, `BUILDKITE`, `CIRCLECI`,
   `JENKINS_URL`, `TF_BUILD` is set; without pull-request information `verification_skipped` is then an error on any CI
