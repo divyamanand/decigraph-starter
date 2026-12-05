@@ -141,3 +141,10 @@ def test_a_dropped_accept_after_repair_is_one_recorded_merge_choice_in_the_comme
     assert len(found) == 1 and found[0].level == "warning" and "accept by Cara Diaz" in found[0].message, report.findings
     comment = review.to_markdown(report)
     assert comment.count("recorded merge choice") == 1, comment
+
+
+def test_the_hash_mismatch_hint_on_a_forked_chain_mentions_rebase():
+    from decigraph import verify
+    text = verify.mismatch_message("Use PostgreSQL", True)
+    assert "rebase" in text and "decigraph repair" in text and "decigraph commit" in text, text
+    assert "edited the file by hand" in text, text
