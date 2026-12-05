@@ -708,6 +708,29 @@ def revival_words(decision: Decision) -> frozenset[str]:
     return _revival_words(decision.title, getattr(decision, "summary", "") or "")
 
 
+_CONCEPT_TOKENS = ("twofactor featureflag monorepo ratelimit eventstream inmemorystore rpc grpc protobuf checkout oauth2 semver delete "
+                   "rotate mongodb kubernetes postgresql dynamodb jwt cdn").split()
+_CHOICE_WORDS = frozenset(contradiction._MEMBER_STEMS) | {contradiction.title_stem(word) for word in _CONCEPT_TOKENS}
+
+
+@lru_cache(maxsize=65536)
+def _choice_stems(title: str) -> frozenset[str]:
+    """The technology or choice words of a (folded) title: what was actually chosen or dropped ("Elasticsearch", "RabbitMQ")."""
+    return frozenset(word for word in contradiction.title_stems(_fold(title)) if word in _CHOICE_WORDS)
+
+
+@lru_cache(maxsize=65536)
+def _all_stems(title: str, summary: str) -> frozenset[str]:
+    return frozenset(contradiction.title_stems(_fold(title + ". " + summary)))
+
+
+def _choice_dropped(new: Decision, earlier: Decision) -> bool:
+    """The retired decision names a choice and the new one never mentions it (same topic words, another subject: "Elasticsearch for
+    product search" retired, "Product search shows 20 items" proposed)."""
+    chosen = _choice_stems(earlier.title)
+    return bool(chosen) and not chosen & _all_stems(new.title, getattr(new, "summary", "") or "")
+
+
 def is_revival(new: Decision, earlier: Decision, shared: int | None = None) -> bool:
     """Does ``new`` bring back the retired decision ``earlier``: its title again, or the same topic in other words (an overlapping
     scope, at least two strong title words in common, the same stance, and nothing that contradicts it)."""
@@ -725,7 +748,7 @@ def is_revival(new: Decision, earlier: Decision, shared: int | None = None) -> b
                                 or max(overlap.jaccard(overlap.title_tokens(new.title), overlap.title_tokens(earlier.title)),
                                        overlap.jaccard(tokens, theirs)) >= overlap.NEAR_DUPLICATE_THRESHOLD):
         return True                 # the same title (also what propose called a near-duplicate): one detector for both
-    if different_value:
+    if different_value or _choice_dropped(new, earlier):
         return False
     mine, other = _revival_strong(new.title), _revival_strong(earlier.title)
     common = len(mine & other) if shared is None else shared
@@ -737,7 +760,10 @@ def is_revival(new: Decision, earlier: Decision, shared: int | None = None) -> b
         same_summary = len(mine_text) >= 2 and len(other_text) >= 2 and overlap.jaccard(mine_text, other_text) >= REVIVE_SAME_SUMMARY
         mine_all, other_all = revival_words(new), revival_words(earlier)
         together = len(mine_all & other_all)
-        if not (same_summary or (together >= REVIVE_MIN_SHARED_TEXT
+        # the same named choice (PostgreSQL, Kafka, a concept like two-factor) about the same subject word is enough with one word less
+        same_choice = (len(mine & other) >= 1 and together >= REVIVE_MIN_SHARED_TEXT - 1
+                       and bool(_choice_stems(earlier.title) & _all_stems(new.title, getattr(new, "summary", "") or "")))
+        if not (same_summary or ((together >= REVIVE_MIN_SHARED_TEXT or same_choice)
                                  and together / (min(len(mine_all), len(other_all)) or 1) >= 0.6)):
             return False
     if not (overlap.scope_less(new) or overlap.scope_less(earlier)

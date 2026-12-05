@@ -753,6 +753,27 @@ def _need_reason(args: argparse.Namespace, verb: str) -> str:
     return reason
 
 
+def _retire_reason(args: argparse.Namespace, verb: str, service) -> str:
+    """The reason (event note) of reject/deprecate. ``reject --duplicate-of ID`` / ``--withdrawn`` records the class in the note
+    (``[class: duplicate]`` / ``[class: withdrawn]``; the free text after it stays yours): such a rejection is no decision against the
+    idea, so a later proposal of it does not count as reviving a retired choice. Without a flag the class is ``merits``."""
+    duplicate, withdrawn = getattr(args, "duplicate_of", None), getattr(args, "withdrawn", False)
+    if verb != "reject" or not (duplicate or withdrawn):
+        return _need_reason(args, verb)
+    if duplicate and withdrawn:
+        raise CliError("Give only one of --duplicate-of and --withdrawn (a rejection has one class).")
+    reason = (getattr(args, "reason", None) or "").strip()
+    if duplicate:
+        try:
+            twin = service.get_light(duplicate)
+        except ServiceError as error:
+            raise CliError(f"--duplicate-of {duplicate}: {error} (not found; name the decision this one repeats)") from None
+        if args.ids and any(twin.id == getattr(service.get_light(ref), "id", None) for ref in args.ids):
+            raise CliError("--duplicate-of cannot name the decision itself; name the one it repeats.")
+        return f"[class: duplicate] duplicate of {twin.id}" + (f": {reason}" if reason else "")
+    return "[class: withdrawn] withdrawn by its proposer" + (f": {reason}" if reason else "")
+
+
 def _bulk_retire(name: str, done: str, call: Callable, chosen_status: str) -> Callable[[argparse.Namespace], None]:
     """reject / deprecate: one id as before; several ids, or --query / --tag / --from-import, judge every decision on its own
     (a rule chooses proposals for reject and accepted decisions for deprecate)."""
@@ -771,8 +792,8 @@ def _bulk_retire(name: str, done: str, call: Callable, chosen_status: str) -> Ca
                            f'--tag TAG: decigraph {name} --tag legacy-status:rejected --reason "why"')
         if args.expected_revision is not None:
             raise CliError("--expected-revision names one decision's revision; use it with a single id")
-        reason = _need_reason(args, name)
         service = open_service(args)
+        reason = _retire_reason(args, name, service)
         actor = current_actor(service.repository_root, agent_id=args.as_agent)
         chosen: list[str] = []
         if by_rule:
@@ -867,7 +888,7 @@ def _report_retire(args: argparse.Namespace, result) -> None:
         raise SystemExit(1)
 
 
-cmd_reject = _bulk_retire("reject", "Rejected.", lambda s, a, actor: s.reject(a.id, actor=actor, reason=_need_reason(a, "reject"), expected_revision=a.expected_revision), "proposed")
+cmd_reject = _bulk_retire("reject", "Rejected.", lambda s, a, actor: s.reject(a.id, actor=actor, reason=_retire_reason(a, "reject", s), expected_revision=a.expected_revision), "proposed")
 cmd_deprecate = _bulk_retire("deprecate", "Deprecated.", lambda s, a, actor: s.deprecate(a.id, actor=actor, reason=_need_reason(a, "deprecate"), expected_revision=a.expected_revision), "accepted")
 cmd_comment = _single("comment", "Comment added.", lambda s, a, actor: s.comment(a.id, actor=actor, text=a.message))
 def cmd_link(args: argparse.Namespace) -> None:
@@ -1613,6 +1634,11 @@ def build_parser() -> argparse.ArgumentParser:
         sub.add_argument("--tag", action="append", metavar="TAG",
                          help=f"every {chosen_word} decision with this scope tag (for example legacy-status:rejected)")
         sub.add_argument("--reason", "--note", "-m", help='why (required; --note is the same flag)')
+        if name == "reject":
+            sub.add_argument("--duplicate-of", metavar="ID", help="the decision this one repeats: a duplicate rejection is no choice "
+                             "against the idea, so it is not a retired decision for revival (the reason becomes optional)")
+            sub.add_argument("--withdrawn", action="store_true", help="the proposer gave it up or it never reached quorum: not a choice "
+                             "against the idea, so it is not a retired decision for revival (the reason becomes optional)")
         sub.add_argument("--yes", action="store_true", help="go ahead when --query matches more than 3 decisions")
         sub.add_argument("--dry-run", action="store_true", help="list the decisions that would be retired; write nothing")
         expected_revision_flag(sub)
