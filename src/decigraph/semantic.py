@@ -99,6 +99,7 @@ _CUE_BEFORE = frozenset("""at to is are was be of above over under below exceeds
 past beyond after within cap capped limit limits threshold minimum maximum max min up upto around about only hold holds size sized
 count equals set starts start begins begin raise raised lower lowered increase increased decrease decreased from reaching falls
 drops drop below until exactly roughly approximately score""".split())
+_CURRENCY = frozenset(contradiction._stem(w) for w in "eur euro euros usd dollar dollars gbp pound pounds chf jpy cent cents sek nok dkk".split())
 _ORDINAL = re.compile(r"^(?:st|nd|rd|th)\b")
 _YEAR = range(1900, 2101)
 
@@ -267,10 +268,14 @@ _RELAX = re.compile(r"\b(?:raise|raising|lift|lifting|increase|increasing|loosen
 _TIGHTEN = re.compile(r"\b(?:lower|lowering|reduce|reducing|cut|tighten\w*|decrease|decreasing|less|fewer|smaller|shrink\w*)\b")
 
 
+# "non-idempotent requests", "idempotent GET requests": the kind of request a rule is about, not a deduplication safeguard
+_QUALIFIER = re.compile(r"\bnon-?idempotent\b|\bidempotent (?:get|put|head|delete|options|methods?|requests?|verbs?|calls?)\b|\bsafe (?:methods?|requests?)\b")
+
+
 @lru_cache(maxsize=32768)
 def _profile(title: str, summary: str) -> Profile:
     claim = contradiction._claim_text(title, summary, "")
-    text = spelled_to_digits(claim.lower().replace("’", "'"))
+    text = _QUALIFIER.sub(" ", spelled_to_digits(claim.lower().replace("’", "'")))
     sentences = [s for s in _SENTENCE.split(text) if s.strip()]
     title_text = spelled_to_digits(contradiction.strip_title_prefix(title).lower())
     safe = tuple((name, stance) for name in _FAMILIES if (stance := _family_stance(sentences, name)))
@@ -361,7 +366,7 @@ def semantic_reasons(new, other) -> list[str]:
 
     # a changed number without a unit
     if not apart and first.audiences == second.audiences and first.bare and second.bare and not (first.bare & second.bare):
-        subject = _shared(first, second, hints)
+        subject = _shared(first, second, hints, contradiction._UNIT_STEMS | _CURRENCY)      # "per minute" is not a subject: "login attempts" / "search requests"
         if len(subject) >= 2:
             reasons.append(f"different number for the same thing ('{_show(max(first.bare))}' vs '{_show(max(second.bare))}'; "
                            + ", ".join(subject[:3]) + ")")
