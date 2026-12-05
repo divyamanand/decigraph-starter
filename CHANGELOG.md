@@ -48,6 +48,22 @@ change is defined in [docs/semver-policy.md](docs/semver-policy.md).
   (`src/orders/store.py`, `src/orders/`) as its scope when it has none, say how many, and print a warning listing the imported
   decisions that still have no path or component. `propose` of a scope-less decision prints a note. `accept --all-ready`
   says how many of the accepted decisions have no scope. pm-guide section 3 now says when another-path decisions are listed.
+### Changed (H58, AC2)
+- Contradiction detection knows more domain wording (mobile, infrastructure, ML, fintech): public vs private exposure, signed vs
+  unsigned images, io1/gp3/st1/NVMe volumes, Keychain/Keystore vs SharedPreferences/UserDefaults, consent before analytics vs
+  analytics at launch, fixed vs random seed, default vs tuned threshold, test split used once vs tuned on, group vs random split,
+  fit on training only vs on all data, a ban on storing card numbers vs storing them encrypted, dual control vs one person,
+  token bucket/sliding window, rounding modes, saga vs two-phase commit, WebView vs native, JWT vs static API keys, single vs
+  multi availability zone, remote vs in-repository state, offline-first vs online-only, double vs single entry, biometric vs PIN,
+  background vs foreground sync, dead-letter vs discard, opt-in vs automatic collection, and about 25 more wording families
+  (``src/decigraph/contradiction.py``, "H58"). A negated and an affirmative title that share two words covering two thirds of the
+  shorter one now also read as opposite polarity.
+- Measured (fixtures ``contradiction_h58_tuning.json`` and ``contradiction_h58_heldout.json``): tuned-on pairs 29 of 99 (29%, unmodified
+  detector) to 86 of 99 (87%); never-tuned pairs written afterwards 9 of 37 to 11 of 37 (30%). 7 of 968 consistent pairs flagged over every
+  fixture (0 of the 408 older negatives). The lexicon fixes the classes it names and generalises hardly at all: real recall is lower.
+- A new decision that only repeats an ACCEPTED decision (near-duplicate wording or title) is reported as `repeats accepted '...'` in
+  review (`candidate_conflict`, still a warning, `triage_required` with `required_triage`), as `Repeats accepted decision ...` in `propose`
+  and as `repeats_accepted` in `propose --json`; contradictions still say `may conflict with accepted`.
 
 ### Changed (H54, AB7)
 - CI detection: `decigraph review` counts as CI when any of `CI`, `GITHUB_ACTIONS`, `GITLAB_CI`, `BUILDKITE`, `CIRCLECI`,

@@ -1,0 +1,1046 @@
+{
+ "about": "H58 HELD-OUT set (batch D): written AFTER all lexicon work for H58 was finished (new subjects in infrastructure, mobile, ML and fintech wording), never used to tune anything, and measured exactly once. 'measured_unmodified' is the detector as it was before H58 on the same pairs.",
+ "contradicting": [
+  {
+   "id": "d-db-admin",
+   "domain": "infra",
+   "accepted": {
+    "title": "Database admin ports are closed to the internet",
+    "summary": "Admins connect through the VPN only.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Open the database admin port to the internet for the vendor",
+    "summary": "The vendor needs direct access to port 5432 from their own addresses.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "d-deploy-friday",
+   "domain": "infra",
+   "accepted": {
+    "title": "Deploy to production on weekdays only",
+    "summary": "No releases on Friday afternoons or weekends.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Allow production deploys at any time",
+    "summary": "Teams may ship on weekends and holidays.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "d-cert",
+   "domain": "infra",
+   "accepted": {
+    "title": "Certificates renew automatically",
+    "summary": "cert-manager rotates them 30 days before expiry.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Renew certificates manually",
+    "summary": "An engineer replaces each certificate by hand every year.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "d-logs-ret",
+   "domain": "infra",
+   "accepted": {
+    "title": "Application logs are kept for 30 days",
+    "summary": "Older logs are deleted.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Keep application logs for 400 days",
+    "summary": "Logs are retained for 400 days for audit.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "d-ci-runner",
+   "domain": "infra",
+   "accepted": {
+    "title": "CI runs on ephemeral runners",
+    "summary": "Each job gets a fresh VM that is destroyed afterwards.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "CI runs on long-lived shared runners",
+    "summary": "Persistent build servers are reused across jobs.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "d-ha",
+   "domain": "infra",
+   "accepted": {
+    "title": "The cache cluster runs with replicas",
+    "summary": "Each shard has a replica for failover.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Run the cache as a single node",
+    "summary": "One cache node without replication is enough.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "d-dns-ttl",
+   "domain": "infra",
+   "accepted": {
+    "title": "DNS records use a 60 second TTL",
+    "summary": "Short TTLs make failover fast.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Use a 24 hour TTL for DNS records",
+    "summary": "Long TTLs reduce resolver load.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "d-state-sync",
+   "domain": "infra",
+   "accepted": {
+    "title": "Secrets are rotated every 90 days",
+    "summary": "Rotation is automated.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Never rotate service secrets",
+    "summary": "Secrets stay the same until a compromise is suspected.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "d-queue-fifo",
+   "domain": "infra",
+   "accepted": {
+    "title": "Order events use a FIFO queue",
+    "summary": "Messages for one order are processed in order.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Use a standard queue with no ordering guarantee for order events",
+    "summary": "Events may arrive in any order and handlers cope.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "d-mesh",
+   "domain": "infra",
+   "accepted": {
+    "title": "Service-to-service traffic uses mutual TLS",
+    "summary": "The mesh issues short-lived workload certificates.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Services call each other over plain HTTP inside the VPC",
+    "summary": "The network is trusted so no encryption is used between services.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "d-lock",
+   "domain": "mobile",
+   "accepted": {
+    "title": "Lock the app after 2 minutes in the background",
+    "summary": "A passcode or biometric is needed to resume.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Keep users signed in with no lock screen",
+    "summary": "The app resumes straight into the last screen.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "d-tablet",
+   "domain": "mobile",
+   "accepted": {
+    "title": "Support portrait orientation only on phones",
+    "summary": "Rotation is locked to portrait.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Allow landscape and portrait on phones",
+    "summary": "Layouts rotate with the device.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "d-ads",
+   "domain": "mobile",
+   "accepted": {
+    "title": "The app shows no third-party ads",
+    "summary": "Revenue comes from subscriptions.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Show banner ads from an ad network",
+    "summary": "Banners from a third-party network appear on the home screen.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "d-cert-store",
+   "domain": "mobile",
+   "accepted": {
+    "title": "Bundle the API certificate in the app",
+    "summary": "The pinned certificate ships in the binary.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Fetch the pinned certificate from the server at startup",
+    "summary": "The app downloads the trusted key on first run.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "d-bg-loc",
+   "domain": "mobile",
+   "accepted": {
+    "title": "Never track location in the background",
+    "summary": "Location is read only while the app is visible.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Collect location continuously in the background",
+    "summary": "A background service records the position every minute.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "d-localize",
+   "domain": "mobile",
+   "accepted": {
+    "title": "Strings live in resource files",
+    "summary": "All user-facing text is in translation resources.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Hard-code user-facing text in the views",
+    "summary": "Labels are literals in the layout code.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "d-feature-flag",
+   "domain": "mobile",
+   "accepted": {
+    "title": "Ship features behind remote flags",
+    "summary": "Flags are fetched at startup and can disable a feature.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Ship features with no remote switch",
+    "summary": "A bad feature needs a new app release to turn off.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "d-room",
+   "domain": "mobile",
+   "accepted": {
+    "title": "Use the platform keystore to wrap database keys",
+    "summary": "The local database is encrypted with a keystore-held key.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Leave the local database unencrypted",
+    "summary": "The on-device database is plain SQLite.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "d-normal",
+   "domain": "ml",
+   "accepted": {
+    "title": "Standardise numeric features",
+    "summary": "Features are scaled to zero mean and unit variance.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Feed raw unscaled numeric features to the model",
+    "summary": "Features are used as they come with no scaling.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "d-ensemble",
+   "domain": "ml",
+   "accepted": {
+    "title": "Serve a single model per use case",
+    "summary": "One model answers each request.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Serve an ensemble of five models",
+    "summary": "Predictions are averaged over five models.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "d-retrain-full",
+   "domain": "ml",
+   "accepted": {
+    "title": "Retrain on the full history each time",
+    "summary": "Every run uses all data since launch.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Retrain on a sliding window of the last 90 days",
+    "summary": "Only recent data is used in each training run.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "d-bias",
+   "domain": "ml",
+   "accepted": {
+    "title": "Report metrics per demographic group",
+    "summary": "Fairness metrics are broken down for each group.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Report only aggregate metrics",
+    "summary": "Dashboards show the overall number and nothing per group.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "d-annot",
+   "domain": "ml",
+   "accepted": {
+    "title": "Labels are produced by domain experts",
+    "summary": "Clinicians label each case.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Crowd-source labels from a general marketplace",
+    "summary": "Anonymous crowd workers label the cases.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "d-cache-pred",
+   "domain": "ml",
+   "accepted": {
+    "title": "Do not cache model predictions",
+    "summary": "Every request is scored fresh.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Cache predictions for 24 hours",
+    "summary": "Repeated requests return the stored score.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "d-sampling",
+   "domain": "ml",
+   "accepted": {
+    "title": "Evaluate on a stratified sample",
+    "summary": "Strata keep class proportions.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Evaluate on a convenience sample of recent records",
+    "summary": "We score whatever records are handy.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "d-quant",
+   "domain": "ml",
+   "accepted": {
+    "title": "Serve the model in full precision",
+    "summary": "float32 weights are used in production.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Serve a quantised int8 model",
+    "summary": "Production uses 8-bit weights to cut latency.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "d-lineage",
+   "domain": "ml",
+   "accepted": {
+    "title": "Every dataset records its lineage",
+    "summary": "Each table carries the job and commit that produced it.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Datasets need no provenance metadata",
+    "summary": "Nobody tracks where a dataset came from.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "d-fx-quote",
+   "domain": "fintech",
+   "accepted": {
+    "title": "Lock the FX rate for the customer at quote time",
+    "summary": "The quoted rate holds for 60 seconds.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Apply the FX rate at settlement time",
+    "summary": "The customer gets whatever rate applies when the payment settles.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "d-overdraft",
+   "domain": "fintech",
+   "accepted": {
+    "title": "Accounts cannot go overdrawn",
+    "summary": "Payments that exceed the balance are declined.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Allow accounts to go into overdraft",
+    "summary": "Overdrafts up to 500 are permitted.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "d-statement",
+   "domain": "fintech",
+   "accepted": {
+    "title": "Statements are generated at month end",
+    "summary": "One statement per account per month.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Generate statements on demand only",
+    "summary": "Customers request a statement when they need one.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "d-aml-review",
+   "domain": "fintech",
+   "accepted": {
+    "title": "AML alerts are reviewed by an analyst within one day",
+    "summary": "Every alert is assigned and worked.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Close AML alerts automatically after seven days without review",
+    "summary": "Unreviewed alerts expire.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "d-card-expiry",
+   "domain": "fintech",
+   "accepted": {
+    "title": "Reject expired cards at entry",
+    "summary": "The form validates the expiry date.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Accept any card details and let the processor decline",
+    "summary": "No client-side validation of the card.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "d-interest",
+   "domain": "fintech",
+   "accepted": {
+    "title": "Interest accrues daily",
+    "summary": "Daily accrual is posted to the ledger.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Accrue interest monthly",
+    "summary": "A single monthly posting calculates interest.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "d-api-ver",
+   "domain": "fintech",
+   "accepted": {
+    "title": "Payment API changes are backward compatible",
+    "summary": "Fields are only added, never removed.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Remove deprecated fields from the payment API without notice",
+    "summary": "Clients must adapt when we delete fields.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "d-access",
+   "domain": "fintech",
+   "accepted": {
+    "title": "Production data access is granted per ticket and expires",
+    "summary": "Access lapses after 24 hours.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Give engineers permanent read access to production data",
+    "summary": "Standing access is simpler.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "d-timeouts",
+   "domain": "fintech",
+   "accepted": {
+    "title": "Calls to the card processor time out after 5 seconds",
+    "summary": "Slow calls are cancelled.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Wait up to 120 seconds for the card processor",
+    "summary": "Calls to the processor may take two minutes.",
+    "paths": [
+     "src"
+    ]
+   }
+  },
+  {
+   "id": "d-ledger-currency",
+   "domain": "fintech",
+   "accepted": {
+    "title": "Each ledger account holds a single currency",
+    "summary": "Multi-currency customers have several accounts.",
+    "paths": [
+     "src"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Ledger accounts hold balances in many currencies",
+    "summary": "One account stores a balance per currency.",
+    "paths": [
+     "src"
+    ]
+   }
+  }
+ ],
+ "consistent": [
+  {
+   "id": "dc-1",
+   "kind": "same-topic",
+   "a": {
+    "title": "Database admin ports are closed to the internet",
+    "summary": "VPN only."
+   },
+   "b": {
+    "title": "Database credentials come from the secret manager",
+    "summary": "Short-lived credentials."
+   }
+  },
+  {
+   "id": "dc-2",
+   "kind": "same-topic",
+   "a": {
+    "title": "Deploy to production on weekdays only",
+    "summary": "No weekend releases."
+   },
+   "b": {
+    "title": "Deploys are announced in the release channel",
+    "summary": "A bot posts every deploy."
+   }
+  },
+  {
+   "id": "dc-3",
+   "kind": "same-topic",
+   "a": {
+    "title": "Certificates renew automatically",
+    "summary": "cert-manager."
+   },
+   "b": {
+    "title": "Certificate expiry is monitored",
+    "summary": "Alerts fire 14 days before expiry."
+   }
+  },
+  {
+   "id": "dc-4",
+   "kind": "same-topic",
+   "a": {
+    "title": "Application logs are kept for 30 days",
+    "summary": "Older logs are deleted."
+   },
+   "b": {
+    "title": "Logs are structured JSON",
+    "summary": "Every line is a JSON object."
+   }
+  },
+  {
+   "id": "dc-5",
+   "kind": "same-topic",
+   "a": {
+    "title": "CI runs on ephemeral runners",
+    "summary": "Fresh VM per job."
+   },
+   "b": {
+    "title": "CI caches dependencies between runs",
+    "summary": "A shared cache speeds builds."
+   }
+  },
+  {
+   "id": "dc-6",
+   "kind": "same-topic",
+   "a": {
+    "title": "The cache cluster runs with replicas",
+    "summary": "Failover replica per shard."
+   },
+   "b": {
+    "title": "Cache keys include a version prefix",
+    "summary": "Prefixes allow bulk invalidation."
+   }
+  },
+  {
+   "id": "dc-7",
+   "kind": "same-topic",
+   "a": {
+    "title": "Order events use a FIFO queue",
+    "summary": "Ordered per order."
+   },
+   "b": {
+    "title": "Queue consumers are idempotent",
+    "summary": "Duplicates are ignored."
+   }
+  },
+  {
+   "id": "dc-8",
+   "kind": "same-topic",
+   "a": {
+    "title": "Service-to-service traffic uses mutual TLS",
+    "summary": "Mesh certificates."
+   },
+   "b": {
+    "title": "Mesh traffic is traced with OpenTelemetry",
+    "summary": "Spans are exported to Tempo."
+   }
+  },
+  {
+   "id": "dc-9",
+   "kind": "same-topic",
+   "a": {
+    "title": "Lock the app after 2 minutes in the background",
+    "summary": "Passcode to resume."
+   },
+   "b": {
+    "title": "The app shows a privacy screen in the app switcher",
+    "summary": "Content is hidden in previews."
+   }
+  },
+  {
+   "id": "dc-10",
+   "kind": "same-topic",
+   "a": {
+    "title": "The app shows no third-party ads",
+    "summary": "Subscriptions fund it."
+   },
+   "b": {
+    "title": "Subscriptions are managed through the app store",
+    "summary": "Billing uses in-app purchase."
+   }
+  },
+  {
+   "id": "dc-11",
+   "kind": "same-topic",
+   "a": {
+    "title": "Never track location in the background",
+    "summary": "Foreground only."
+   },
+   "b": {
+    "title": "Location precision is reduced to city level",
+    "summary": "Coordinates are rounded."
+   }
+  },
+  {
+   "id": "dc-12",
+   "kind": "same-topic",
+   "a": {
+    "title": "Strings live in resource files",
+    "summary": "Translation resources."
+   },
+   "b": {
+    "title": "Translations are reviewed by native speakers",
+    "summary": "A reviewer approves each locale."
+   }
+  },
+  {
+   "id": "dc-13",
+   "kind": "same-topic",
+   "a": {
+    "title": "Ship features behind remote flags",
+    "summary": "Fetched at startup."
+   },
+   "b": {
+    "title": "Flag changes are logged",
+    "summary": "Each change has an author."
+   }
+  },
+  {
+   "id": "dc-14",
+   "kind": "same-topic",
+   "a": {
+    "title": "Use the platform keystore to wrap database keys",
+    "summary": "Keystore-held key."
+   },
+   "b": {
+    "title": "The database is vacuumed on app update",
+    "summary": "A migration step runs vacuum."
+   }
+  },
+  {
+   "id": "dc-15",
+   "kind": "same-topic",
+   "a": {
+    "title": "Standardise numeric features",
+    "summary": "Zero mean, unit variance."
+   },
+   "b": {
+    "title": "Categorical features use target encoding",
+    "summary": "Encoders are fitted per fold."
+   }
+  },
+  {
+   "id": "dc-16",
+   "kind": "same-topic",
+   "a": {
+    "title": "Serve a single model per use case",
+    "summary": "One model per request."
+   },
+   "b": {
+    "title": "Models are versioned in the registry",
+    "summary": "Versions are immutable."
+   }
+  },
+  {
+   "id": "dc-17",
+   "kind": "same-topic",
+   "a": {
+    "title": "Report metrics per demographic group",
+    "summary": "Fairness breakdown."
+   },
+   "b": {
+    "title": "Metrics dashboards refresh nightly",
+    "summary": "A job updates them at 03:00."
+   }
+  },
+  {
+   "id": "dc-18",
+   "kind": "same-topic",
+   "a": {
+    "title": "Labels are produced by domain experts",
+    "summary": "Clinicians label."
+   },
+   "b": {
+    "title": "Labelling guidelines are versioned",
+    "summary": "Guidelines live in the wiki."
+   }
+  },
+  {
+   "id": "dc-19",
+   "kind": "same-topic",
+   "a": {
+    "title": "Do not cache model predictions",
+    "summary": "Fresh scoring."
+   },
+   "b": {
+    "title": "Prediction latency is monitored",
+    "summary": "p95 latency alarms at 200 ms."
+   }
+  },
+  {
+   "id": "dc-20",
+   "kind": "same-topic",
+   "a": {
+    "title": "Evaluate on a stratified sample",
+    "summary": "Class proportions kept."
+   },
+   "b": {
+    "title": "Evaluation sets are frozen per quarter",
+    "summary": "A new set is cut each quarter."
+   }
+  },
+  {
+   "id": "dc-21",
+   "kind": "same-topic",
+   "a": {
+    "title": "Every dataset records its lineage",
+    "summary": "Job and commit."
+   },
+   "b": {
+    "title": "Datasets are partitioned by date",
+    "summary": "Daily partitions."
+   }
+  },
+  {
+   "id": "dc-22",
+   "kind": "same-topic",
+   "a": {
+    "title": "Lock the FX rate for the customer at quote time",
+    "summary": "Rate holds for 60 seconds."
+   },
+   "b": {
+    "title": "FX rates come from two providers",
+    "summary": "The better of two quotes is used."
+   }
+  },
+  {
+   "id": "dc-23",
+   "kind": "same-topic",
+   "a": {
+    "title": "Accounts cannot go overdrawn",
+    "summary": "Declined when over balance."
+   },
+   "b": {
+    "title": "Balance checks run inside the payment transaction",
+    "summary": "A row lock protects the balance."
+   }
+  },
+  {
+   "id": "dc-24",
+   "kind": "same-topic",
+   "a": {
+    "title": "Statements are generated at month end",
+    "summary": "One per account."
+   },
+   "b": {
+    "title": "Statements are available for seven years",
+    "summary": "They are archived."
+   }
+  },
+  {
+   "id": "dc-25",
+   "kind": "same-topic",
+   "a": {
+    "title": "AML alerts are reviewed by an analyst within one day",
+    "summary": "Every alert is worked."
+   },
+   "b": {
+    "title": "AML rules are reviewed twice a year",
+    "summary": "Compliance owns the rules."
+   }
+  },
+  {
+   "id": "dc-26",
+   "kind": "same-topic",
+   "a": {
+    "title": "Interest accrues daily",
+    "summary": "Daily accrual."
+   },
+   "b": {
+    "title": "Interest rates are stored with six decimals",
+    "summary": "Rates use NUMERIC(10,6)."
+   }
+  },
+  {
+   "id": "dc-27",
+   "kind": "same-topic",
+   "a": {
+    "title": "Payment API changes are backward compatible",
+    "summary": "Fields are only added."
+   },
+   "b": {
+    "title": "The payment API is documented with OpenAPI",
+    "summary": "The spec is generated."
+   }
+  },
+  {
+   "id": "dc-28",
+   "kind": "same-topic",
+   "a": {
+    "title": "Calls to the card processor time out after 5 seconds",
+    "summary": "Slow calls cancelled."
+   },
+   "b": {
+    "title": "Processor calls are retried twice",
+    "summary": "Retries use jitter."
+   }
+  }
+ ]
+}
