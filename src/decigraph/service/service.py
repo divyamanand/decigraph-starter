@@ -951,6 +951,21 @@ class DecisionService:
         people.sort(key=lambda person: (person.first_at, person.label))
         return people
 
+    def get_light(self, reference: str) -> Decision:
+        """One decision by full id or unique prefix, reading just that file when the metadata index can name it.
+
+        ``get`` loads every record; a single ``accept`` at 5,000 decisions has to stay under the write budget."""
+        ref = reference.strip() if isinstance(reference, str) else reference
+        index = meta_index.open_index(self.repository_root, self.decisions.storage_dir)
+        if isinstance(ref, str) and index is not None and not index.bad():
+            rows = index.refresh()
+            wanted = ref if ref.startswith("dec_") else "dec_" + ref
+            matches = [identifier for identifier in rows if identifier == wanted] or \
+                      ([identifier for identifier in rows if identifier.startswith(wanted)] if len(wanted) >= 8 else [])
+            if len(matches) == 1 and (record := self.decisions.read_uncached(matches[0])) is not None:
+                return record
+        return self.get(reference)
+
     def resolve(self, reference: str) -> str:
         """The full ID for a full ID or a unique prefix of one (with or without dec_)."""
         return self.get(reference).id

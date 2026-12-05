@@ -518,7 +518,7 @@ def _screen_single_accept(args: argparse.Namespace, reference: str) -> None:
     person is at the terminal the covering list comes BEFORE the accept is recorded."""
     service = open_service(args)
     try:
-        decision = service.get(reference)
+        decision = service.get_light(reference)
     except Exception:
         return                      # the accept itself reports an unknown id
     if decision.status != "proposed":
