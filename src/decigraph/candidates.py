@@ -488,7 +488,8 @@ def review_findings(policy, before, after, coverage: "dict[str, Covering] | None
         if coverage is not None and to_check:
             coverage.update(covering_accepted([i for i in to_check if i.status == "accepted"],
                                               [i for i in after.decisions.values() if i.status == "accepted"],
-                                              retired=after.decisions.values()))
+                                              retired=after.decisions.values(),
+                                              skip=not_on_merits(getattr(after, "events", None) or [])))
         return []
     triage = bool(getattr(policy, "required_triage", False))
     accepted = [item for item in after.decisions.values() if item.status == "accepted"]
@@ -507,9 +508,9 @@ def review_findings(policy, before, after, coverage: "dict[str, Covering] | None
         ignored = _ignored_waivers(after, events, hashes, latest) if found else {}
         found = [_as_triage(item, ignored.get(frozenset(item.decision_ids))) for item in found]
     if checker is heuristic_checker:
-        found += retired_findings(to_check, list(after.decisions.values()), linked)
+        found += retired_findings(to_check, list(after.decisions.values()), linked, not_on_merits(events))
     if coverage is not None:
-        with_retired(coverage, [i for i in to_check if i.status == "accepted"], after.decisions.values())
+        with_retired(coverage, [i for i in to_check if i.status == "accepted"], after.decisions.values(), not_on_merits(events))
     return found
 
 
@@ -648,12 +649,70 @@ def _loose(word: str) -> str:
     return _TRAILING_DOUBLE.sub(r"\1", word).rstrip("e") or word
 
 
+# AF2: other words for one thing, folded to a shared word BEFORE the stemmer so a paraphrase ("2FA" for "two-factor login", "message
+# bus" for Kafka, "toggles" for "feature flags") shares topic words with the retired decision. Revival only: the contradiction
+# lexicon is untouched. A name that stands for a wider idea ("redis" is an in-memory store) keeps its own word AND adds the idea.
+_REVIVAL_FOLD = tuple((re.compile(pattern), replacement) for pattern, replacement in (
+    (r"\b(?:two|2|multi)[- ]?factors?(?:[- ](?:authentication|auth))?\b|\b2fa\b|\bmfa\b|\bsecond factor\b", " twofactor "),
+    (r"\bfeature[- ](?:flags?|toggles?)\b|\btoggles?\b", " featureflag "),
+    (r"\bmono[- ]?repos?\b|\b(?:single|one) (?:git )?repositor(?:y|ies)\b", " monorepo "),
+    (r"\brate[- ]?limit\w*\b|\bthrottl\w*\b", " ratelimit "),
+    (r"\b(?:message|event) (?:bus|broker|backbone)\b|\bevent[- ]stream\w*\b|\bdurable log\b|\bcommit log\b|\bpub/?sub\b",
+     " eventstream "),
+    (r"\bkafka\b", " kafka eventstream "),
+    (r"\bin[- ]memory (?:key[- ]value )?(?:store|cache|database|data store)\b", " inmemorystore "),
+    (r"\bredis\b", " redis inmemorystore "),
+    (r"\b(?:protobuf|protocol buffers?)\b", " protobuf rpc grpc "),
+    (r"\bgrpc\b", " grpc rpc "),
+    (r"\bcheck[- ]?outs?\b", " checkout "),
+    (r"\b(?:log|sign)[- ]?(?:in|on)\b|\blogins?\b|\bsign[- ]?ins?\b|\bauthenticat\w*\b", " login "),
+    (r"\boauth[- ]?2\b", " oauth2 "),
+    (r"\bsemantic versioning\b|\bsem[- ]?ver\b", " semver "),
+    (r"\b(?:catalogue|catalogues)\b", " catalog "),
+    (r"\be-mail\w*\b|\bemail\w*\b", " mail "),
+    (r"\b(?:erased|removed|purged|deleted)\b|\bsoft[- ]delete\w*\b", " delete "),
+    (r"\b(?:rotat\w+|replac\w+|swap\w*|renew\w*)\b(?= (?:\w+ ){0,3}(?:every|each|per)\b)|\b(?:rotat\w+|swap\w*|renew\w*)\b", " rotate "),
+    (r"\b(?:adopt|choose|select|pick|standardi[sz]e on|go with|power|powered by)\b", " use "),
+    (r"\b(?:persist|persisted|keep|keeps|kept|save|saved|hold|holds|held|put|stored)\b", " store "),
+    (r"\b(?:quarterly)\b", " every 90 days "),
+    (r"\b(?:docker )?k8s\b", " kubernetes "),
+    (r"\bmongo\b", " mongodb "),
+    (r"\b(?:dynamo)\b", " dynamodb "),
+    (r"\b(?:postgres|pg)\b", " postgresql "),
+    (r"\b(?:json web tokens?)\b", " jwt "),
+    (r"\b(?:content delivery network)\b", " cdn "),
+    (r"\b(?:code review|peer review|reviewed)\b|\bpull request\b", " review "),
+))
+
+
+@lru_cache(maxsize=65536)
+def _fold(text: str) -> str:
+    text = text.lower()
+    for pattern, replacement in _REVIVAL_FOLD:
+        text = pattern.sub(replacement, text)
+    return text
+
+
 @lru_cache(maxsize=65536)
 def _text_words(text: str) -> frozenset[str]:
     """Topic words of a free text (a summary): stems without filler or generic words, technology names KEPT (JSON is the topic of
-    a logging decision), folded by ``_loose``."""
+    a logging decision), folded by ``_loose`` and by ``_fold`` (other words for the same thing)."""
     weak = {contradiction.title_stem(w) for w in _WEAK_TITLE_WORDS}
-    return frozenset(_loose(word) for word in contradiction.title_stems(text) if word not in weak and len(word) > 2)
+    return frozenset(_loose(word) for word in contradiction.title_stems(_fold(text)) if word not in weak and len(word) > 2)
+
+
+@lru_cache(maxsize=65536)
+def _revival_strong(title: str) -> frozenset[str]:
+    """``_strong_title_words`` of the folded title: the words a paraphrase has to share."""
+    return _strong_title_words(_fold(title))
+
+
+_NUMBER = re.compile(r"(?<![\w.])\d[\d,]*(?:\.\d+)?(?![\w])")
+
+
+@lru_cache(maxsize=65536)
+def _numbers(text: str) -> frozenset[str]:
+    return frozenset(match.group(0).replace(",", "").rstrip(".") for match in _NUMBER.finditer(text))
 
 
 @lru_cache(maxsize=65536)
@@ -665,6 +724,29 @@ def revival_words(decision: Decision) -> frozenset[str]:
     return _revival_words(decision.title, getattr(decision, "summary", "") or "")
 
 
+_CONCEPT_TOKENS = ("twofactor featureflag monorepo ratelimit eventstream inmemorystore rpc grpc protobuf checkout oauth2 semver delete "
+                   "rotate mongodb kubernetes postgresql dynamodb jwt cdn").split()
+_CHOICE_WORDS = frozenset(contradiction._MEMBER_STEMS) | {contradiction.title_stem(word) for word in _CONCEPT_TOKENS}
+
+
+@lru_cache(maxsize=65536)
+def _choice_stems(title: str) -> frozenset[str]:
+    """The technology or choice words of a (folded) title: what was actually chosen or dropped ("Elasticsearch", "RabbitMQ")."""
+    return frozenset(word for word in contradiction.title_stems(_fold(title)) if word in _CHOICE_WORDS)
+
+
+@lru_cache(maxsize=65536)
+def _all_stems(title: str, summary: str) -> frozenset[str]:
+    return frozenset(contradiction.title_stems(_fold(title + ". " + summary)))
+
+
+def _choice_dropped(new: Decision, earlier: Decision) -> bool:
+    """The retired decision names a choice and the new one never mentions it (same topic words, another subject: "Elasticsearch for
+    product search" retired, "Product search shows 20 items" proposed)."""
+    chosen = _choice_stems(earlier.title)
+    return bool(chosen) and not chosen & _all_stems(new.title, getattr(new, "summary", "") or "")
+
+
 def is_revival(new: Decision, earlier: Decision, shared: int | None = None) -> bool:
     """Does ``new`` bring back the retired decision ``earlier``: its title again, or the same topic in other words (an overlapping
     scope, at least two strong title words in common, the same stance, and nothing that contradicts it)."""
@@ -673,9 +755,18 @@ def is_revival(new: Decision, earlier: Decision, shared: int | None = None) -> b
     tokens, theirs = _title_set(new.title), _title_set(earlier.title)
     if _negated_title(new.title) != _negated_title(earlier.title):
         return False                # a proposal that says the opposite of a retired one agrees with the retirement
-    if overlap.jaccard(tokens, theirs) >= overlap.NEAR_DUPLICATE_THRESHOLD or (tokens and tokens == theirs):
+    first, second = _numbers(new.title + " " + (getattr(new, "summary", "") or "")), _numbers(
+        earlier.title + " " + (getattr(earlier, "summary", "") or ""))
+    different_value = bool(first and second and not first & second)    # "50,000 per transaction" vs "40,000 per day": another rule
+    if overlap.normalise_title(new.title) == overlap.normalise_title(earlier.title):
         return True
-    mine, other = _strong_title_words(new.title), _strong_title_words(earlier.title)
+    if not different_value and (overlap.jaccard(tokens, theirs) >= overlap.NEAR_DUPLICATE_THRESHOLD or (tokens and tokens == theirs)
+                                or max(overlap.jaccard(overlap.title_tokens(new.title), overlap.title_tokens(earlier.title)),
+                                       overlap.jaccard(tokens, theirs)) >= overlap.NEAR_DUPLICATE_THRESHOLD):
+        return True                 # the same title (also what propose called a near-duplicate): one detector for both
+    if different_value or _choice_dropped(new, earlier):
+        return False
+    mine, other = _revival_strong(new.title), _revival_strong(earlier.title)
     common = len(mine & other) if shared is None else shared
     smaller = min(len(mine), len(other)) or 1
     corroborated = common >= 3 or common / smaller >= 0.75 or len(revival_words(new) & revival_words(earlier)) >= REVIVE_MIN_SHARED_TEXT
@@ -685,7 +776,10 @@ def is_revival(new: Decision, earlier: Decision, shared: int | None = None) -> b
         same_summary = len(mine_text) >= 2 and len(other_text) >= 2 and overlap.jaccard(mine_text, other_text) >= REVIVE_SAME_SUMMARY
         mine_all, other_all = revival_words(new), revival_words(earlier)
         together = len(mine_all & other_all)
-        if not (same_summary or (together >= REVIVE_MIN_SHARED_TEXT
+        # the same named choice (PostgreSQL, Kafka, a concept like two-factor) about the same subject word is enough with one word less
+        same_choice = (len(mine & other) >= 1 and together >= REVIVE_MIN_SHARED_TEXT - 1
+                       and bool(_choice_stems(earlier.title) & _all_stems(new.title, getattr(new, "summary", "") or "")))
+        if not (same_summary or ((together >= REVIVE_MIN_SHARED_TEXT or same_choice)
                                  and together / (min(len(mine_all), len(other_all)) or 1) >= 0.6)):
             return False
     if not (overlap.scope_less(new) or overlap.scope_less(earlier)
@@ -697,15 +791,35 @@ def is_revival(new: Decision, earlier: Decision, shared: int | None = None) -> b
 def _retired_postings(old: list[Decision]) -> dict[str, list[Decision]]:
     postings: dict[str, list[Decision]] = {}
     for item in old:
-        for word in revival_words(item) | _strong_title_words(item.title):
+        for word in revival_words(item) | _revival_strong(item.title):
             postings.setdefault(word, []).append(item)
     return postings
 
 
-def revived_decisions(new: Decision, old: list[Decision], postings: dict[str, list[Decision]],
-                      linked: "set[frozenset[str]] | frozenset" = frozenset(), limit: int = REVIVE_PER_DECISION) -> list[Decision]:
-    """The retired decisions ``new`` brings back, most alike first (found through the words index, not by scanning ``old``)."""
-    mine = revival_words(new) | _strong_title_words(new.title)
+_CLASS_NOTE = re.compile(r"^\s*\[class:\s*(duplicate|withdrawn|merits)\s*\]", re.IGNORECASE)
+NOT_ON_MERITS = ("duplicate", "withdrawn")
+
+
+def retire_class(note: str) -> str:
+    """The class a ``reject`` note records: ``[class: duplicate]`` / ``[class: withdrawn]`` (set by ``reject --duplicate-of ID`` /
+    ``--withdrawn``), else ``merits`` (a plain free-text reason)."""
+    found = _CLASS_NOTE.match(note or "")
+    return found.group(1).lower() if found else "merits"
+
+
+def not_on_merits(events: Iterable) -> frozenset[str]:
+    """Ids of decisions whose (latest) rejection was a duplicate or a withdrawal: nobody decided against the IDEA, so a later
+    proposal of the same thing is not a revival of a retired choice."""
+    latest: dict[str, str] = {}
+    for event in events:
+        if event.action == "reject" and event.decision_ids:
+            latest[event.decision_ids[0]] = retire_class(event.note)
+    return frozenset(identifier for identifier, kind in latest.items() if kind in NOT_ON_MERITS)
+
+
+def _revival_counts(new, old, postings) -> "tuple[dict[str, int], dict[str, Decision]]":
+    """Retired decisions sharing topic words with ``new`` (id -> number of shared words) and the decisions themselves."""
+    mine = revival_words(new) | _revival_strong(new.title)
     tokens = _title_set(new.title)
     counts: dict[str, int] = {}
     found: dict[str, Decision] = {}
@@ -719,10 +833,27 @@ def revived_decisions(new: Decision, old: list[Decision], postings: dict[str, li
     for item in old:        # an exact or near-identical title needs no shared strong word (every word may be generic)
         if item.id not in found and len(old) <= _RETIRED_POSTINGS_MAX and tokens and tokens == _title_set(item.title):
             counts[item.id], found[item.id] = REVIVE_MIN_SHARED, item
+    return counts, found
+
+
+def revival_candidate_ids(new, old, limit: int = 30) -> list[str]:
+    """Ids of the retired decisions (``old``: anything with id, title and summary) that share enough words with ``new`` to be worth
+    reading in full; ``revived_decisions`` then decides. A cheap pre-selection from the metadata index for ``propose``."""
+    counts, _ = _revival_counts(new, old, _retired_postings(old))
+    return sorted(counts, key=lambda i: (-counts[i], i))[:limit]
+
+
+def revived_decisions(new: Decision, old: list[Decision], postings: dict[str, list[Decision]],
+                      linked: "set[frozenset[str]] | frozenset" = frozenset(), limit: int = REVIVE_PER_DECISION,
+                      skip: "frozenset[str] | set[str]" = frozenset()) -> list[Decision]:
+    """The retired decisions ``new`` brings back, most alike first (found through the words index, not by scanning ``old``).
+    This is THE revival detector: ``propose`` and ``review`` both call it. ``skip`` names rejections that were no decision against
+    the idea (duplicate, withdrawn)."""
+    counts, found = _revival_counts(new, old, postings)
     result: list[Decision] = []
     for identifier in sorted(counts, key=lambda i: (-counts[i], i)):
         earlier = found[identifier]
-        if earlier.id == new.id or frozenset((new.id, earlier.id)) in linked or len(result) >= limit:
+        if earlier.id == new.id or frozenset((new.id, earlier.id)) in linked or len(result) >= limit or earlier.id in skip:
             continue
         if is_revival(new, earlier):
             result.append(earlier)
@@ -730,7 +861,7 @@ def revived_decisions(new: Decision, old: list[Decision], postings: dict[str, li
 
 
 def retired_findings(to_check: list[Decision], everything: list[Decision],
-                     linked: set[frozenset[str]]) -> list[CandidateFinding]:
+                     linked: set[frozenset[str]], skip: "frozenset[str]" = frozenset()) -> list[CandidateFinding]:
     """New decisions that revive a RETIRED one (rejected, superseded, deprecated): its title again, or the same topic in
     other words (title and summary) in an overlapping scope. The retired decision is looked up through its topic words,
     so the cost does not grow with the number of retired decisions."""
@@ -740,7 +871,7 @@ def retired_findings(to_check: list[Decision], everything: list[Decision],
     postings = _retired_postings(old)
     findings = []
     for new in sorted(to_check, key=lambda item: (item.created_at, item.id)):
-        for earlier in revived_decisions(new, old, postings, linked):
+        for earlier in revived_decisions(new, old, postings, linked, skip=skip):
             how = {"rejected": "was rejected", "superseded": "was superseded", "deprecated": "was deprecated"}[earlier.status]
             findings.append(CandidateFinding(
                 REVIVES_CODE, "warning",
@@ -808,19 +939,21 @@ def _cover_entry(new: Decision, scope_hits, topics: "_TopicIndex | None", cap: i
     return Covering(new, tuple((row[0], row[1]) for row in ranked), len(rows), complete)
 
 
-def retired_rows(new: Decision, old: list[Decision], postings: dict[str, list[Decision]]) -> list[tuple[Decision, str]]:
+def retired_rows(new: Decision, old: list[Decision], postings: dict[str, list[Decision]],
+                 skip: "frozenset[str]" = frozenset()) -> list[tuple[Decision, str]]:
     return [(earlier, f"RETIRED, {earlier.status}: the same topic was dropped before; read why with `decigraph show {earlier.short_id}`")
-            for earlier in revived_decisions(new, old, postings)]
+            for earlier in revived_decisions(new, old, postings, skip=skip)]
 
 
-def with_retired(entries: dict[str, Covering], targets: list[Decision], everything: Iterable[Decision]) -> None:
+def with_retired(entries: dict[str, Covering], targets: list[Decision], everything: Iterable[Decision],
+                 skip: "frozenset[str]" = frozenset()) -> None:
     """Put the retired decisions a target revives at the top of its covering list, marked as retired (``entries`` is updated)."""
     old = [item for item in everything if item.status in RETIRED_STATUSES]
     if not old:
         return
     postings = _retired_postings(old)
     for new in targets:
-        extra = retired_rows(new, old, postings)
+        extra = retired_rows(new, old, postings, skip)
         if not extra:
             continue
         entry = entries.get(new.id) or Covering(new, (), 0, True)
@@ -828,7 +961,7 @@ def with_retired(entries: dict[str, Covering], targets: list[Decision], everythi
 
 
 def covering_accepted(targets: list[Decision], accepted: list[Decision], cap: int = COVER_CAP,
-                      retired: Iterable[Decision] = ()) -> dict[str, Covering]:
+                      retired: Iterable[Decision] = (), skip: "frozenset[str]" = frozenset()) -> dict[str, Covering]:
     """For each target the other accepted decisions that cover its path, component or topic (one pass over an index), ranked by
     how much wording they share with the target; with ``retired`` also the rejected/deprecated/superseded decisions it revives."""
     pool = overlap.OverlapIndex(accepted)
@@ -850,7 +983,7 @@ def covering_accepted(targets: list[Decision], accepted: list[Decision], cap: in
         result[new.id] = _cover_entry(new, hits, topics, cap, complete)
     retired = list(retired)
     if retired:
-        with_retired(result, targets, retired)
+        with_retired(result, targets, retired, skip)
     return result
 
 

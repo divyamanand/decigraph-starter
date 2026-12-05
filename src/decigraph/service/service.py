@@ -1043,6 +1043,7 @@ class DecisionService:
 
     def overlaps_for(self, decision: Decision) -> overlap.OverlapReport:
         """Other accepted/proposed decisions sharing this decision's scope, and likely duplicates of its title."""
+        from decigraph import candidates
         index = meta_index.open_index(self.repository_root, self.decisions.storage_dir)
         rows = index.refresh() if index is not None else {}
         if index is not None and not index.bad():
@@ -1051,13 +1052,43 @@ class DecisionService:
             first = overlap.find_overlaps([row.as_decision_like() for row in rows.values()], decision.scope.paths,
                                           decision.title, components=decision.scope.components, exclude_id=decision.id, topic_for=decision)
             wanted = {found.decision.id for found in (*first.overlaps, *first.duplicates, *first.superseded)}
+            retired_rows = [row.as_decision_like() for row in rows.values()
+                            if row.status in candidates.RETIRED_STATUSES and row.id != decision.id]
+            wanted |= set(candidates.revival_candidate_ids(decision, retired_rows)) if retired_rows else set()
             decisions = [record for identifier in sorted(wanted)
                          if (record := self.decisions.read_uncached(identifier)) is not None]
         else:
             decisions, _ = self._load()
         return overlap.find_overlaps(decisions, decision.scope.paths, decision.title,
                                      components=decision.scope.components, exclude_id=decision.id,
-                                     new=decision, limit=overlap.MAX_OVERLAPS)
+                                     new=decision, limit=overlap.MAX_OVERLAPS,
+                                     skip_retired=self.non_merit_rejections(item.id for item in decisions if item.status == "rejected"))
+
+    def non_merit_rejections(self, rejected_ids: Iterable[str]) -> frozenset[str]:
+        """Which of these rejected decisions were rejected as a duplicate or a withdrawal (``reject --duplicate-of`` /
+        ``--withdrawn``): no decision against the idea, so a later proposal of it is not a revival. Reads the one event that
+        wrote each rejected file (head index), or the whole journal when there is no index."""
+        import json
+        from decigraph import candidates, journal_index
+        wanted = list(dict.fromkeys(rejected_ids))
+        if not wanted:
+            return frozenset()
+        index = journal_index.for_directory(self.journal.storage_dir)
+        events = None
+        if index is not None:
+            try:
+                index.refresh()
+                events = []
+                for identifier in wanted:
+                    entry = index.recorded.get(identifier)
+                    if entry is None:
+                        continue
+                    events.append(JournalEvent.model_validate(json.loads((self.journal.storage_dir / entry[0]).read_text(encoding="utf-8"))))
+            except (OSError, ValueError):
+                events = None
+        if events is None:
+            events = self.journal.list_all()
+        return candidates.not_on_merits(event for event in events if event.decision_ids and event.decision_ids[0] in set(wanted))
 
     def policy(self) -> DecisionPolicy:
         return DecisionPolicy.load(self.base_dir)
