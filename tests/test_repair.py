@@ -78,10 +78,15 @@ def test_review_and_verify_agree_when_the_merge_kept_the_older_side(git_repo):
 def test_repair_relinks_and_both_checks_pass(git_repo, monkeypatch, capsys):
     pg = merged_after_accept_vs_reject(git_repo, "accept")
     monkeypatch.chdir(git_repo)
-    assert main(["repair", "--dry-run"]) == 0
+    keep = ["--keep-over-rejection", pg.id]          # keeping the accepted file over Ben's reject must be named
+    assert main(["repair"]) == 1                     # plain repair refuses to reverse a person's reject silently
+    assert "--keep-over-rejection" in capsys.readouterr().out
+    assert main(["repair", "--dry-run"]) == 0        # a dry run only prints the plan (the refusal)
+    assert "refuse" in capsys.readouterr().out
+    assert main(["repair", "--dry-run", *keep]) == 0
     assert "relink" in capsys.readouterr().out.lower()
     assert ("hash_mismatch", "error") in verify_codes(git_repo)                  # dry run changed nothing
-    assert main(["repair"]) == 0
+    assert main(["repair", *keep]) == 0
     assert verify_codes(git_repo) == []                                            # the relink settled the fork
     commit(git_repo, "repair")
     report = review.review(git_repo, "main", "HEAD")
@@ -117,7 +122,8 @@ def test_repair_refuses_an_unforked_decision(git_repo, monkeypatch, capsys):
 def test_repair_that_decides_between_accept_and_reject_is_for_people_only(git_repo, monkeypatch, capsys):
     merged_after_accept_vs_reject(git_repo, "accept")
     monkeypatch.chdir(git_repo)
-    assert main(["repair", "--as-agent", "bot1"]) == 1
+    named = next((git_repo / ".decisions" / "decisions").glob("dec_*.md")).stem
+    assert main(["repair", "--as-agent", "bot1", "--keep-over-rejection", named]) == 1
     assert "human" in capsys.readouterr().err.lower()
     assert ("hash_mismatch", "error") in verify_codes(git_repo)
 
