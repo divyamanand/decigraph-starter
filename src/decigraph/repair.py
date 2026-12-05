@@ -47,7 +47,23 @@ class RepairItem:
         return bool(set(self.other_statuses) - {self.kept_status})
 
 
-def plan(root: str | Path, directory: str = ".decisions", *, acknowledge: bool = False) -> list[RepairItem]:
+def _guard_rejection(item: RepairItem, group: list[verify.HashedEvent], named: tuple[str, ...]) -> RepairItem:
+    """Refuse to keep a proposed/accepted file over a person's rejection unless the repairer named the decision."""
+    if (item.kept_status not in verify.LIVE_STATUSES or "rejected" not in item.other_statuses
+            or any(item.decision_id.startswith(name) for name in named if name)):
+        return item
+    who = next((f"{e.event.actor.display()} ({e.event.event_id})" for e in group
+                if e.event.action == "reject" and e.event.actor.kind == "human"), "a person")
+    return RepairItem(
+        item.decision_id, item.title, "refuse",
+        f"keeping this file ({item.kept_status}) would silently reverse the rejection by {who}: the merge dropped it. "
+        "Either restore the rejected file (`git checkout --ours -- <file>` or `--theirs`, whichever side holds it), or, if "
+        f"a person really means to overrule the rejection, run `decigraph repair --acknowledge --keep-over-rejection "
+        f"{item.decision_id}` as an approver (recorded in the journal).")
+
+
+def plan(root: str | Path, directory: str = ".decisions", *, acknowledge: bool = False,
+         keep_over_rejection: tuple[str, ...] = ()) -> list[RepairItem]:
     """What repair would do for every decision whose file does not match its newest journal event.
 
     With ``acknowledge`` it also plans a relink for each forked decision whose file already matches its newest
@@ -89,26 +105,27 @@ def plan(root: str | Path, directory: str = ".decisions", *, acknowledge: bool =
         leaf_events: dict[str, str] = {hash_: tip.event_hash for hash_, tip in tips.items()}
         if status == "ok" and pending and len(leaves) >= 2:
             found = verify.dropped_changes(group, decision_id, current)
-            items.append(RepairItem(decision_id, title, "relink",
-                                    "the merge kept one side of the file and dropped changes of the other branch; "
-                                    "record that choice in the journal",
-                                    kept_status=leaves.get(current), current_hash=current, revision=decision.revision,
-                                    other_statuses=tuple(sorted({status_ or "" for hash_, status_ in leaves.items()
-                                                                 if hash_ != current})),
-                                    dropped=tuple(verify.dropped_message(title, item) for item in found),
-                                    dropped_refs=tuple(verify.dropped_ref(item) for item in found)))
+            items.append(_guard_rejection(RepairItem(
+                decision_id, title, "relink",
+                "the merge kept one side of the file and dropped changes of the other branch; "
+                "record that choice in the journal",
+                kept_status=leaves.get(current), current_hash=current, revision=decision.revision,
+                other_statuses=tuple(sorted({status_ or "" for hash_, status_ in leaves.items() if hash_ != current})),
+                dropped=tuple(verify.dropped_message(title, item) for item in found),
+                dropped_refs=tuple(verify.dropped_ref(item) for item in found)), group, keep_over_rejection))
         elif status == "ok":
             newest_leaf = max((item.event.timestamp for item in ordinary if item.file_hash not in followed),
                               default=None)
             settled = any(item.event.action == verify.RELINK and item.event.timestamp > newest_leaf for item in group)
             if len(leaves) >= 2 and not settled:
-                items.append(RepairItem(decision_id, title, "relink",
-                                        "the merged branches both changed it and the file already matches the newest "
-                                        "event; record that the merge is settled",
-                                        kept_status=leaves.get(current), current_hash=current,
-                                        other_statuses=tuple(sorted({status_ or "" for hash_, status_ in leaves.items()
-                                                                     if hash_ != current})),
-                                        revision=decision.revision))
+                items.append(_guard_rejection(RepairItem(
+                    decision_id, title, "relink",
+                    "the merged branches both changed it and the file already matches the newest "
+                    "event; record that the merge is settled",
+                    kept_status=leaves.get(current), current_hash=current,
+                    other_statuses=tuple(sorted({status_ or "" for hash_, status_ in leaves.items()
+                                                 if hash_ != current})),
+                    revision=decision.revision), group, keep_over_rejection))
         elif len(leaves) < 2:
             items.append(RepairItem(decision_id, title, "refuse",
                                     "its journal chain is not forked, so the file was changed by hand or the journal "

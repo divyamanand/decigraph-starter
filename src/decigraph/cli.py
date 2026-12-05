@@ -918,7 +918,8 @@ def cmd_repair(args: argparse.Namespace) -> None:
     root = find_root(args.root)
     if not (root / DIRECTORY).is_dir():
         raise CliError(f"No decisions in {root} yet. Run: decigraph init")
-    items = repair_module.plan(root, DIRECTORY, acknowledge=bool(getattr(args, "acknowledge", False)))
+    items = repair_module.plan(root, DIRECTORY, acknowledge=bool(getattr(args, "acknowledge", False)),
+                               keep_over_rejection=tuple(getattr(args, "keep_over_rejection", None) or ()))
     data: dict[str, Any] = {"items": [{"decision_id": i.decision_id, "title": i.title, "action": i.action,
                                        "reason": i.reason, "kept_status": i.kept_status} for i in items],
                             "dry_run": bool(args.dry_run)}
@@ -1366,6 +1367,9 @@ def build_parser() -> argparse.ArgumentParser:
     sub.add_argument("--dry-run", action="store_true", help="show what would be re-linked; write nothing")
     sub.add_argument("--acknowledge", action="store_true",
                      help="also record that a merged fork whose file already matches is settled (stops chain_forked notes)")
+    sub.add_argument("--keep-over-rejection", action="append", default=[], metavar="ID",
+                     help="decision id (or id prefix) whose file may stay proposed/accepted although a person rejected it "
+                          "on the other branch; without it `repair` refuses to reverse a rejection silently (repeatable)")
 
     sub = add("doctor", cmd_doctor, "Show which protections are on (informational; exits 0 unless --strict)")
     sub.add_argument("--fix", action="store_true",

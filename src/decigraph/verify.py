@@ -9,6 +9,8 @@ never failures: they are skipped and counted as unverified.
 """
 from __future__ import annotations
 
+import re
+
 from dataclasses import dataclass, field
 from datetime import timedelta
 
@@ -378,6 +380,13 @@ HAND_EDIT_HELP = (
     "proposal. `decigraph repair` is only for re-linking a merge of two branches; it refuses a hand edit.")
 
 
+def duplicate_event_message(event_id: str, paths: list[str]) -> str:
+    return (f"journal event {event_id} is stored in {len(paths)} files ({', '.join(paths)}). An event exists once; a "
+            "copy under another file name is a replayed or forged record (it can repeat an approval or move an event "
+            "in time). Delete the copies and keep the file that `decigraph` wrote (its name is the event's timestamp "
+            "and id).")
+
+
 def conflict_message(path: str) -> str:
     return (f"{path} still contains git conflict markers (<<<<<<< ... ======= ... >>>>>>>): a merge conflict was "
             "staged without being resolved. Pick one side with `git checkout --ours -- <file>` or "
@@ -395,7 +404,10 @@ def mismatch_message(title: str, forked: bool) -> str:
 
 
 # Events that change what the decision says or carries; a dropped accept/reject is a choice repair asks a person about.
-CONTENT_ACTIONS = frozenset({"amend", "rescope", "implement", "correct", "approve"})
+# Status events (accept, reject, deprecate, supersede) count too: a merge that keeps the other branch's file silently
+# reverses a person's decision (a dropped reject lets the proposal be accepted later).
+STATUS_ACTIONS = frozenset({"accept", "reject", "deprecate", "supersede"})
+CONTENT_ACTIONS = frozenset({"amend", "rescope", "implement", "correct", "approve"}) | STATUS_ACTIONS
 
 
 def dropped_changes(group: list[HashedEvent], decision_id: str, current_hash: str | None,
@@ -444,6 +456,13 @@ def dropped_changes(group: list[HashedEvent], decision_id: str, current_hash: st
     relinked = max((item.event.timestamp for item in group if item.event.action == RELINK), default=None)
     found = [item for item in group if item.event.event_id not in keep and item.event.action in CONTENT_ACTIONS
              and (c := decision_change(item.event, decision_id)) is not None and c.after_hash]
+    # A dropped status decision is overruled (not lost) when the kept side holds a NEWER status change.
+    newest_kept_status = max((item.event.timestamp for item in group if item.event.event_id in keep
+                              and (c := decision_change(item.event, decision_id)) is not None
+                              and c.after_status != c.before_status and c.after_status is not None), default=None)
+    if newest_kept_status is not None:
+        found = [item for item in found if not (item.event.action in STATUS_ACTIONS
+                                                and item.event.timestamp < newest_kept_status)]
     if settled:
         after = max(settled)
         later = [item for item in group if item.event.event_id in keep and item.event.timestamp > after
@@ -618,6 +637,50 @@ def _descends(by_hash: dict[str, HashedEvent], start: HashedEvent, goal: str) ->
     return False
 
 
+_KEPT_OVER_REJECTION = re.compile(r"kept \w+ over [^;]*\brejected\b")
+
+
+def dropped_rejection(events: list[HashedEvent], decision_id: str, index: dict[str, list[HashedEvent]],
+                      current_hash: str | None) -> HashedEvent | None:
+    """A person's ``reject`` that the file on disk does not contain and that nobody later overruled, or None.
+
+    ``terminal_event`` leaves a rejection on a sibling branch to ``repair`` (a contest between accept and reject needs
+    a person). That is only safe while the file does not match its newest event, because then ``hash_mismatch`` makes
+    someone look. When the file DOES match a branch tip (a merge resolution kept the newer side and ``verify`` is
+    otherwise quiet) the dropped reject is silently reversed, so it is an error unless the journal holds a later
+    decision by a person: an accept, or a ``relink`` that records keeping the file over the rejection (what
+    ``decigraph repair --keep-over-rejection`` writes).
+    """
+    if current_hash is None:
+        return None
+    writers = index.get(decision_id, [])
+    tips = [item for item in writers if (decision_change(item.event, decision_id) or RecordChange(
+        record_id="", kind="decision", change="updated")).after_hash == current_hash]
+    if not tips:
+        return None                         # the file matches no event: hash_mismatch already reports it
+    by_hash = {item.file_hash: item for item in writers}
+    for item in writers:
+        change = decision_change(item.event, decision_id)
+        if (change is None or change.after_status != "rejected" or change.before_status not in (None, "proposed")
+                or item.event.actor.kind != "human"):
+            continue
+        if any(_descends(by_hash, tip, item.file_hash) for tip in tips):
+            continue                        # the file's own history leads through the rejection
+        for later in writers:
+            if later.event.timestamp <= item.event.timestamp or later.event.actor.kind != "human":
+                continue
+            after = decision_change(later.event, decision_id)
+            if after is None:
+                continue
+            if later.event.action == "accept" and after.after_status == "accepted":
+                break
+            if later.event.action == RELINK and _KEPT_OVER_REJECTION.search(later.event.note or ""):
+                break
+        else:
+            return item
+    return None
+
+
 def regression_message(title: str, status: str, terminal: str, item: HashedEvent | None) -> str:
     where = f" ({item.event.action} by {item.event.actor.display()}, event {item.event.event_id})" if item else ""
     return (f"'{title}' is {status} in the file, but the journal recorded it as {terminal}{where}. A superseded, "
@@ -638,6 +701,9 @@ def status_regression_issues(events: list[HashedEvent], statuses: dict[str, str]
         if status not in LIVE_STATUSES or (only is not None and decision_id not in only):
             continue
         found = terminal_event(events, decision_id, index, (hashes or {}).get(decision_id))
+        if found is None:
+            dropped = dropped_rejection(events, decision_id, index, (hashes or {}).get(decision_id))
+            found = (dropped, "rejected") if dropped is not None else None
         if found is not None:
             item, terminal = found
             issues.append(Issue("status_regression", "error",

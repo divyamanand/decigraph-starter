@@ -19,6 +19,20 @@ change is defined in [docs/semver-policy.md](docs/semver-policy.md).
   disabled safeguards ("skip encryption", "disable MFA", "password only", "retries set to zero", "never rollback"), unlimited and forever as numbers, opt-in versus on by default,
   where state is stored, encryption in transit only, views versus tables and history versus overwrite. Measured on 46 pairs written beforehand: 32 to 35 caught; 21 to 45 of 45 on the reproductions.
 - An "opposite choices" reason now names the words that put each decision on its side, and a noun such as "unsafe blocks" no longer reads as blocking.
+### Fixed (grandfathering anchor, dropped rejections)
+- Grandfathering is anchored at the event that brought a decision to `accepted`, not at the newest event that leaves it
+  accepted: `implement`, a relink, `comment` or `link` on an old accepted decision no longer makes `verify`, `validate` and
+  `review` fail `accepted_without_quorum` after `required_approvals` is raised (same for `allow_self_approval` and
+  `approvers`). An accept in the same second as the commit that tightens the rules is grandfathered (it used to fail closed).
+- `decigraph correct`: swapping one joining word for another (`and`/`or`, `in`/`at`, `to`/`from`, `before`/`after`,
+  `with`/`without`, `if`/`unless`) is a meaning change (back to `proposed`, a second approver), not a typo.
+- A person's `reject` dropped by a merge resolution that kept the other branch's file is `status_regression` (error) and
+  `merge_dropped_change` (warning until `repair` records it); `merge_dropped_change` now also covers dropped accept, reject,
+  deprecate and supersede events. `repair --acknowledge` refuses to keep a proposed or accepted file over a rejection unless the
+  repairer names it with `--keep-over-rejection <id>`.
+- A journal event stored under a second file name (same event id) is `journal_duplicate_event` (error) in `verify` and `review`.
+- pm-guide and the security model say that a `repair` which decides a status needs an approver (a bot or agent is refused) and
+  give the merge-queue path. The README status-resurrect claim now runs the merge repro.
 
 ### Changed (H60, H63; AC4, AC7)
 - Tightening `allow_self_approval` or `approvers` no longer invalidates decisions accepted earlier: `validate`, `verify` and
