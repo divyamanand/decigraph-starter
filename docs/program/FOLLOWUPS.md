@@ -45,3 +45,20 @@
 - verify replay (AB6): repos that tightened allow_self_approval without committed config history fail `verify` on old self-approvals; rescope events not replayed in whole-tree mode.
 - Wave 11 builders R3 and (partly) others wrote code before tests for some units.
 - Round-6 reviewers hit a one-off pip wheel-build failure when building the shared source dir concurrently: round 7 brief tells them to clone first.
+
+## Wave 12 (AC1-AC8), found at merge or flagged by builders
+Design choices that change or weaken a documented guarantee (a human should confirm):
+- S4/H60: grandfathering reads COMMITTED config history. An event dated before the first committed config.yaml is judged by built-in defaults, so a self-approval there is a warning, not an error. Residual risk: a hand-forged self-approval backdated before the first config commit (backdating checks and base-policy review of new events still apply).
+- S4/H63: under `merge_group` the approval check is skipped as info (`verification_skipped_merge_group`); a repo whose ONLY decigraph trigger is merge_group gets no approval verification (doctor warns). The stricter option (verify the PR approvals recorded for the queue head) is not built.
+- S4/H63: the foreign-event excuse is STRICTER: a platform-confirmed approval excuses a foreign-authored event only if the commit author is in author_aliases or trusted_committers. This breaks the previously documented squash flow where an author mapped only under `identities` carried others' events.
+- S4/H63: `codeowner_teams` is a trust list read from the base config only; it goes stale when team membership changes without a config PR, and is used only when the API cannot read the team. Real GitHub team expansion untested (local stub only).
+- R4/H61: a wording-only `correct` at required_approvals>=2 keeps the decision accepted and RE-BINDS other people's earlier approvals to the new text hash (visible note on each). Confirm this is acceptable.
+- R4/H59: a rejection that only competed with another branch's accept of the same proposal is not a status_regression (contested exception); superseded/deprecated always count.
+- T4/H62: review compares each new decision in full with only the 12 most alike overlapping accepted decisions (info `candidate_compare_capped` counts the rest) and summarises overlap per component above 300 changed decisions: a real recall trade-off in very dense folders. Bulk-accept conflict checking runs only up to 1,000 chosen decisions (`not_checked_for_conflicts`); an existing edge between a pair counts as settled there, not the stricter review waiver rules.
+Known limits after wave 12:
+- Q4/H58: recall generalises poorly: held-out (never-tuned) 11/37 = 30% (unmodified 24%), tuned-on 87%. The lexicon fixes the classes it names; a paraphrase class nobody added is mostly missed. 13 tuned-on pairs still missed (listed in tests/test_contradiction_h58.py).
+- P4/H57: contradictions on UNRELATED folders with only one shared title word stay undetected (documented claim row); bare names ("the orders service") are not inferred as scope at import.
+- Review of 3,800 added accepted decisions: 27.5 s against a 30 s test budget (T4 measured 24.6 s before the merge; a quadratic `_statuses` call in R4's status_regression review check cost ~8 s and was fixed at merge). Thin margin on slower hosts; find_overlaps + heuristic_checker dominate (profile: ~20 s of ~60 s profiled).
+- T4 and Q4 wrote some code before the failing test (T4: profile-first for speed; tests not seen failing against old code). Noted per the process rule.
+- Wave-12 builders' proposed decisions (about 15) sit in .decisions/ awaiting a human.
+- r5: per-clone merge driver is still not installed by anything in a fresh clone/sandbox; r6: signed-commit recipes for multi-author rebases and agent swarms in one checkout are not solved; r6: the Action has still never run end to end (CampX rule).

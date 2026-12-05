@@ -1399,17 +1399,18 @@ def _group_info(findings: list[Finding]) -> list[Finding]:
 
 def _regression_findings(before: State, after: State, titles: dict[str, str]) -> list[Finding]:
     """status_regression: a retired decision (superseded, rejected, deprecated) that is proposed or accepted again."""
+    before_status, after_status = _statuses(before), _statuses(after)     # once: a per-decision call is quadratic
     known = {issue.decision_ids for issue in verify.status_regression_issues(
-        before.hashed_events(), _statuses(before), titles, hashes=before.decision_hashes)}
+        before.hashed_events(), before_status, titles, hashes=before.decision_hashes)}
     found = [Finding(issue.code, issue.level, issue.message, issue.decision_ids, new=issue.decision_ids not in known)
-             for issue in verify.status_regression_issues(after.hashed_events(), _statuses(after), titles,
+             for issue in verify.status_regression_issues(after.hashed_events(), after_status, titles,
                                                         hashes=after.decision_hashes)]
     covered = {finding.decision_ids for finding in found}
     for identifier, decision in sorted(after.decisions.items()):
         previous = before.decisions.get(identifier)
         if previous is None or (identifier,) in covered:
             continue
-        was, now = _statuses(before)[identifier], _statuses(after)[identifier]
+        was, now = before_status[identifier], after_status[identifier]
         if was in verify.TERMINAL_STATUSES and now in verify.LIVE_STATUSES:
             found.append(Finding("status_regression", "error",
                                  verify.regression_message(titles.get(identifier, identifier), now, was, None),
