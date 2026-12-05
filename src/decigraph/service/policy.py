@@ -99,6 +99,9 @@ def _touches(rule_path: str, pattern: str) -> bool:
     return scope_paths.may_overlap(rule_path.lower(), pattern.lower())   # case-insensitive: macOS/Windows checkouts
 
 
+RETIRE_VOTE = "[retire-vote]"       # note prefix of the comment a person records toward a quorum retirement
+
+
 class DecisionPolicy(StrictModel):
     allow_agent_accept: StrictBool = True
     required_approvals: Annotated[StrictInt, Field(ge=1, le=20)] = 1
@@ -112,6 +115,10 @@ class DecisionPolicy(StrictModel):
     # candidate conflict with an accepted one: link the pair (conflicts_with, supersedes, depends_on, related_to
     # with a note such as "independent: ...") to resolve it.
     required_triage: StrictBool = False
+    # Retiring (deprecating) an ACCEPTED decision needs required_approvals distinct people, like accepting it did.
+    # Off (default): one approver may deprecate alone and `decigraph review` warns (retired_below_quorum); on: the
+    # service collects the people first and review makes a lone retirement an error.
+    retire_requires_quorum: StrictBool = False
     # Minutes an event may be dated before the event it follows before that counts as backdating (H31). Colleagues'
     # clocks differ; within this window the finding is info (event_clock_skew), beyond it event_out_of_order /
     # chain_broken stay errors.
@@ -356,6 +363,8 @@ class DecisionPolicy(StrictModel):
             found.append((False, "require_signed_commits turned off"))
         if self.required_triage and not new.required_triage:
             found.append((False, "required_triage turned off"))
+        if self.retire_requires_quorum and not new.retire_requires_quorum:
+            found.append((False, "retire_requires_quorum turned off"))
         if self.candidate_check != "off" and new.candidate_check == "off":
             found.append((False, "candidate_check turned off"))
         new_rules = {scope_paths.normalize(rule.path): rule for rule in new.path_approvers}

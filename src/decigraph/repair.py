@@ -27,7 +27,21 @@ from decigraph.service.policy import DecisionPolicy
 from decigraph.service.unit_of_work import UnitOfWork
 
 
-MIN_KEEP_PREFIX = 8        # characters of a decision id that --keep-over-rejection needs ("dec_" alone matched all)
+MIN_KEEP_PREFIX = 8        # hex characters AFTER "dec_" that --keep-over-rejection needs ("dec_" alone matched all)
+
+
+def keep_name(name: str) -> str:
+    """The hex part of a --keep-over-rejection value ("dec_3fa9c1d2" and "3fa9c1d2" both give "3fa9c1d2")."""
+    name = (name or "").strip()
+    return name[4:] if name.startswith("dec_") else name
+
+
+def keep_name_ok(name: str) -> bool:
+    return len(keep_name(name)) >= MIN_KEEP_PREFIX
+
+
+def names_decision(name: str, decision_id: str) -> bool:
+    return keep_name_ok(name) and decision_id.startswith("dec_" + keep_name(name))
 
 
 @dataclass(frozen=True)
@@ -53,7 +67,7 @@ class RepairItem:
 def _guard_rejection(item: RepairItem, group: list[verify.HashedEvent], named: tuple[str, ...]) -> RepairItem:
     """Refuse to keep a proposed/accepted file over a person's rejection unless the repairer named the decision."""
     if (item.kept_status not in verify.LIVE_STATUSES or "rejected" not in item.other_statuses
-            or any(len(name) >= MIN_KEEP_PREFIX and item.decision_id.startswith(name) for name in named if name)):
+            or any(names_decision(name, item.decision_id) for name in named if name)):
         return item
     who = next((f"{e.event.actor.display()} ({e.event.event_id})" for e in group
                 if e.event.action == "reject" and e.event.actor.kind == "human"), "a person")
@@ -150,12 +164,12 @@ def plan(root: str | Path, directory: str = ".decisions", *, acknowledge: bool =
         else:
             others = tuple(sorted({status or "" for hash_, status in leaves.items() if hash_ != current}))
             dropped = tuple(verify.dropped_message(title, item) for item in verify.dropped_changes(group, decision_id, current))
-            items.append(RepairItem(decision_id, title, "relink",
-                                    "the merge kept one branch's file; record that choice in the journal",
-                                    kept_status=leaves[current], other_statuses=others, current_hash=current,
-                                    revision=decision.revision, dropped=dropped,
-                                    dropped_refs=tuple(verify.dropped_ref(item) for item in
-                                                       verify.dropped_changes(group, decision_id, current))))
+            items.append(_guard_rejection(RepairItem(
+                decision_id, title, "relink", "the merge kept one branch's file; record that choice in the journal",
+                kept_status=leaves[current], other_statuses=others, current_hash=current,
+                revision=decision.revision, dropped=dropped,
+                dropped_refs=tuple(verify.dropped_ref(item) for item in
+                                   verify.dropped_changes(group, decision_id, current))), group, keep_over_rejection))
     return items
 
 

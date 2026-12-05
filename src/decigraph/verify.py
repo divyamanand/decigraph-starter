@@ -397,8 +397,10 @@ def conflict_message(path: str) -> str:
 def mismatch_message(title: str, forked: bool) -> str:
     if forked:
         return (f"'{title}' does not match its journal: the file differs from what the newest event recorded, and the "
-                "journal for this decision has a fork (chain_forked), so this looks like a merge: run "
-                "`decigraph repair --dry-run` to see what it would record.")
+                "journal for this decision has a fork (chain_forked), so this looks like a merge, or a rebase onto a "
+                "branch that changed the same decision (the rebased file differs from the newest event): run "
+                "`decigraph repair --dry-run` to see what it would record, then `decigraph repair` and "
+                "`decigraph commit`. If you edited the file by hand instead, restore it and use decigraph.")
     return (f"'{title}' does not match its journal: the file differs from what the newest event recorded. "
             "It was edited by hand, or the journal was altered." + HAND_EDIT_HELP)
 
