@@ -285,18 +285,13 @@ def test_tightening_to_exactly_n_approvers_without_self_approval_warns_policy_ma
     assert report.failed("warnings") and not report.failed("errors")
 
 
-def test_a_templated_import_caps_cross_path_candidate_warnings_to_a_summary(git_repo):
-    service = triage_repo(git_repo, "")
-    git(git_repo, "add", "-A")
-    git(git_repo, "commit", "-q", "-m", "base")
-    git(git_repo, "checkout", "-q", "-b", "feature")
-    for i in range(80):
-        d = service.propose(Decision(title=f"Reporting job {i} exports to bucket reports-{i}",
-                                     summary=f"Report {i} goes to bucket reports-{i}.",
-                                     scope=Scope(paths=[f"jobs/report{i}"])), actor=BEN).decisions[0]
-        service.accept(d.id, actor=ALICE)
-    git(git_repo, "add", "-A")
-    git(git_repo, "commit", "-q", "-m", "feature")
-    report = review.review(git_repo, "main", "HEAD")
-    cross = [f for f in report.findings if f.code == "cross_path_candidate"]
-    assert len(cross) <= 51, len(cross)
+def test_cross_path_candidate_warnings_are_capped_to_a_per_code_summary_after_fifty():
+    from decigraph.review import Finding, _cap_cross_path
+    many = [Finding("cross_path_candidate", "warning", f"pair {i} may conflict", (f"dec_{i}a", f"dec_{i}b")) for i in range(60)]
+    other = Finding("candidate_conflict", "warning", "x", ("dec_x", "dec_y"))
+    kept = _cap_cross_path([*many, other])
+    cross = [f for f in kept if f.code == "cross_path_candidate"]
+    assert len(cross) == 51 and other in kept
+    assert [f.message for f in cross[:50]] == [f.message for f in many[:50]]
+    assert "10 more" in cross[-1].message and cross[-1].count == 10 and cross[-1].level == "warning"
+    assert len(_cap_cross_path(many[:50])) == 50

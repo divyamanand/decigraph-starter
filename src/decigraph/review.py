@@ -1422,6 +1422,33 @@ def _star_findings(stars: dict, before: State) -> list[Finding]:
     return out
 
 
+CROSS_PATH_LISTED_MAX = 50     # a templated import can raise hundreds of these (warning only); past this, one summary
+
+
+def _cap_cross_path(findings: list[Finding]) -> list[Finding]:
+    """AF5: the first CROSS_PATH_LISTED_MAX cross_path_candidate warnings stay as they are, the rest become ONE summary."""
+    kept: list[Finding] = []
+    extra: list[Finding] = []
+    seen = 0
+    for item in findings:
+        if item.code != candidates.CROSS_PATH_CODE:
+            kept.append(item)
+        elif seen < CROSS_PATH_LISTED_MAX:
+            seen += 1
+            kept.append(item)
+        else:
+            extra.append(item)
+    if extra:
+        ids = tuple(dict.fromkeys(identifier for item in extra for identifier in item.decision_ids))
+        kept.append(Finding(
+            candidates.CROSS_PATH_CODE, "warning",
+            f"{len(extra)} more cross_path_candidate pair(s) are not listed (the first {CROSS_PATH_LISTED_MAX} are above): "
+            "decisions in other folders whose titles share topic words and look contradictory. A templated import "
+            "does this. Run `decigraph review --json` for every pair, or `decigraph link A conflicts_with B` for a real one; "
+            "this warning never blocks a merge.", ids, count=len(extra)))
+    return kept
+
+
 def _bulk_waiver_findings(new_events: list[JournalEvent]) -> list[Finding]:
     """H41: a bulk triage waiver (`decigraph triage waive`) is ONE info finding with the number of pairs it covers.
 
@@ -1915,7 +1942,8 @@ def review(root: str | Path, base: str, head: str | None = None, *, directory: s
     report.findings.extend(_rename_findings(root, base_commit, head, after))
     report.findings.extend(_supersede_scope_findings(report, after))
     coverage: dict[str, candidates.Covering] = {}
-    report.findings.extend(_cluster_candidate_findings(candidates.review_findings(policy, before, after, coverage), before))
+    report.findings.extend(_cap_cross_path(_cluster_candidate_findings(
+        candidates.review_findings(policy, before, after, coverage), before)))
     report.covering = sorted((entry for entry in coverage.values() if entry.covered_by), key=lambda entry: entry.decision.id)
     report.findings.extend(_bulk_waiver_findings(new_events))
     report.findings.extend(_bulk_action_findings(new_events))
