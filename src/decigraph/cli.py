@@ -482,7 +482,9 @@ def _accepted_now(service) -> list:
 
 
 def _retired_now(service) -> list:
-    return service.rows_with_status(candidates.RETIRED_STATUSES)
+    rows = service.rows_with_status(candidates.RETIRED_STATUSES)
+    skip = service.non_merit_rejections(row.id for row in rows if row.status == "rejected")    # a duplicate/withdrawn reject is no retired choice
+    return [row for row in rows if row.id not in skip]
 
 
 def _read_heading(*, recorded: bool) -> str:

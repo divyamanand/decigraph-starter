@@ -328,7 +328,7 @@ def find_overlaps(decisions: Iterable[Decision], scope_paths_: Iterable[str], ti
                   components: Iterable[str] = (), exclude_id: str | None = None,
                   threshold: float = NEAR_DUPLICATE_THRESHOLD, new: Decision | None = None,
                   limit: int | None = None, index: "OverlapIndex | None" = None, topics: bool | None = None,
-                  topic_for: Decision | None = None) -> OverlapReport:
+                  topic_for: Decision | None = None, skip_retired: "frozenset[str] | set[str]" = frozenset()) -> OverlapReport:
     """Accepted and proposed decisions whose scope overlaps, and those whose title duplicates ``title``.
 
     Overlaps are listed accepted first, then proposed, each by id. Duplicates are exact first, then
@@ -356,18 +356,31 @@ def find_overlaps(decisions: Iterable[Decision], scope_paths_: Iterable[str], ti
     duplicates: list[Duplicate] = []
     superseded: list[Duplicate] = []
     decisions = list(decisions)
+    revived: set[str] | None = None
+    if new is not None:
+        # AF2: with the proposal itself, the retired decisions it brings back come from THE detector review uses
+        # (``candidates.revived_decisions``), so propose and review always name the same ones.
+        from decigraph import candidates
+        retired_pool = [item for item in decisions if item.status in RETIRED_STATUSES and item.id != exclude_id]
+        revived = {item.id for item in candidates.revived_decisions(
+            new, retired_pool, candidates._retired_postings(retired_pool), skip=skip_retired)} if retired_pool else set()
     for item in decisions:
         if item.id == exclude_id:
             continue
         if item.status in RETIRED_STATUSES and tokens:
+            if item.id in skip_retired:
+                continue
             from decigraph import contradiction
             score = max(jaccard(tokens, title_tokens(item.title)),
                         jaccard(contradiction.title_stems(title), contradiction.title_stems(item.title)))
-            if normalise_title(item.title) == normal or score >= threshold:
+            if revived is not None:
+                if item.id in revived:
+                    exact = normalise_title(item.title) == normal
+                    superseded.append(Duplicate(item, "exact" if exact else "near" if score >= threshold else "paraphrase",
+                                                round(score, 2)))
+            elif normalise_title(item.title) == normal or score >= threshold:
                 superseded.append(Duplicate(item, "exact" if normalise_title(item.title) == normal else "near",
                                             round(score, 2)))
-            elif new is not None and _revives(new, item):
-                superseded.append(Duplicate(item, "paraphrase", round(score, 2)))
             continue
         if item.status not in LIVE_STATUSES:
             continue
