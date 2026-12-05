@@ -29,7 +29,10 @@ def git_identity(root: str | Path, env: Mapping[str, str] | None = None) -> tupl
             return None
         value = done.stdout.strip()
         return value if done.returncode == 0 and value else None
-    return from_env or read("user.email"), name_env or read("user.name")
+    configured_email = read("user.email")
+    if name_env is None and from_env and (configured_email or "").lower() != from_env.lower():
+        return from_env, None           # the e-mail is someone else's: never pair it with the local user.name
+    return from_env or configured_email, name_env or read("user.name")
 
 
 def detect_agent(env: Mapping[str, str]) -> str | None:

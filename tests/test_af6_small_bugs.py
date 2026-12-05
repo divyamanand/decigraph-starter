@@ -131,7 +131,7 @@ def test_local_review_of_a_stale_branch_warns_when_the_base_policy_moved_on(repo
     report = review(repo, "main", "fork", local=True)
     finding = [f for f in report.findings if f.code == "base_policy_moved_on"]
     assert finding and finding[0].level == "warning"
-    assert "merge" in finding[0].message and "main" in finding[0].message
+    assert "Merge main" in finding[0].message and "main" in finding[0].message
 
 
 def test_no_stale_warning_when_the_base_policy_did_not_change(repo):
@@ -164,3 +164,9 @@ def test_commit_with_nothing_to_commit_says_what_was_checked(repo, capsys):
     code, out, err = cli(capsys, "commit")
     assert code == 0
     assert "Nothing to commit" in out and "already committed" in out
+
+
+def test_commit_in_a_new_repository_names_the_first_commit_of_the_policy_files(repo, capsys):
+    code, out, err = cli(capsys, "commit")
+    assert code == 0
+    assert "first commit of the policy files" in out and "Start recording decisions" in out

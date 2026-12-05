@@ -91,13 +91,26 @@ def _known_people(root: Path, policy: DecisionPolicy) -> tuple[set[str], dict[st
         history = gitio.run(root, "log", "--all", "--format=%aE\x1f%an", "-n", "5000")
     except gitio.GitError:
         history = ""
-    for line in history.splitlines():
+    local_email, local_name = (value.strip().lower() if value else "" for value in _local_config(root))
+    for line in history.splitlines():            # newest first: later lines overwrite, so the OLDEST name wins
         email, _, name = line.partition("\x1f")
         email = email.strip().lower()
         if email:
             known.add(email)
-            names.setdefault(email, name.strip())
+            if name.strip() and not (email != local_email and name.strip().lower() == local_name):
+                names[email] = name.strip()      # a name that is only the local user.name is not that person's name
     return known, names
+
+
+def _local_config(root: Path) -> tuple[str | None, str | None]:
+    """The user.email and user.name of this clone's git config (not the environment)."""
+    out = []
+    for key in ("user.email", "user.name"):
+        try:
+            out.append(gitio.run(root, "config", key).strip() or None)
+        except gitio.GitError:
+            out.append(None)
+    return out[0], out[1]
 
 
 def _email_for(person: str, policy: DecisionPolicy) -> str | None:
@@ -115,6 +128,7 @@ def plan(root: Path, policy: DecisionPolicy, *, as_me: bool = False, paths: list
     base = DIRECTORY + "/"
     me_email, me_name = git_identity(root)
     known, names = _known_people(root, policy)
+    local = _local_config(root)
     if me_email:
         known.add(me_email.lower())              # the name is NOT taken from the local git config (see below)
     conflict = signing_conflict(policy, me_email)
@@ -188,8 +202,10 @@ def plan(root: Path, policy: DecisionPolicy, *, as_me: bool = False, paths: list
         group = groups.get(email)
         if group is None:
             # The name git history knows for that e-mail; never the committer's local git name.
-            name = names.get(email) or (event.actor.name if event.actor.kind == "human" and event.actor.name else "") \
-                or email.split("@")[0]
+            recorded = event.actor.name if event.actor.kind == "human" and event.actor.name else ""
+            if recorded and email != (local[0] or "").lower() and recorded.lower() == (local[1] or "").lower():
+                recorded = ""                    # the local user.name leaked into another person's event
+            name = names.get(email) or recorded or email.split("@")[0]
             group = groups[email] = PersonCommit(email=email, name=name, first=event.timestamp)
         group.files.append(path)
         group.events.append(event)
@@ -270,7 +286,7 @@ def run(root: Path, policy: DecisionPolicy, *, final_message: str | None = None,
 
 def to_text(data: dict) -> str:
     if not data["commits"] and not data["remaining"] and not data.get("left_alone"):
-        return "Nothing to commit: no uncommitted journal events or other changes."
+        return "Nothing to commit: no uncommitted journal events or other changes (everything is already committed)."
     verb = "Would make" if data["dry_run"] else "Made"
     lines = [f"{verb} {len(data['commits'])} commit(s) for {len(data['commits'])} people, authored by each person "
              "(committer stays you):"] if data["commits"] else ["No uncommitted journal events."]
@@ -283,6 +299,9 @@ def to_text(data: dict) -> str:
                      + " (new in this repository), so the rules are on record before the events they govern.")
     if data["final_commit"]:
         lines.append(f"Final commit {data['final_commit']}: the other changes.")
+    elif data["remaining"] and not data["commits"] and any(path.startswith(DIRECTORY + "/") for path in data["remaining"]):
+        lines.append("No decision events yet, so this is the first commit of the policy files: run `decigraph commit "
+                     "--final-message \"Start recording decisions\"` to commit " + ", ".join(data["remaining"][:8]) + ".")
     elif data["remaining"]:
         lines.append(f"{len(data['remaining'])} other changed file(s) left uncommitted (run again with "
                      "--final-message \"...\" to commit them as you): " + ", ".join(data["remaining"][:8]))
