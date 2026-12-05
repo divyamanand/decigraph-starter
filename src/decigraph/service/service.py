@@ -28,7 +28,7 @@ from decigraph.service.errors import (
 from decigraph.service.lazy_graph import LazyGraph
 from decigraph.service.journal import JournalEvent, JournalRepository, RecordChange, serialize_event
 from decigraph.service.lock import ActionLock
-from decigraph.service.policy import DecisionPolicy, union_scope
+from decigraph.service.policy import RETIRE_VOTE, DecisionPolicy, union_scope
 from decigraph.service.results import (
     ActionResult, ApplicableDecision, BulkSignOff, Participant, RelatedDecision, SkippedDecision,
 )
@@ -322,12 +322,58 @@ class DecisionService:
 
     def deprecate(self, decision_id: str, *, actor: Actor, reason: str,
                   expected_revision: int | None = None) -> ActionResult:
-        """Retire a decision that is no longer in use. Humans only."""
+        """Retire a decision that is no longer in use. Humans only.
+
+        With ``retire_requires_quorum`` an accepted decision is retired only once ``required_approvals`` distinct
+        people have run this; until then each call records one ``[retire-vote]`` comment and the decision stays accepted.
+        """
+        pending = self._retire_vote(decision_id, actor, reason, expected_revision)
+        if pending is not None:
+            return pending
+
         def changes(current: Decision, now: datetime) -> dict:
             self._require_reason("deprecate", reason)
             self._require_status("deprecate", current, {"proposed", "accepted", "rejected"})
             return {"status": "deprecated"}
         return self._change_decision("deprecate", decision_id, actor, expected_revision, changes, reason)
+
+    def retire_votes(self, decision_id: str) -> set[str]:
+        """Labels of the people who recorded a retire vote for the decision (``retire_requires_quorum``)."""
+        return {event.actor.label() for event in self.journal.list_all()
+                if event.action == "comment" and event.note.startswith(RETIRE_VOTE) and event.actor.kind == "human"
+                and event.decision_ids[:1] == [decision_id]}
+
+    def _retire_vote(self, decision_id: str, actor: Actor, reason: str,
+                     expected_revision: int | None) -> ActionResult | None:
+        """The retire step of ``retire_requires_quorum``: a ActionResult when more people are needed, else None."""
+        with self._lock:
+            before = self._begin("deprecate", actor, decision_id)
+            if not (self._policy.retire_requires_quorum and self._policy.required_approvals > 1):
+                return None
+            current = before.get(decision_id)
+            if current.status != "accepted":
+                return None
+            self._policy.check_scope("deprecate", actor, current.scope)
+            self._require_reason("deprecate", reason)
+            if expected_revision is not None and current.revision != expected_revision:
+                raise RevisionConflict(
+                    f"Decision {current.short_id} changed since revision {expected_revision} (now {current.revision}); "
+                    "re-read and retry")
+            people = self.retire_votes(current.id) | {actor.label()}
+            if len(people) >= self._policy.required_approvals:
+                return None
+            if actor.label() not in self.retire_votes(current.id):
+                result = self._apply("comment", actor, self._clock(), before=before,
+                                     note=f"{RETIRE_VOTE} {reason.strip()}", about=[current.id])
+            else:
+                result = ActionResult(action="comment", decisions=[], edges=[], removed_edges=[], event=None, warnings=[])
+            result = dataclasses.replace(result, decisions=[current], warnings=list(result.warnings))
+            result.warnings.append(ValidationIssue(
+                "awaiting_retire_approvals", "warning",
+                f"{len(people)} of {self._policy.required_approvals} people have asked to retire this decision "
+                "(retire_requires_quorum); it stays accepted until the rest run `decigraph deprecate` too",
+                (current.id,)))
+            return result
 
     def confirm(self, decision_id: str, *, actor: Actor) -> ActionResult:
         """A human signs off a decision that an agent accepted on its own."""
@@ -1367,6 +1413,11 @@ class DecisionService:
                 try:
                     self._policy.check_scope(action, actor, current.scope)
                     self._require_status(action, current, allowed)
+                    if (action == "deprecate" and current.status == "accepted" and self._policy.retire_requires_quorum
+                            and self._policy.required_approvals > 1):
+                        raise InvalidAction(
+                            f"retire_requires_quorum: retiring an accepted decision needs {self._policy.required_approvals} "
+                            f"people; run `decigraph deprecate {current.short_id} --reason ...` on it by id (each person once)")
                     update = ({"status": "rejected", "decided_by": actor.label(), "decided_at": now,
                                "approval": {"mode": actor.kind}} if action == "reject" else {"status": "deprecated"})
                     revised.append(self._revise(current, now, **update))

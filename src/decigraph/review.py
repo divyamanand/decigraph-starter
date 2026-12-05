@@ -25,7 +25,7 @@ from decigraph.repositories.markdown import parse_markdown
 from decigraph.schema import Decision
 from decigraph.service.errors import InvalidConfig, PolicyViolation
 from decigraph.service.journal import JournalEvent
-from decigraph.service.policy import CONFIG_FILENAME, DecisionPolicy, union_scope
+from decigraph.service.policy import CONFIG_FILENAME, RETIRE_VOTE, DecisionPolicy, union_scope
 
 FAIL_LEVELS = {
     "never": (),
@@ -1442,6 +1442,42 @@ def _merge_choice_findings(after: State, new_events: list[JournalEvent], titles:
     return found
 
 
+def _retired_quorum_findings(policy: DecisionPolicy, before: State, after: State,
+                             new_events: list[JournalEvent]) -> list[Finding]:
+    """``retired_below_quorum``: an ACCEPTED decision was deprecated by fewer people than ``required_approvals``.
+
+    People counted: whoever recorded the deprecate plus everyone who recorded a ``[retire-vote]`` comment for it.
+    A warning (it fails ``--fail-on warnings``); an error when the base policy sets ``retire_requires_quorum``.
+    """
+    needed = policy.required_approvals
+    retired = [event for event in new_events if event.action == "deprecate" and event.decision_ids
+               and (previous := before.decisions.get(event.decision_ids[0])) is not None
+               and previous.status == "accepted"]
+    if needed <= 1 or not retired:
+        return []
+    votes: dict[str, set[str]] = {}
+    for event in after.events:
+        if event.action == "comment" and event.note.startswith(RETIRE_VOTE) and event.actor.kind == "human":
+            for decision_id in event.decision_ids[:1]:
+                votes.setdefault(decision_id, set()).add(event.actor.label())
+    found: list[Finding] = []
+    for event in retired:
+        identifier = event.decision_ids[0]
+        people = votes.get(identifier, set()) | ({event.actor.label()} if event.actor.kind == "human" else set())
+        if len(people) >= needed:
+            continue
+        title = before.decisions[identifier].title
+        found.append(Finding(
+            "retired_below_quorum", "error" if policy.retire_requires_quorum else "warning",
+            f"'{title}' was accepted with {needed} approvals but {event.actor.display()} retired it (deprecate) with "
+            f"{len(people)} of {needed} people. Have {needed - len(people)} more approver(s) run `decigraph deprecate` "
+            "on it too"
+            + ("" if policy.retire_requires_quorum else
+               ", or set `retire_requires_quorum: true` in config.yaml so the service collects them first")
+            + ".", (identifier,)))
+    return found
+
+
 def _bulk_action_findings(new_events: list[JournalEvent]) -> list[Finding]:
     """A bulk accept or approve in this change: one warning per person and action with the number of decisions.
 
@@ -1753,6 +1789,7 @@ def review(root: str | Path, base: str, head: str | None = None, *, directory: s
                                          *verify.check_merges(after.hashed_events(), {e.event_id for e in new_events})])
     report.findings.extend(_regression_findings(before, after, report.titles))
     report.findings.extend(_merge_choice_findings(after, new_events, report.titles))
+    report.findings.extend(_retired_quorum_findings(policy, before, after, new_events))
     report.findings.extend(_policy_violations(policy, new_events, after, before))
     report.findings.extend(_quorum_findings(root, base_commit, directory, policy, before, after, new_events))
     report.findings.extend(_path_violations(policy, new_events, after, before))

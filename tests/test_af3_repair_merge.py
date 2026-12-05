@@ -148,3 +148,79 @@ def test_the_hash_mismatch_hint_on_a_forked_chain_mentions_rebase():
     text = verify.mismatch_message("Use PostgreSQL", True)
     assert "rebase" in text and "decigraph repair" in text and "decigraph commit" in text, text
     assert "edited the file by hand" in text, text
+
+
+QUORUM2 = ("approvers: [asha@example.com, ben@example.com, cara@example.com]\n"
+           "allow_self_approval: false\nrequired_approvals: 2\n")
+
+
+def accepted_by_two(repo, extra=""):
+    (repo / ".decisions").mkdir(exist_ok=True)
+    (repo / ".decisions" / ".gitignore").write_text("graph/index/\n.lock\n", encoding="utf-8")
+    config = repo / ".decisions" / "config.yaml"
+    config.write_text(QUORUM2 + extra, encoding="utf-8")
+    pg = DecisionService(repo).propose(
+        Decision(title="Four-eyes payout check", summary="Payouts need two sign-offs.", scope=Scope(paths=["src/pay"])),
+        actor=ASHA).decisions[0]
+    DecisionService(repo).accept(pg.id, actor=BEN)
+    DecisionService(repo).accept(pg.id, actor=CARA)
+    commit(repo, "base", "asha")
+    git(repo, "checkout", "-q", "-b", "retire", "main")
+    return pg, config
+
+
+def test_one_person_deprecating_a_two_approver_control_is_retired_below_quorum_warning(git_repo):
+    pg, _ = accepted_by_two(git_repo)
+    DecisionService(git_repo).deprecate(pg.id, actor=BEN, reason="obsolete")
+    commit(git_repo, "deprecate", "ben")
+    report = review.review(git_repo, "main", "HEAD")
+    found = [f for f in report.findings if f.code == "retired_below_quorum"]
+    assert len(found) == 1 and found[0].level == "warning", report.findings
+    assert "Ben Okoro" in found[0].message and "1 of 2" in found[0].message, found[0].message
+    assert report.failed("warnings") and not report.failed("errors") and not report.failed("tamper")
+
+
+def test_a_single_approver_project_never_gets_retired_below_quorum(git_repo):
+    (git_repo / ".decisions").mkdir(exist_ok=True)
+    (git_repo / ".decisions" / ".gitignore").write_text("graph/index/\n.lock\n", encoding="utf-8")
+    (git_repo / ".decisions" / "config.yaml").write_text(CONFIG, encoding="utf-8")
+    pg = DecisionService(git_repo).propose(
+        Decision(title="Use Redis", summary="S", scope=Scope(paths=["src/x"])), actor=ASHA).decisions[0]
+    DecisionService(git_repo).accept(pg.id, actor=BEN)
+    commit(git_repo, "base", "asha")
+    git(git_repo, "checkout", "-q", "-b", "retire", "main")
+    DecisionService(git_repo).deprecate(pg.id, actor=BEN, reason="obsolete")
+    commit(git_repo, "deprecate", "ben")
+    assert not [f for f in review.review(git_repo, "main", "HEAD").findings if f.code == "retired_below_quorum"]
+
+
+def test_retire_requires_quorum_makes_the_service_collect_both_people(git_repo):
+    pg, _ = accepted_by_two(git_repo, "retire_requires_quorum: true\n")
+    first = DecisionService(git_repo).deprecate(pg.id, actor=BEN, reason="obsolete")
+    assert first.decisions[0].status == "accepted"
+    assert any(w.code == "awaiting_retire_approvals" for w in first.warnings), first.warnings
+    again = DecisionService(git_repo).deprecate(pg.id, actor=BEN, reason="obsolete")
+    assert again.decisions[0].status == "accepted"                      # the same person does not count twice
+    second = DecisionService(git_repo).deprecate(pg.id, actor=CARA, reason="obsolete")
+    assert second.decisions[0].status == "deprecated"
+    commit(git_repo, "retire", "cara")
+    report = review.review(git_repo, "main", "HEAD")
+    assert not [f for f in report.findings if f.code == "retired_below_quorum"], report.findings
+
+
+def test_retire_requires_quorum_makes_a_lone_retirement_an_error_in_review(git_repo):
+    pg, config = accepted_by_two(git_repo, "retire_requires_quorum: true\n")
+    config.write_text(QUORUM2, encoding="utf-8")                       # the writer's own settings do not matter
+    DecisionService(git_repo).deprecate(pg.id, actor=BEN, reason="obsolete")
+    config.write_text(QUORUM2 + "retire_requires_quorum: true\n", encoding="utf-8")
+    commit(git_repo, "deprecate", "ben")
+    report = review.review(git_repo, "main", "HEAD")
+    found = [f for f in report.findings if f.code == "retired_below_quorum"]
+    assert len(found) == 1 and found[0].level == "error", report.findings
+    assert report.failed("errors")
+
+
+def test_bulk_deprecate_skips_an_accepted_decision_when_retire_requires_quorum(git_repo):
+    pg, _ = accepted_by_two(git_repo, "retire_requires_quorum: true\n")
+    result = DecisionService(git_repo).retire_many("deprecate", [pg.id], actor=BEN, reason="obsolete")
+    assert not result.decisions and result.skipped and "retire_requires_quorum" in result.skipped[0].reason
