@@ -391,29 +391,30 @@ def find_overlaps(decisions: Iterable[Decision], scope_paths_: Iterable[str], ti
         if new is None:
             duplicates.extend(Duplicate(item, "topic", 0.0) for item in neighbours)   # candidates to read, not a verdict
         else:
-            from decigraph import contradiction
+            from decigraph import candidates
             for item in neighbours:
-                signals = contradiction.contradiction_reasons(new, item)
+                signals = candidates.pair_reasons(new, item)
                 if signals:
                     elsewhere.append(Overlap(item, "another scope", "may contradict or repeat it: " + signals[0], tuple(signals)))
     duplicates.sort(key=lambda found: (found.kind != "exact", found.decision.status != "accepted", -found.similarity, found.decision.id))
     superseded.sort(key=lambda found: (found.kind != "exact", -found.similarity, found.decision.id))
     total = len(overlaps)
     if new is not None:
-        overlaps = _rank(overlaps, new)
+        overlaps = _rank(overlaps, new, {found.decision.id: found.kind for found in duplicates})
     if limit is not None:
         overlaps = overlaps[:limit]
     return OverlapReport(overlaps, duplicates, superseded, total, elsewhere)
 
 
-def _rank(overlaps: list[Overlap], new: Decision) -> list[Overlap]:
-    from decigraph import contradiction
+def _rank(overlaps: list[Overlap], new: Decision, duplicates: "dict[str, str] | None" = None) -> list[Overlap]:
+    from decigraph import candidates
     wanted = set(title_tokens(new.title))
     ranked = []
     for found in overlaps:
         nested = nested_only(new.scope.paths, new.scope.components,
                              found.decision.scope.paths, found.decision.scope.components)
-        signals = contradiction.contradiction_reasons(new, found.decision, categories=not nested)
+        kind = (duplicates or {}).get(found.decision.id)
+        signals = candidates.pair_reasons(new, found.decision, nested, kind if kind in ("exact", "near") else None)
         similarity = jaccard(wanted, title_tokens(found.decision.title))
         ranked.append((bool(signals), nested, found.decision.status == "accepted", similarity, found.decision.id,
                        Overlap(found.decision, found.reason, "may contradict or repeat it: " + signals[0] if signals else "",
@@ -491,7 +492,7 @@ def to_json(report: OverlapReport) -> dict:
     }
 
 
-_REPEAT_PREFIXES = ("duplicate or near-duplicate", "the titles are", "the titles restate")
+_REPEAT_PREFIXES = ("duplicate or near-duplicate", "the titles are", "the titles restate", "the summaries say the same")
 
 
 def is_repeat_reason(reason: str) -> bool:

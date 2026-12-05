@@ -1,0 +1,1495 @@
+{
+ "about": "Held-out set for the recall work on numeric and mode classes (written BEFORE any lexicon or rule change of this work, never tuned on). One author, the classes of the review finding, subjects nobody tuned on. The measurement of the unmodified detector is in tests/test_contradiction_h71.py.",
+ "contradicting": [
+  {
+   "id": "h-qos",
+   "class": "level",
+   "accepted": {
+    "title": "Sensor readings go out at delivery level 1",
+    "summary": "The gateway publishes readings with at-least-once delivery, level 1.",
+    "rationale": "Radio links drop packets.",
+    "paths": [
+     "src/svc"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Sensor readings go out at delivery level 0",
+    "summary": "The gateway publishes readings fire-and-forget, level 0.",
+    "rationale": "Saves airtime.",
+    "paths": [
+     "src/svc"
+    ]
+   }
+  },
+  {
+   "id": "h-volt",
+   "class": "number",
+   "accepted": {
+    "title": "Brown-out reset threshold is 2.7 V",
+    "summary": "The MCU resets when the supply falls below 2.7 V.",
+    "rationale": "Protect flash writes.",
+    "paths": [
+     "src/svc"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Brown-out reset threshold is 3.1 V",
+    "summary": "The MCU resets when the supply falls below 3.1 V.",
+    "rationale": "Safer margin.",
+    "paths": [
+     "src/svc"
+    ]
+   }
+  },
+  {
+   "id": "h-wdog",
+   "class": "number",
+   "accepted": {
+    "title": "Watchdog is fed every 5 s",
+    "summary": "The supervisor must kick the watchdog every 5 s.",
+    "rationale": "",
+    "paths": [
+     "src/svc"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Watchdog is fed every 45 s",
+    "summary": "The supervisor kicks the watchdog once every 45 s.",
+    "rationale": "Fewer wakeups.",
+    "paths": [
+     "src/svc"
+    ]
+   }
+  },
+  {
+   "id": "h-sleep",
+   "class": "mode",
+   "accepted": {
+    "title": "Radio stays in light sleep between bursts",
+    "summary": "The modem remains in light sleep and wakes within milliseconds.",
+    "rationale": "Latency.",
+    "paths": [
+     "src/svc"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Radio goes to deep sleep between bursts",
+    "summary": "The modem powers down completely and cold starts for each burst.",
+    "rationale": "Battery.",
+    "paths": [
+     "src/svc"
+    ]
+   }
+  },
+  {
+   "id": "h-algo",
+   "class": "algo",
+   "accepted": {
+    "title": "Passwords are hashed with bcrypt",
+    "summary": "Stored password hashes use bcrypt with cost 12.",
+    "rationale": "",
+    "paths": [
+     "src/svc"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Passwords are hashed with Argon2id",
+    "summary": "Stored password hashes use Argon2id.",
+    "rationale": "Memory hardness.",
+    "paths": [
+     "src/svc"
+    ]
+   }
+  },
+  {
+   "id": "h-days",
+   "class": "number",
+   "accepted": {
+    "title": "Audit logs are kept for 400 days",
+    "summary": "Audit records are deleted after 400 days.",
+    "rationale": "Regulator.",
+    "paths": [
+     "src/svc"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Audit logs are kept for 30 days",
+    "summary": "Audit records are deleted after 30 days.",
+    "rationale": "Storage cost.",
+    "paths": [
+     "src/svc"
+    ]
+   }
+  },
+  {
+   "id": "h-bill",
+   "class": "cadence",
+   "accepted": {
+    "title": "Customers are invoiced every month",
+    "summary": "One invoice per customer on the first of each month.",
+    "rationale": "",
+    "paths": [
+     "src/svc"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Customers are invoiced every quarter",
+    "summary": "One invoice per customer at the start of each quarter.",
+    "rationale": "Less admin.",
+    "paths": [
+     "src/svc"
+    ]
+   }
+  },
+  {
+   "id": "h-rate",
+   "class": "scope",
+   "accepted": {
+    "title": "Rate limiting is applied per API token",
+    "summary": "Each token gets 100 requests per minute.",
+    "rationale": "",
+    "paths": [
+     "src/svc"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Rate limiting is applied per client IP address",
+    "summary": "Each source address gets 100 requests per minute.",
+    "rationale": "Tokens are shared.",
+    "paths": [
+     "src/svc"
+    ]
+   }
+  },
+  {
+   "id": "h-vendor",
+   "class": "vendor",
+   "accepted": {
+    "title": "Transactional email is sent through SendGrid",
+    "summary": "All system email goes out through SendGrid.",
+    "rationale": "",
+    "paths": [
+     "src/svc"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Transactional email is sent through Postmark",
+    "summary": "All system email goes out through Postmark.",
+    "rationale": "Deliverability.",
+    "paths": [
+     "src/svc"
+    ]
+   }
+  },
+  {
+   "id": "h-build",
+   "class": "tool",
+   "accepted": {
+    "title": "Frontend bundles are built with esbuild",
+    "summary": "The web app is bundled by esbuild in CI.",
+    "rationale": "",
+    "paths": [
+     "src/svc"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Frontend bundles are built with Rollup",
+    "summary": "The web app is bundled by Rollup in CI.",
+    "rationale": "Plugin ecosystem.",
+    "paths": [
+     "src/svc"
+    ]
+   }
+  },
+  {
+   "id": "h-auth",
+   "class": "auth",
+   "accepted": {
+    "title": "Partner calls are authenticated with OAuth client credentials",
+    "summary": "Partners obtain short lived access tokens.",
+    "rationale": "",
+    "paths": [
+     "src/svc"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Partner calls are authenticated with a static shared key",
+    "summary": "Partners send one long lived key in a header.",
+    "rationale": "Simplicity.",
+    "paths": [
+     "src/svc"
+    ]
+   }
+  },
+  {
+   "id": "h-body",
+   "class": "where",
+   "accepted": {
+    "title": "The caller identity comes from the session, never the request payload",
+    "summary": "Handlers read the account id from the verified session.",
+    "rationale": "",
+    "paths": [
+     "src/svc"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Handlers read the account id from the request payload",
+    "summary": "The account id is taken from the JSON body of each call.",
+    "rationale": "Simpler clients.",
+    "paths": [
+     "src/svc"
+    ]
+   }
+  },
+  {
+   "id": "h-timeout",
+   "class": "number",
+   "accepted": {
+    "title": "HTTP client timeout is 3 seconds",
+    "summary": "Outbound calls abort after 3 seconds.",
+    "rationale": "",
+    "paths": [
+     "src/svc"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "HTTP client timeout is 60 seconds",
+    "summary": "Outbound calls abort after 60 seconds.",
+    "rationale": "Slow vendors.",
+    "paths": [
+     "src/svc"
+    ]
+   }
+  },
+  {
+   "id": "h-batch",
+   "class": "number",
+   "accepted": {
+    "title": "Queue consumers fetch 10 messages per batch",
+    "summary": "Each poll pulls ten messages.",
+    "rationale": "",
+    "paths": [
+     "src/svc"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Queue consumers fetch 500 messages per batch",
+    "summary": "Each poll pulls five hundred messages.",
+    "rationale": "Throughput.",
+    "paths": [
+     "src/svc"
+    ]
+   }
+  },
+  {
+   "id": "h-ttl",
+   "class": "number",
+   "accepted": {
+    "title": "Session tokens expire after 15 minutes",
+    "summary": "Access tokens are valid for 15 minutes.",
+    "rationale": "",
+    "paths": [
+     "src/svc"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Session tokens expire after 24 hours",
+    "summary": "Access tokens are valid for 24 hours.",
+    "rationale": "Fewer logins.",
+    "paths": [
+     "src/svc"
+    ]
+   }
+  },
+  {
+   "id": "h-cache",
+   "class": "mode",
+   "accepted": {
+    "title": "Search results are cached in memory for the process lifetime",
+    "summary": "Results sit in an in-process dictionary.",
+    "rationale": "",
+    "paths": [
+     "src/svc"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Search results are never cached",
+    "summary": "Every search hits the index.",
+    "rationale": "Freshness.",
+    "paths": [
+     "src/svc"
+    ]
+   }
+  },
+  {
+   "id": "h-db",
+   "class": "tech",
+   "accepted": {
+    "title": "Reporting reads from a read replica",
+    "summary": "Dashboards query the replica only.",
+    "rationale": "",
+    "paths": [
+     "src/svc"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Reporting reads from the primary database",
+    "summary": "Dashboards query the primary.",
+    "rationale": "Fresh numbers.",
+    "paths": [
+     "src/svc"
+    ]
+   }
+  },
+  {
+   "id": "h-sync",
+   "class": "mode",
+   "accepted": {
+    "title": "Exports run synchronously in the request",
+    "summary": "The export endpoint returns the file in the response.",
+    "rationale": "",
+    "paths": [
+     "src/svc"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Exports run as background jobs",
+    "summary": "The endpoint returns a job id and the file is fetched later.",
+    "rationale": "Timeouts.",
+    "paths": [
+     "src/svc"
+    ]
+   }
+  },
+  {
+   "id": "h-region",
+   "class": "where",
+   "accepted": {
+    "title": "Customer data is stored in the Frankfurt region only",
+    "summary": "Storage buckets live in eu-central-1.",
+    "rationale": "",
+    "paths": [
+     "src/svc"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Customer data is replicated to Virginia",
+    "summary": "Buckets are mirrored to us-east-1.",
+    "rationale": "Disaster recovery.",
+    "paths": [
+     "src/svc"
+    ]
+   }
+  },
+  {
+   "id": "h-lock",
+   "class": "tech",
+   "accepted": {
+    "title": "Deploys use blue green releases",
+    "summary": "Two identical stacks, traffic switched at once.",
+    "rationale": "",
+    "paths": [
+     "src/svc"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Deploys use rolling releases",
+    "summary": "Instances are replaced in small batches.",
+    "rationale": "Cost.",
+    "paths": [
+     "src/svc"
+    ]
+   }
+  },
+  {
+   "id": "h-backup",
+   "class": "number",
+   "accepted": {
+    "title": "Database backups run every 6 hours",
+    "summary": "A snapshot is taken four times a day.",
+    "rationale": "",
+    "paths": [
+     "src/svc"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Database backups run once a week",
+    "summary": "A snapshot is taken every Sunday.",
+    "rationale": "Cost.",
+    "paths": [
+     "src/svc"
+    ]
+   }
+  },
+  {
+   "id": "h-page",
+   "class": "number",
+   "accepted": {
+    "title": "API list endpoints return 25 items per page",
+    "summary": "Default page size is 25.",
+    "rationale": "",
+    "paths": [
+     "src/svc"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "API list endpoints return 1000 items per page",
+    "summary": "Default page size is 1000.",
+    "rationale": "Fewer calls.",
+    "paths": [
+     "src/svc"
+    ]
+   }
+  },
+  {
+   "id": "h-tls",
+   "class": "number",
+   "accepted": {
+    "title": "Minimum TLS version is 1.3",
+    "summary": "The edge rejects older handshakes.",
+    "rationale": "",
+    "paths": [
+     "src/svc"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Minimum TLS version is 1.0",
+    "summary": "The edge accepts every handshake version.",
+    "rationale": "Old devices.",
+    "paths": [
+     "src/svc"
+    ]
+   }
+  },
+  {
+   "id": "h-pw",
+   "class": "number",
+   "accepted": {
+    "title": "Password minimum length is 14 characters",
+    "summary": "Shorter passwords are rejected.",
+    "rationale": "",
+    "paths": [
+     "src/svc"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Password minimum length is 6 characters",
+    "summary": "Passwords of six characters or more are accepted.",
+    "rationale": "Usability.",
+    "paths": [
+     "src/svc"
+    ]
+   }
+  },
+  {
+   "id": "h-pool",
+   "class": "number",
+   "accepted": {
+    "title": "Connection pool size is 20",
+    "summary": "Each worker opens at most 20 connections.",
+    "rationale": "",
+    "paths": [
+     "src/svc"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Connection pool size is 200",
+    "summary": "Each worker opens up to 200 connections.",
+    "rationale": "Throughput.",
+    "paths": [
+     "src/svc"
+    ]
+   }
+  },
+  {
+   "id": "h-log",
+   "class": "level",
+   "accepted": {
+    "title": "Application logs at INFO level in production",
+    "summary": "Production emits info and above.",
+    "rationale": "",
+    "paths": [
+     "src/svc"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Application logs at DEBUG level in production",
+    "summary": "Production emits debug and above.",
+    "rationale": "Easier support.",
+    "paths": [
+     "src/svc"
+    ]
+   }
+  },
+  {
+   "id": "h-merge",
+   "class": "tool",
+   "accepted": {
+    "title": "Pull requests are squash merged",
+    "summary": "Each PR becomes one commit on main.",
+    "rationale": "",
+    "paths": [
+     "src/svc"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Pull requests are merged with merge commits",
+    "summary": "History keeps every branch commit.",
+    "rationale": "Traceability.",
+    "paths": [
+     "src/svc"
+    ]
+   }
+  },
+  {
+   "id": "h-mono",
+   "class": "mode",
+   "accepted": {
+    "title": "Every release is cut from the main branch",
+    "summary": "Tags are created on main only.",
+    "rationale": "",
+    "paths": [
+     "src/svc"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Every release is cut from a long lived release branch",
+    "summary": "Tags are created on release branches.",
+    "rationale": "Stabilisation.",
+    "paths": [
+     "src/svc"
+    ]
+   }
+  },
+  {
+   "id": "h-img",
+   "class": "tool",
+   "accepted": {
+    "title": "Images are stored as WebP",
+    "summary": "Uploads are converted to WebP.",
+    "rationale": "",
+    "paths": [
+     "src/svc"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Images are stored as JPEG",
+    "summary": "Uploads are converted to JPEG.",
+    "rationale": "Compatibility.",
+    "paths": [
+     "src/svc"
+    ]
+   }
+  },
+  {
+   "id": "h-ids",
+   "class": "tool",
+   "accepted": {
+    "title": "Public identifiers are random UUIDs",
+    "summary": "Records are exposed with UUID v4.",
+    "rationale": "",
+    "paths": [
+     "src/svc"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Public identifiers are sequential integers",
+    "summary": "Records are exposed with auto increment numbers.",
+    "rationale": "Readable.",
+    "paths": [
+     "src/svc"
+    ]
+   }
+  },
+  {
+   "id": "h-cron",
+   "class": "number",
+   "accepted": {
+    "title": "The nightly job runs at 02:00",
+    "summary": "The cleanup job starts at 02:00 UTC.",
+    "rationale": "",
+    "paths": [
+     "src/svc"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "The nightly job runs at 14:00",
+    "summary": "The cleanup job starts at 14:00 UTC.",
+    "rationale": "Staff are online.",
+    "paths": [
+     "src/svc"
+    ]
+   }
+  },
+  {
+   "id": "h-retries",
+   "class": "number",
+   "accepted": {
+    "title": "Failed jobs are retried 5 times",
+    "summary": "The worker retries a failing job five times.",
+    "rationale": "",
+    "paths": [
+     "src/svc"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Failed jobs are retried once",
+    "summary": "The worker retries a failing job a single time.",
+    "rationale": "Faster failure.",
+    "paths": [
+     "src/svc"
+    ]
+   }
+  },
+  {
+   "id": "h-mfa",
+   "class": "mode",
+   "accepted": {
+    "title": "Administrators must use a hardware security key",
+    "summary": "Admin logins require a FIDO2 key.",
+    "rationale": "",
+    "paths": [
+     "src/svc"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Administrators may use SMS codes",
+    "summary": "Admin logins accept a text message code.",
+    "rationale": "Cheaper.",
+    "paths": [
+     "src/svc"
+    ]
+   }
+  },
+  {
+   "id": "h-orm",
+   "class": "tool",
+   "accepted": {
+    "title": "Data access goes through the ORM",
+    "summary": "Handlers use model classes for queries.",
+    "rationale": "",
+    "paths": [
+     "src/svc"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Data access uses hand written SQL",
+    "summary": "Handlers run raw SQL strings.",
+    "rationale": "Performance.",
+    "paths": [
+     "src/svc"
+    ]
+   }
+  },
+  {
+   "id": "h-test",
+   "class": "mode",
+   "accepted": {
+    "title": "Tests run against a real database",
+    "summary": "Integration tests start a PostgreSQL container.",
+    "rationale": "",
+    "paths": [
+     "src/svc"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Tests run against mocks",
+    "summary": "Database calls are replaced by stubs.",
+    "rationale": "Speed.",
+    "paths": [
+     "src/svc"
+    ]
+   }
+  },
+  {
+   "id": "h-ship",
+   "class": "where",
+   "accepted": {
+    "title": "Orders ship from the warehouse nearest to the customer",
+    "summary": "Routing picks the closest site.",
+    "rationale": "",
+    "paths": [
+     "src/svc"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Orders always ship from the central warehouse",
+    "summary": "Every parcel leaves the central site.",
+    "rationale": "Simplicity.",
+    "paths": [
+     "src/svc"
+    ]
+   }
+  },
+  {
+   "id": "h-refund",
+   "class": "where",
+   "accepted": {
+    "title": "Refunds go to the original payment method",
+    "summary": "Money returns to the card used.",
+    "rationale": "",
+    "paths": [
+     "src/svc"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Refunds are paid as store credit",
+    "summary": "Customers receive credit instead of money.",
+    "rationale": "Cash flow.",
+    "paths": [
+     "src/svc"
+    ]
+   }
+  },
+  {
+   "id": "h-disc",
+   "class": "number",
+   "accepted": {
+    "title": "Discounts are capped at 10 percent",
+    "summary": "No order gets more than 10 percent off.",
+    "rationale": "",
+    "paths": [
+     "src/svc"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Discounts are capped at 40 percent",
+    "summary": "No order gets more than 40 percent off.",
+    "rationale": "Sales.",
+    "paths": [
+     "src/svc"
+    ]
+   }
+  },
+  {
+   "id": "h-sla",
+   "class": "number",
+   "accepted": {
+    "title": "Support first reply target is 8 hours",
+    "summary": "Tickets get a first answer within 8 hours.",
+    "rationale": "",
+    "paths": [
+     "src/svc"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Support first reply target is 72 hours",
+    "summary": "Tickets get a first answer within 72 hours.",
+    "rationale": "Staffing.",
+    "paths": [
+     "src/svc"
+    ]
+   }
+  },
+  {
+   "id": "h-trial",
+   "class": "number",
+   "accepted": {
+    "title": "Free trials last 14 days",
+    "summary": "Trial accounts expire after 14 days.",
+    "rationale": "",
+    "paths": [
+     "src/svc"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Free trials last 60 days",
+    "summary": "Trial accounts expire after 60 days.",
+    "rationale": "Conversion.",
+    "paths": [
+     "src/svc"
+    ]
+   }
+  },
+  {
+   "id": "h-upload",
+   "class": "number",
+   "accepted": {
+    "title": "Uploads are limited to 5 MB",
+    "summary": "Files above 5 MB are rejected.",
+    "rationale": "",
+    "paths": [
+     "src/svc"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Uploads are limited to 2 GB",
+    "summary": "Files up to 2 GB are accepted.",
+    "rationale": "Video.",
+    "paths": [
+     "src/svc"
+    ]
+   }
+  },
+  {
+   "id": "h-wal",
+   "class": "mode",
+   "accepted": {
+    "title": "Writes are flushed to disk before acknowledging",
+    "summary": "Each commit waits for fsync.",
+    "rationale": "",
+    "paths": [
+     "src/svc"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Writes are acknowledged before they reach disk",
+    "summary": "Commits return immediately and flush later.",
+    "rationale": "Latency.",
+    "paths": [
+     "src/svc"
+    ]
+   }
+  },
+  {
+   "id": "h-lang",
+   "class": "tool",
+   "accepted": {
+    "title": "The CLI is written in Go",
+    "summary": "A single static Go binary.",
+    "rationale": "",
+    "paths": [
+     "src/svc"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "The CLI is written in Python",
+    "summary": "A Python package installed with pip.",
+    "rationale": "Contributors.",
+    "paths": [
+     "src/svc"
+    ]
+   }
+  },
+  {
+   "id": "h-queue",
+   "class": "tool",
+   "accepted": {
+    "title": "Background work is scheduled with Celery",
+    "summary": "Workers pull tasks from Celery.",
+    "rationale": "",
+    "paths": [
+     "src/svc"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Background work is scheduled with cron entries",
+    "summary": "Crontab lines start scripts.",
+    "rationale": "Fewer moving parts.",
+    "paths": [
+     "src/svc"
+    ]
+   }
+  },
+  {
+   "id": "h-dns",
+   "class": "number",
+   "accepted": {
+    "title": "DNS records have a TTL of 60 seconds",
+    "summary": "Short TTL for fast failover.",
+    "rationale": "",
+    "paths": [
+     "src/svc"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "DNS records have a TTL of 1 day",
+    "summary": "Long TTL to reduce lookups.",
+    "rationale": "Cost.",
+    "paths": [
+     "src/svc"
+    ]
+   }
+  },
+  {
+   "id": "h-comp",
+   "class": "tool",
+   "accepted": {
+    "title": "Responses are compressed with gzip",
+    "summary": "The edge applies gzip.",
+    "rationale": "",
+    "paths": [
+     "src/svc"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Responses are compressed with Brotli",
+    "summary": "The edge applies Brotli.",
+    "rationale": "Smaller.",
+    "paths": [
+     "src/svc"
+    ]
+   }
+  },
+  {
+   "id": "h-sub",
+   "class": "where",
+   "accepted": {
+    "title": "Subscriptions renew on the signup anniversary",
+    "summary": "Each customer renews on their own date.",
+    "rationale": "",
+    "paths": [
+     "src/svc"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Subscriptions renew on the first of the month",
+    "summary": "All customers renew on the 1st.",
+    "rationale": "Reporting.",
+    "paths": [
+     "src/svc"
+    ]
+   }
+  },
+  {
+   "id": "h-annual",
+   "class": "cadence",
+   "accepted": {
+    "title": "Annual plans are paid upfront",
+    "summary": "The full year is charged at signup.",
+    "rationale": "",
+    "paths": [
+     "src/svc"
+    ],
+    "alternatives": []
+   },
+   "new": {
+    "title": "Annual plans are paid in monthly instalments",
+    "summary": "Customers on annual plans are charged every month.",
+    "rationale": "Cash flow.",
+    "paths": [
+     "src/svc"
+    ]
+   }
+  }
+ ],
+ "consistent": [
+  {
+   "id": "n1",
+   "kind": "same-topic",
+   "a": {
+    "title": "Session tokens expire after 15 minutes",
+    "summary": "Access tokens are valid for 15 minutes."
+   },
+   "b": {
+    "title": "Refresh tokens are rotated on every use",
+    "summary": "A used refresh token is invalidated."
+   }
+  },
+  {
+   "id": "n2",
+   "kind": "same-topic",
+   "a": {
+    "title": "Brown-out reset threshold is 2.7 V",
+    "summary": "The MCU resets when the supply falls below 2.7 V."
+   },
+   "b": {
+    "title": "Brown-out events are logged to flash",
+    "summary": "Each reset reason is stored in the diagnostics ring."
+   }
+  },
+  {
+   "id": "n3",
+   "kind": "same-topic",
+   "a": {
+    "title": "Watchdog is fed every 5 s",
+    "summary": "The supervisor must kick the watchdog every 5 s."
+   },
+   "b": {
+    "title": "Watchdog resets are reported in telemetry",
+    "summary": "The next boot sends the reset cause."
+   }
+  },
+  {
+   "id": "n4",
+   "kind": "same-topic",
+   "a": {
+    "title": "Passwords are hashed with bcrypt",
+    "summary": "Stored password hashes use bcrypt with cost 12."
+   },
+   "b": {
+    "title": "Passwords are checked against a breach list",
+    "summary": "Common leaked passwords are rejected."
+   }
+  },
+  {
+   "id": "n5",
+   "kind": "same-topic",
+   "a": {
+    "title": "Audit logs are kept for 400 days",
+    "summary": "Audit records are deleted after 400 days."
+   },
+   "b": {
+    "title": "Audit logs are append only",
+    "summary": "No process may edit an audit record."
+   }
+  },
+  {
+   "id": "n6",
+   "kind": "same-topic",
+   "a": {
+    "title": "Customers are invoiced every month",
+    "summary": "One invoice per customer on the first of each month."
+   },
+   "b": {
+    "title": "Invoices are numbered sequentially",
+    "summary": "Numbers have no gaps."
+   }
+  },
+  {
+   "id": "n7",
+   "kind": "same-topic",
+   "a": {
+    "title": "Rate limiting is applied per API token",
+    "summary": "Each token gets 100 requests per minute."
+   },
+   "b": {
+    "title": "Rate limited responses carry a retry header",
+    "summary": "The 429 response says when to try again."
+   }
+  },
+  {
+   "id": "n8",
+   "kind": "same-topic",
+   "a": {
+    "title": "Transactional email is sent through SendGrid",
+    "summary": "All system email goes out through SendGrid."
+   },
+   "b": {
+    "title": "Email templates live in the repository",
+    "summary": "Templates are reviewed like code."
+   }
+  },
+  {
+   "id": "n9",
+   "kind": "same-topic",
+   "a": {
+    "title": "Frontend bundles are built with esbuild",
+    "summary": "The web app is bundled by esbuild in CI."
+   },
+   "b": {
+    "title": "Bundle size is checked in CI",
+    "summary": "A budget of 300 KB fails the build."
+   }
+  },
+  {
+   "id": "n10",
+   "kind": "same-topic",
+   "a": {
+    "title": "Partner calls are authenticated with OAuth client credentials",
+    "summary": "Partners obtain short lived access tokens."
+   },
+   "b": {
+    "title": "Partner credentials are rotated yearly",
+    "summary": "Secrets are reissued every twelve months."
+   }
+  },
+  {
+   "id": "n11",
+   "kind": "diff-quantity",
+   "a": {
+    "title": "HTTP client timeout is 3 seconds",
+    "summary": "Outbound calls abort after 3 seconds."
+   },
+   "b": {
+    "title": "Database statement timeout is 30 seconds",
+    "summary": "Queries over 30 seconds are cancelled."
+   }
+  },
+  {
+   "id": "n12",
+   "kind": "diff-quantity",
+   "a": {
+    "title": "Queue consumers fetch 10 messages per batch",
+    "summary": "Each poll pulls ten messages."
+   },
+   "b": {
+    "title": "Queue messages expire after 14 days",
+    "summary": "Unread messages are dropped after two weeks."
+   }
+  },
+  {
+   "id": "n13",
+   "kind": "diff-quantity",
+   "a": {
+    "title": "API list endpoints return 25 items per page",
+    "summary": "Default page size is 25."
+   },
+   "b": {
+    "title": "Export files hold at most 100000 rows",
+    "summary": "Larger exports are split."
+   }
+  },
+  {
+   "id": "n14",
+   "kind": "diff-quantity",
+   "a": {
+    "title": "Connection pool size is 20",
+    "summary": "Each worker opens at most 20 connections."
+   },
+   "b": {
+    "title": "Worker count is 8 per node",
+    "summary": "Each node runs eight workers."
+   }
+  },
+  {
+   "id": "n15",
+   "kind": "diff-quantity",
+   "a": {
+    "title": "Password minimum length is 14 characters",
+    "summary": "Shorter passwords are rejected."
+   },
+   "b": {
+    "title": "Account lockout after 5 failed attempts",
+    "summary": "Five failures lock the account for 15 minutes."
+   }
+  },
+  {
+   "id": "n16",
+   "kind": "diff-quantity",
+   "a": {
+    "title": "Failed jobs are retried 5 times",
+    "summary": "The worker retries a failing job five times."
+   },
+   "b": {
+    "title": "Job results are kept for 7 days",
+    "summary": "Finished job records are purged after a week."
+   }
+  },
+  {
+   "id": "n17",
+   "kind": "diff-quantity",
+   "a": {
+    "title": "Uploads are limited to 5 MB",
+    "summary": "Files above 5 MB are rejected."
+   },
+   "b": {
+    "title": "Thumbnails are 200 pixels wide",
+    "summary": "Previews are generated at 200 px."
+   }
+  },
+  {
+   "id": "n18",
+   "kind": "diff-quantity",
+   "a": {
+    "title": "Free trials last 14 days",
+    "summary": "Trial accounts expire after 14 days."
+   },
+   "b": {
+    "title": "Refund requests are accepted for 30 days",
+    "summary": "Customers can ask for money back for a month."
+   }
+  },
+  {
+   "id": "n19",
+   "kind": "diff-quantity",
+   "a": {
+    "title": "Support first reply target is 8 hours",
+    "summary": "Tickets get a first answer within 8 hours."
+   },
+   "b": {
+    "title": "Ticket escalation happens after 3 days",
+    "summary": "Unanswered tickets go to the lead after three days."
+   }
+  },
+  {
+   "id": "n20",
+   "kind": "diff-quantity",
+   "a": {
+    "title": "DNS records have a TTL of 60 seconds",
+    "summary": "Short TTL for fast failover."
+   },
+   "b": {
+    "title": "Certificates renew 30 days before expiry",
+    "summary": "Renewal starts a month ahead."
+   }
+  },
+  {
+   "id": "n21",
+   "kind": "unrelated",
+   "a": {
+    "title": "Orders ship from the warehouse nearest to the customer",
+    "summary": "Routing picks the closest site."
+   },
+   "b": {
+    "title": "Parcels over 20 kg use a freight carrier",
+    "summary": "Heavy items need a pallet."
+   }
+  },
+  {
+   "id": "n22",
+   "kind": "unrelated",
+   "a": {
+    "title": "Refunds go to the original payment method",
+    "summary": "Money returns to the card used."
+   },
+   "b": {
+    "title": "Refunds over 200 EUR need a second approver",
+    "summary": "A manager signs off on large refunds."
+   }
+  },
+  {
+   "id": "n23",
+   "kind": "unrelated",
+   "a": {
+    "title": "Discounts are capped at 10 percent",
+    "summary": "No order gets more than 10 percent off."
+   },
+   "b": {
+    "title": "Discount codes are single use",
+    "summary": "A code is burned on its first redemption."
+   }
+  },
+  {
+   "id": "n24",
+   "kind": "unrelated",
+   "a": {
+    "title": "Public identifiers are random UUIDs",
+    "summary": "Records are exposed with UUID v4."
+   },
+   "b": {
+    "title": "API errors use problem details",
+    "summary": "Errors follow RFC 9457."
+   }
+  },
+  {
+   "id": "n25",
+   "kind": "unrelated",
+   "a": {
+    "title": "Pull requests are squash merged",
+    "summary": "Each PR becomes one commit on main."
+   },
+   "b": {
+    "title": "Pull requests need one approval",
+    "summary": "A reviewer must approve before merge."
+   }
+  },
+  {
+   "id": "n26",
+   "kind": "unrelated",
+   "a": {
+    "title": "Application logs at INFO level in production",
+    "summary": "Production emits info and above."
+   },
+   "b": {
+    "title": "Logs are shipped to the central store",
+    "summary": "An agent forwards every log line."
+   }
+  },
+  {
+   "id": "n27",
+   "kind": "unrelated",
+   "a": {
+    "title": "Images are stored as WebP",
+    "summary": "Uploads are converted to WebP."
+   },
+   "b": {
+    "title": "Image uploads are scanned for malware",
+    "summary": "Files pass an antivirus check."
+   }
+  },
+  {
+   "id": "n28",
+   "kind": "unrelated",
+   "a": {
+    "title": "Tests run against a real database",
+    "summary": "Integration tests start a PostgreSQL container."
+   },
+   "b": {
+    "title": "Test data is created by factories",
+    "summary": "Fixtures are generated per test."
+   }
+  },
+  {
+   "id": "n29",
+   "kind": "unrelated",
+   "a": {
+    "title": "The CLI is written in Go",
+    "summary": "A single static Go binary."
+   },
+   "b": {
+    "title": "The CLI prints JSON with a flag",
+    "summary": "The json flag switches output format."
+   }
+  },
+  {
+   "id": "n30",
+   "kind": "unrelated",
+   "a": {
+    "title": "Responses are compressed with gzip",
+    "summary": "The edge applies gzip."
+   },
+   "b": {
+    "title": "Static assets get a one year cache lifetime",
+    "summary": "Fingerprinted files are immutable."
+   }
+  },
+  {
+   "id": "n31",
+   "kind": "same-topic",
+   "a": {
+    "title": "Customer data is stored in the Frankfurt region only",
+    "summary": "Storage buckets live in eu-central-1."
+   },
+   "b": {
+    "title": "Buckets are encrypted with customer managed keys",
+    "summary": "Each bucket uses its own KMS key."
+   }
+  },
+  {
+   "id": "n32",
+   "kind": "same-topic",
+   "a": {
+    "title": "Deploys use blue green releases",
+    "summary": "Two identical stacks, traffic switched at once."
+   },
+   "b": {
+    "title": "Deploys are blocked on Fridays",
+    "summary": "No production release after noon on Friday."
+   }
+  },
+  {
+   "id": "n33",
+   "kind": "same-topic",
+   "a": {
+    "title": "Database backups run every 6 hours",
+    "summary": "A snapshot is taken four times a day."
+   },
+   "b": {
+    "title": "Backups are restored monthly as a drill",
+    "summary": "A restore test is scheduled each month."
+   }
+  },
+  {
+   "id": "n34",
+   "kind": "same-topic",
+   "a": {
+    "title": "Minimum TLS version is 1.3",
+    "summary": "The edge rejects older handshakes."
+   },
+   "b": {
+    "title": "Certificates are issued by an internal authority",
+    "summary": "The private CA signs service certificates."
+   }
+  },
+  {
+   "id": "n35",
+   "kind": "same-topic",
+   "a": {
+    "title": "Exports run synchronously in the request",
+    "summary": "The export endpoint returns the file in the response."
+   },
+   "b": {
+    "title": "Exports are limited to administrators",
+    "summary": "Only admin roles may export."
+   }
+  },
+  {
+   "id": "n36",
+   "kind": "same-topic",
+   "a": {
+    "title": "Writes are flushed to disk before acknowledging",
+    "summary": "Each commit waits for fsync."
+   },
+   "b": {
+    "title": "Disk usage alerts fire at 80 percent",
+    "summary": "Operators are paged when a volume passes eighty percent."
+   }
+  },
+  {
+   "id": "n37",
+   "kind": "same-topic",
+   "a": {
+    "title": "Subscriptions renew on the signup anniversary",
+    "summary": "Each customer renews on their own date."
+   },
+   "b": {
+    "title": "Renewal reminders are emailed a week ahead",
+    "summary": "A notice goes out seven days before charging."
+   }
+  },
+  {
+   "id": "n38",
+   "kind": "same-topic",
+   "a": {
+    "title": "Annual plans are paid upfront",
+    "summary": "The full year is charged at signup."
+   },
+   "b": {
+    "title": "Monthly plans can be cancelled any time",
+    "summary": "No notice period for monthly customers."
+   }
+  },
+  {
+   "id": "n39",
+   "kind": "same-topic",
+   "a": {
+    "title": "Search results are cached in memory for the process lifetime",
+    "summary": "Results sit in an in-process dictionary."
+   },
+   "b": {
+    "title": "Search queries are logged without user names",
+    "summary": "Only the query text is stored."
+   }
+  },
+  {
+   "id": "n40",
+   "kind": "same-topic",
+   "a": {
+    "title": "Administrators must use a hardware security key",
+    "summary": "Admin logins require a FIDO2 key."
+   },
+   "b": {
+    "title": "Administrator actions are written to the audit log",
+    "summary": "Every admin change is recorded."
+   }
+  }
+ ]
+}
