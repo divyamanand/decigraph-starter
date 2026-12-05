@@ -622,6 +622,33 @@ def _policy_violations(policy: DecisionPolicy, events: list[JournalEvent], after
     return list(found.values())
 
 
+def _tip_policy_findings(root: Path, base: str, base_commit: str, shallow: bool, directory: str,
+                         base_policy: DecisionPolicy, new_events: list[JournalEvent], after: State, before: State,
+                         existing: list[Finding]) -> list[Finding]:
+    """A branch cut before an offboarding or tightening is judged by the merge-base rules; when the base ref is a
+    branch tip that has moved on, the new deciding events are judged by the tip's rules as well (the stricter wins:
+    an approver removed on the target branch cannot approve on a stale branch)."""
+    if shallow or not new_events:
+        return []
+    try:
+        tip = gitio.run(root, "rev-parse", "--verify", f"{base}^{{commit}}").strip()
+    except gitio.GitError:
+        return []
+    if tip == base_commit:
+        return []
+    tip_policy = _parse_policy(_config_text(root, tip, directory))
+    if tip_policy is None or tip_policy.model_dump() == base_policy.model_dump():
+        return []
+    source = f"the config.yaml on the tip of {base}, which has moved on since this branch was cut"
+
+    def reason(finding: Finding) -> tuple:
+        return finding.decision_ids, finding.message.rpartition(" (rules from ")[0]
+    known = {reason(f) for f in existing if f.code in ("policy_violation", "path_violation")}
+    found = _policy_violations(tip_policy, new_events, after, before, source=source)
+    found += _path_violations(tip_policy, new_events, after, before, source=source)
+    return [f for f in found if reason(f) not in known]
+
+
 def _quorum_findings(root: Path, base_commit: str, directory: str, policy: DecisionPolicy, before: State,
                      after: State, new_events: list[JournalEvent]) -> list[Finding]:
     """H23: every touched accepted decision is cross-checked against its own journal and the base policy.
@@ -1711,6 +1738,8 @@ def review(root: str | Path, base: str, head: str | None = None, *, directory: s
     report.findings.extend(_policy_violations(policy, new_events, after, before))
     report.findings.extend(_quorum_findings(root, base_commit, directory, policy, before, after, new_events))
     report.findings.extend(_path_violations(policy, new_events, after, before))
+    report.findings.extend(_tip_policy_findings(root, base, base_commit, shallow, directory, policy, new_events,
+                                                after, before, report.findings))
     # H54: a weak setting the base already has is not "introduced here"; one that only the head's config has is.
     head_policy = _parse_policy(_config_text(root, head, directory)) or policy
     already_weak = set(policy.diagnostics())

@@ -12,7 +12,7 @@ from __future__ import annotations
 import re
 
 from dataclasses import dataclass, field
-from datetime import timedelta
+from datetime import datetime, timedelta
 
 from decigraph.service.journal import JournalEvent, RecordChange
 
@@ -496,7 +496,8 @@ def dropped_message(title: str, item: HashedEvent) -> str:
 
 
 BULK_MARK = "[bulk: true n="
-BULK_SAME_SECOND = 5     # this many accepts/approves by one person in one second look like a loop even without the marker
+BULK_RUN = 5             # this many accepts/approves by one person within BULK_WINDOW look like a loop even without the marker
+BULK_WINDOW = timedelta(seconds=10)
 
 
 @dataclass(frozen=True)
@@ -507,14 +508,31 @@ class BulkAction:
     marked: bool        # recorded by a bulk command (the note says so), as opposed to merely simultaneous
 
 
+def _loop_runs(times: list[datetime]) -> int:
+    """How many of the (sorted) times sit in runs of BULK_RUN or more that all fall within BULK_WINDOW of the run's first."""
+    total, start = 0, 0
+    while start < len(times):
+        end = start
+        while end + 1 < len(times) and times[end + 1] - times[start] <= BULK_WINDOW:
+            end += 1
+        if end - start + 1 >= BULK_RUN:
+            total += end - start + 1
+            start = end + 1
+        else:
+            start += 1
+    return total
+
+
 def bulk_actions(events: list[JournalEvent]) -> list[BulkAction]:
-    """Accepts and approves made in bulk: events a bulk command marked, plus runs of events by one person in one second.
+    """Accepts and approves made in bulk: events a bulk command marked, plus runs of five or more by one person within
+    ten seconds (a loop of single commands carries no marker).
 
     Each decision has its own journal event, so a batch looks like individual review; this makes it visible. A
-    person's own note follows the marker, so the marker is read from the start of the note.
+    person's own note follows the marker, so the marker is read from the start of the note. A normal quorum (several
+    people each deciding once) is never a run: a run is counted per person.
     """
     marked: dict[tuple[str, str], list[JournalEvent]] = {}
-    seconds: dict[tuple[str, str, int], list[JournalEvent]] = {}
+    loose_events: dict[tuple[str, str], list[datetime]] = {}
     for event in events:
         if event.action not in ("accept", "approve"):
             continue
@@ -522,20 +540,19 @@ def bulk_actions(events: list[JournalEvent]) -> list[BulkAction]:
         if event.note.startswith(BULK_MARK):
             marked.setdefault(key, []).append(event)
         else:
-            seconds.setdefault((*key, int(event.timestamp.timestamp())), []).append(event)
+            loose_events.setdefault(key, []).append(event.timestamp)
     found = [BulkAction(who, action, len(group), True) for (who, action), group in sorted(marked.items())]
-    loose: dict[tuple[str, str], int] = {}
-    for (who, action, _), group in seconds.items():
-        if len(group) >= BULK_SAME_SECOND:
-            loose[(who, action)] = loose.get((who, action), 0) + len(group)
-    found += [BulkAction(who, action, count, False) for (who, action), count in sorted(loose.items())]
+    for (who, action), times in sorted(loose_events.items()):
+        count = _loop_runs(sorted(times))
+        if count:
+            found.append(BulkAction(who, action, count, False))
     return found
 
 
 def bulk_message(item: BulkAction) -> str:
     verb = "accepted" if item.action == "accept" else "approved"
     how = ("with one bulk command (--all-ready, --query, --tag or several ids)" if item.marked
-           else f"within the same second ({item.count} journal events, no bulk marker: a script or a loop)")
+           else f"in runs of {BULK_RUN} or more within {int(BULK_WINDOW.total_seconds())} seconds ({item.count} journal events, no bulk marker: a script or a loop)")
     return (f"{item.who} {verb} {item.count} decision(s) {how}. Each has its own journal event, but that is one act, not "
             f"{item.count} separate readings; a pull request approval on GitHub covers the whole change, not each "
             "decision. A reviewer should read the decisions themselves, not the count.")

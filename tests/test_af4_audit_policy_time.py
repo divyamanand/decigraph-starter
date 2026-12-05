@@ -34,7 +34,9 @@ def stale_branch_with_offboarded_accept(repo):
     git(repo, "checkout", "-q", "stale")
     config(repo, THREE)
     clocked(repo, NOW - timedelta(days=7)).accept(decision.id, actor=CARA)
+    git(repo, "config", "user.email", "cara@example.com")
     commit(repo, "cara accepts", when=NOW - timedelta(days=7))
+    git(repo, "config", "user.email", "asha@example.com")
     git(repo, "checkout", "-q", "main")
     return decision
 
@@ -53,9 +55,11 @@ def test_backdated_self_accept_in_an_older_looser_window_is_an_error(git_repo, m
     commit(git_repo, "loose", when=NOW - timedelta(days=9))
     config(git_repo, "allow_self_approval: false\n")
     commit(git_repo, "tight", when=NOW - timedelta(days=3))
+    config(git_repo, "allow_self_approval: true\n")             # the forger loosens locally, backdates, restores
     service = clocked(git_repo, NOW - timedelta(days=6))        # between the two configs
     decision = service.propose(Decision(title="Use PostgreSQL", summary="S"), actor=ASHA).decisions[0]
     service.approve(decision.id, actor=ASHA)
+    config(git_repo, "allow_self_approval: false\n")
     commit(git_repo, "events landed now")
     code, data = validate(capsys)
     levels = {i["level"] for i in data["verify"]["issues"]
