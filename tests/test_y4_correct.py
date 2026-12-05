@@ -122,7 +122,7 @@ def test_two_approvals_policy_clears_and_requires_approvals_again(git_repo):
     cfg = "required_approvals: 2\napprovers: [asha@example.com, ben@example.com, cara@example.com]\n"
     service, d = build(git_repo, cfg)
     assert d.status == "accepted"
-    service.correct(d.id, actor=ASHA, reason="typo", summary="Use Postgres for all storage")
+    service.correct(d.id, actor=ASHA, reason="clarify", summary="Do not use Postgres for all storage")
     waiting = service.get(d.id)
     assert waiting.status == "proposed" and [s.by for s in waiting.approvals] == ["human:asha@example.com"]
     commit(git_repo, "typo fix, awaiting second approval")

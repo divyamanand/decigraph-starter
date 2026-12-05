@@ -189,6 +189,10 @@ def worktree_state(root: str | Path, directory: str = ".decisions") -> State:
     return state
 
 
+def _statuses(state: State) -> dict[str, str]:
+    return {identifier: getattr(decision.status, "value", decision.status) for identifier, decision in state.decisions.items()}
+
+
 def verify_worktree(root: str | Path, directory: str = ".decisions") -> verify.VerifyResult:
     """Whole-history integrity check of the records on disk (see decigraph.verify)."""
     state = worktree_state(root, directory)
@@ -203,7 +207,8 @@ def verify_worktree(root: str | Path, directory: str = ".decisions") -> verify.V
         config_problem = f"{directory}/{CONFIG_FILENAME} cannot be used: {error}"
     result = verify.verify_history(state.hashed_events(), state.decision_hashes, titles, state.unreadable,
                                    sorted(state.stray), policy.clock_skew,
-                                   merge_parents=merge_driver.unrepaired_parents(Path(root) / directory, state.decision_hashes))
+                                   merge_parents=merge_driver.unrepaired_parents(Path(root) / directory, state.decision_hashes),
+                                   statuses=_statuses(state))
     for path in state.conflicted:
         result.issues.append(verify.Issue("conflict_markers", "error", verify.conflict_message(path), path=path))
     result.issues.extend(verify.approval_issues(state.decisions))
@@ -488,6 +493,12 @@ def _is_own_proposal(decision: Decision, actor) -> bool:
     if not principal and proposer.startswith("human:"):
         principal = proposer[len("human:"):]
     return proposer == actor.label() or (bool(principal) and principal == actor.principal())
+
+
+def _principal(by: str, events: list[JournalEvent]) -> str:
+    label = by.lower()
+    principal_of = {event.actor.label(): event.actor.principal() for event in events}
+    return principal_of.get(label) or (label[len("human:"):] if label.startswith("human:") else label)
 
 
 def _distinct_principals(decision: Decision, events: list[JournalEvent]) -> int:
@@ -1153,15 +1164,29 @@ def _correction_findings(policy: DecisionPolicy, before: State, after: State, ne
             tuple((change.name, change.old, change.new) for change in assessment.changes), assessment.signals))
         found.append(Finding(
             "decision_corrected", "info",
-            f"'{previous.title}' was corrected ({assessment.describe()}): {shown}", (identifier,), path))
-        if assessment.signals:
+            f"'{previous.title}' was corrected ({assessment.describe()}"
+            + ("; wording-only: no word, number or negation changed" if not assessment.guarded else "")
+            + f"): {shown}", (identifier,), path))
+        people = _distinct_principals(current, after.events)
+        correctors = {event.actor.principal() for event in corrections}
+        approved_by_others = (current.status == "accepted" and people >= max(2, policy.required_approvals)
+                              and any(_principal(signoff.by, after.events) not in correctors
+                                      for signoff in current.approvals)
+                              and all(signoff.content_hash == current.text_digest() for signoff in current.approvals))
+        if assessment.signals and approved_by_others:
+            found.append(Finding(
+                "correction_meaning_reviewed", "info",
+                f"'{previous.title}': a correction may have changed what the decision says ("
+                + "; ".join(assessment.signals[:4]) + f"), and {people} people approved the corrected text "
+                "after it (the quorum is met), so the warning is cleared. Old and new text: " + shown,
+                (identifier,), path))
+        elif assessment.signals:
             found.append(Finding(
                 "correction_meaning_may_change", "warning",
                 f"'{previous.title}': a correction may have changed what the decision says ("
                 + "; ".join(assessment.signals[:4]) + f"). Old and new text: {shown}. "
                 "A person must read it; if the meaning changed, supersede the decision instead.",
                 (identifier,), path))
-        people = _distinct_principals(current, after.events)
         if assessment.refused:
             found.append(Finding(
                 "correction_too_large", "error",
@@ -1337,6 +1362,26 @@ def _group_info(findings: list[Finding]) -> list[Finding]:
     return [finding for finding in findings if id(finding) not in drop] + grouped
 
 
+def _regression_findings(before: State, after: State, titles: dict[str, str]) -> list[Finding]:
+    """status_regression: a retired decision (superseded, rejected, deprecated) that is proposed or accepted again."""
+    known = {issue.decision_ids for issue in verify.status_regression_issues(
+        before.hashed_events(), _statuses(before), titles, hashes=before.decision_hashes)}
+    found = [Finding(issue.code, issue.level, issue.message, issue.decision_ids, new=issue.decision_ids not in known)
+             for issue in verify.status_regression_issues(after.hashed_events(), _statuses(after), titles,
+                                                        hashes=after.decision_hashes)]
+    covered = {finding.decision_ids for finding in found}
+    for identifier, decision in sorted(after.decisions.items()):
+        previous = before.decisions.get(identifier)
+        if previous is None or (identifier,) in covered:
+            continue
+        was, now = _statuses(before)[identifier], _statuses(after)[identifier]
+        if was in verify.TERMINAL_STATUSES and now in verify.LIVE_STATUSES:
+            found.append(Finding("status_regression", "error",
+                                 verify.regression_message(titles.get(identifier, identifier), now, was, None),
+                                 (identifier,)))
+    return found
+
+
 def review(root: str | Path, base: str, head: str | None = None, *, directory: str = ".decisions",
            platform=None, local: bool = False, merge_group: bool = False) -> ReviewReport:
     """Compare the decision graph at "base" with "head" (the working tree when head is None).
@@ -1417,6 +1462,7 @@ def review(root: str | Path, base: str, head: str | None = None, *, directory: s
                                    issue.decision_ids)
                            for issue in [*verify.check_relinks(after.hashed_events(), {e.event_id for e in new_events}),
                                          *verify.check_merges(after.hashed_events(), {e.event_id for e in new_events})])
+    report.findings.extend(_regression_findings(before, after, report.titles))
     report.findings.extend(_policy_violations(policy, new_events, after, before))
     report.findings.extend(_quorum_findings(root, base_commit, directory, policy, before, after, new_events))
     report.findings.extend(_path_violations(policy, new_events, after, before))

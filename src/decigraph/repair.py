@@ -64,6 +64,17 @@ def plan(root: str | Path, directory: str = ".decisions", *, acknowledge: bool =
     for decision_id in sorted(state.decisions):
         current = state.decision_hashes.get(decision_id)
         status = verify.check_record(events, decision_id, current, index)
+        found_terminal = verify.terminal_event(events, decision_id, index, current)
+        file_status = getattr(state.decisions[decision_id].status, "value", state.decisions[decision_id].status)
+        if found_terminal is not None and file_status in verify.LIVE_STATUSES:
+            terminal = found_terminal[1]
+            items.append(RepairItem(
+                decision_id, state.decisions[decision_id].title, "refuse",
+                f"the file says {file_status}, but a branch recorded it as {terminal} and a {terminal} decision never "
+                f"goes back to {file_status}, so repair will not record that choice. Keep the {terminal} file "
+                "(`git checkout --theirs -- <file>` or `--ours`, whichever side holds it), add it and run "
+                "`decigraph repair` again, or record a new decision with `decigraph propose` and `supersede`."))
+            continue
         pending = (status == "ok" and verify.has_fork(by_primary.get(decision_id, []))
                    and bool(verify.dropped_changes(by_primary.get(decision_id, []), decision_id, current)))
         if status != "mismatch" and not (acknowledge and status == "ok") and not pending:

@@ -15,6 +15,10 @@ from datetime import timedelta
 from decigraph.service.journal import JournalEvent, RecordChange
 
 
+SETTLED_TEXT = ("`decigraph repair` already recorded this merge as settled (journaled merge events); the note "
+                "stays as history and needs no action.")
+
+
 @dataclass(frozen=True)
 class Issue:
     code: str
@@ -175,6 +179,14 @@ def check_chain(base_events: list[HashedEvent], new_events: list[HashedEvent],
                 if primary in forked_reported:
                     continue                  # H54: once per decision, however many branches were merged
                 forked_reported.add(primary)
+                if any(other.event.action == MERGE and other.event.timestamp >= item.event.timestamp
+                       for other in group):
+                    issues.append(Issue(
+                        "chain_forked", "info",
+                        f"Journal event {name} ({item.event.action}) branches off the same earlier event as another "
+                        "event of this decision. That is normal after merging branches that both changed it. "
+                        f"{SETTLED_TEXT}", (primary,)))
+                    continue
                 issues.append(Issue(
                     "chain_forked", "info",
                     f"Journal event {name} ({item.event.action}) branches off the same earlier event as another "
@@ -503,7 +515,8 @@ class VerifyResult:
 def verify_history(events: list[HashedEvent], decision_hashes: dict[str, str],
                    titles: dict[str, str] | None = None, unreadable: list[str] | None = None,
                    stray: list[str] | None = None, skew: timedelta = DEFAULT_SKEW,
-                   merge_parents: dict[str, list[str]] | None = None) -> VerifyResult:
+                   merge_parents: dict[str, list[str]] | None = None,
+                   statuses: dict[str, str] | None = None) -> VerifyResult:
     """Check a whole working tree: every decision against its newest hashed event, and every chain from the start.
 
     Legacy events are counted as unverified, never as failures. Fails (errors) on: a decision file whose hash
@@ -523,6 +536,8 @@ def verify_history(events: list[HashedEvent], decision_hashes: dict[str, str],
     for issue in [*check_relinks(events), *check_merges(events)]:
         title = titles.get(issue.decision_ids[0], issue.decision_ids[0])
         result.issues.append(Issue(issue.code, issue.level, f"'{title}': {issue.message}", issue.decision_ids))
+    if statuses:
+        result.issues.extend(status_regression_issues(events, statuses, titles, hashes=decision_hashes))
     index = changes_index(events)
     by_primary = group_by_primary(events)
     # Only a decision whose chain forked can have had a branch dropped by a merge.
@@ -560,6 +575,75 @@ def verify_history(events: list[HashedEvent], decision_hashes: dict[str, str],
                 "decision_missing", "error",
                 f"Decision {decision_id} is in the journal but its file is gone.", (decision_id,)))
     return result
+
+
+TERMINAL_STATUSES = frozenset({"superseded", "rejected", "deprecated"})
+LIVE_STATUSES = frozenset({"proposed", "accepted"})
+
+
+def terminal_event(events: list[HashedEvent], decision_id: str, index: dict[str, list[HashedEvent]] | None = None,
+                   current_hash: str | None = None) -> tuple[HashedEvent, str] | None:
+    """The first journal event that retired the decision (superseded, rejected, deprecated), with that status.
+
+    A rejection of a PROPOSAL on one branch while another branch accepted it is a contest repair may settle (a
+    person chooses, see ``RepairItem.decides``), so a rejected event only counts when the file's own history leads
+    through it (or the file matches no event, i.e. it was written by hand). Superseding or deprecating retires a
+    decision for good, whichever branch it was on.
+    """
+    writers = index.get(decision_id, []) if index is not None else events_changing(events, decision_id)
+    by_hash = {item.file_hash: item for item in writers}
+    tips = [item for item in writers
+            if current_hash and (decision_change(item.event, decision_id) or RecordChange(
+                record_id="", kind="decision", change="updated")).after_hash == current_hash]
+    for item in writers:
+        change = decision_change(item.event, decision_id)
+        if change is None or change.after_status not in TERMINAL_STATUSES:
+            continue
+        if change.after_status == "rejected" and change.before_status in (None, "proposed") and current_hash is not None:
+            if tips and (any(tip.event.action in (RELINK, MERGE) for tip in tips)
+                         or not any(_descends(by_hash, tip, item.file_hash) for tip in tips)):
+                continue                      # a sibling branch (or a person's relink): the accept-versus-reject contest
+        return item, change.after_status
+    return None
+
+
+def _descends(by_hash: dict[str, HashedEvent], start: HashedEvent, goal: str) -> bool:
+    seen: set[str] = set()
+    item: HashedEvent | None = start
+    while item is not None and item.file_hash not in seen:
+        if item.file_hash == goal:
+            return True
+        seen.add(item.file_hash)
+        item = by_hash.get(item.event.prev_hash or "")
+    return False
+
+
+def regression_message(title: str, status: str, terminal: str, item: HashedEvent | None) -> str:
+    where = f" ({item.event.action} by {item.event.actor.display()}, event {item.event.event_id})" if item else ""
+    return (f"'{title}' is {status} in the file, but the journal recorded it as {terminal}{where}. A superseded, "
+            f"rejected or deprecated decision never goes back to proposed or accepted (a merge that kept the older "
+            f"side's file, or a hand edit, would resurrect it). Restore the {terminal} version "
+            "(`git checkout --theirs -- <file>` or `--ours`, whichever side holds it), or record a new decision "
+            "with `decigraph propose` and `supersede`.")
+
+
+def status_regression_issues(events: list[HashedEvent], statuses: dict[str, str],
+                             titles: dict[str, str] | None = None, only: set[str] | None = None,
+                             hashes: dict[str, str] | None = None) -> list[Issue]:
+    """``status_regression`` (error): a decision file that is proposed or accepted although the journal retired it."""
+    titles = titles or {}
+    index = changes_index(events)
+    issues: list[Issue] = []
+    for decision_id, status in sorted(statuses.items()):
+        if status not in LIVE_STATUSES or (only is not None and decision_id not in only):
+            continue
+        found = terminal_event(events, decision_id, index, (hashes or {}).get(decision_id))
+        if found is not None:
+            item, terminal = found
+            issues.append(Issue("status_regression", "error",
+                                regression_message(titles.get(decision_id, decision_id), status, terminal, item),
+                                (decision_id,)))
+    return issues
 
 
 def approval_issues(decisions: dict) -> list[Issue]:
