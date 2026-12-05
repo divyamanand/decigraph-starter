@@ -33,12 +33,16 @@ _LEGACY_LABEL = {"proposed_by": "author", "author": "author", "created_at": "dat
                  "status": "status", "decided_by": "decided_by", "decided_at": "decided_at", "approvals": "approvals",
                  "deciders": "deciders", "superseded_by": "superseded_by", "supersedes": "supersedes"}
 # Legacy statuses that mean "this was not (or is no longer) the live decision": bulk accept skips them by default.
-DEAD_LEGACY_STATUSES = frozenset({"rejected", "deprecated", "superseded", "obsolete", "withdrawn", "retired",
+DEAD_LEGACY_STATUSES = frozenset({"not-accepted", "rejected", "deprecated", "superseded", "obsolete", "withdrawn", "retired",
                                   "declined", "abandoned", "replaced"})
 # H62: legacy statuses that mean "not decided yet": bulk accept skips these too (an unfinished RFC is not a decision).
 UNDECIDED_LEGACY_STATUSES = frozenset({"draft", "proposed", "proposal", "pending", "wip", "open", "idea", "under",
                                        "in", "review", "discussion", "under-discussion", "in-review", "in-progress",
-                                       "rfc", "wip", "new"})
+                                       "rfc", "wip", "new", "in-discussion", "under-review", "work-in-progress", "on-hold",
+                                       "to-be-decided", "needs-review", "needs-discussion"})
+# Statuses of more than one word that must stay whole ("Under discussion" is not "under").
+_MULTI_WORD_STATUS = re.compile(r"(?:under|in)[ -]+(?:discussion|review|progress)\b|work[ -]+in[ -]+progress\b|on[ -]+hold\b|"
+                                r"to[ -]+be[ -]+decided\b|needs?[ -]+(?:review|discussion)\b|not[ -]+accepted\b", re.IGNORECASE)
 LEGACY_TAG = "legacy-status:"
 ALIAS_TAG = "id:"
 
@@ -128,11 +132,12 @@ def legacy_status_of(decision) -> str | None:
 def legacy_skip_reason(decision) -> str | None:
     """Why bulk accept leaves a decision alone because of the legacy status it was imported with, or None."""
     legacy = legacy_status_of(decision)
+    shown = (legacy or "").replace("-", " ")
     if legacy in DEAD_LEGACY_STATUSES:
-        return (f"its legacy status was {legacy}: not accepted by default "
+        return (f"its legacy status was {shown}: not accepted by default "
                 "(use --include-legacy to accept it anyway, or `decigraph reject` it)")
     if legacy in UNDECIDED_LEGACY_STATUSES:
-        return (f"its legacy status was {legacy}: it was never decided, so it is not accepted by default "
+        return (f"its legacy status was {shown}: it was never decided, so it is not accepted by default "
                 "(use --include-legacy to accept it anyway)")
     return None
 
@@ -390,8 +395,8 @@ def markdown_item(text: str, stem: str = "") -> dict | None:
                 status_text = line.strip()
                 break
     status_plain = _plain(status_text)
-    status_word = re.match(r"[A-Za-z]+", status_plain)
-    status = status_word.group(0).lower() if status_word else ""
+    status_word = _MULTI_WORD_STATUS.match(status_plain) or re.match(r"[A-Za-z]+", status_plain)
+    status = re.sub(r"\s+", " ", status_word.group(0).lower()) if status_word else ""
 
     supersedes: list[str] = []
     superseded_by: list[str] = []

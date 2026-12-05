@@ -1210,6 +1210,66 @@ def _correction_findings(policy: DecisionPolicy, before: State, after: State, ne
     return found, views
 
 
+CLUSTER_MIN_DECISIONS = 5     # this many decisions joined by at least as many candidate pairs, all new in this change, are one item
+CLUSTER_WAIVE_IDS_MAX = 8     # up to this many ids the waive command lists them; beyond it, it names the import batch
+
+
+def _cluster_candidate_findings(items, before: State) -> list[Finding]:
+    """A templated import of near-duplicate decisions makes hundreds of pair findings that one person settles with one
+    waiver. Pairs whose decisions are all new in this change and that join at least CLUSTER_MIN_DECISIONS decisions
+    become ONE finding per cluster (same code and level as the pairs) with the single command that settles it;
+    a lone pair, or a pair against an older accepted decision, stays a pair."""
+    def fresh(identifier: str) -> bool:
+        old = before.decisions.get(identifier)
+        return old is None or old.status != "accepted"
+
+    pair_codes = (candidates.CONFLICT_CODE, candidates.TRIAGE_CODE)
+    parent: dict[str, str] = {}
+
+    def find(node: str) -> str:
+        while parent[node] != node:
+            parent[node] = parent[parent[node]]
+            node = parent[node]
+        return node
+
+    pairs = [item for item in items if item.code in pair_codes and len(item.decision_ids) == 2
+             and all(fresh(identifier) for identifier in item.decision_ids)]
+    for item in pairs:
+        for identifier in item.decision_ids:
+            parent.setdefault(identifier, identifier)
+        parent[find(item.decision_ids[0])] = find(item.decision_ids[1])
+    members: dict[str, set[str]] = {}
+    for identifier in parent:
+        members.setdefault(find(identifier), set()).add(identifier)
+    pair_count: dict[str, int] = {}
+    for item in pairs:
+        root = find(item.decision_ids[0])
+        pair_count[root] = pair_count.get(root, 0) + 1
+    # a tree of pairs (one new decision against several) is not a template flood: needs at least as many pairs as decisions
+    clusters = {root: ids for root, ids in members.items()
+                if len(ids) >= CLUSTER_MIN_DECISIONS and pair_count.get(root, 0) >= len(ids)}
+    clustered: dict[tuple[str, str], list] = {}
+    for item in pairs:
+        root = find(item.decision_ids[0])
+        if root in clusters:
+            clustered.setdefault((root, item.code), []).append(item)
+    absorbed = {id(item) for group in clustered.values() for item in group}
+    out = [Finding(item.code, item.level, item.message, item.decision_ids) for item in items if id(item) not in absorbed]
+    for (root, code), group in clustered.items():
+        ids = sorted({identifier for item in group for identifier in item.decision_ids})
+        level = "error" if any(item.level == "error" for item in group) else group[0].level
+        command = (f"decigraph triage waive --ids {' '.join(ids)} -m \"independent: why\"" if len(ids) <= CLUSTER_WAIVE_IDS_MAX
+                   else "decigraph triage waive --from-import <the file or folder you imported> -m \"independent: why\"")
+        blocks = " It blocks the merge until it is triaged." if level == "error" else ""
+        out.append(Finding(
+            code, level,
+            f"{len(ids)} decisions added together look alike ({len(group)} pairs flagged, for example: "
+            f"{group[0].message.split(' (')[0][:160]}).{blocks} If they are independent (a templated import, say), a person "
+            f"who proposed none of them settles the whole cluster with one command: `{command}`. If they really "
+            "conflict, link the pairs `conflicts_with` or supersede one of each pair.", tuple(ids), count=len(group)))
+    return out
+
+
 def _bulk_waiver_findings(new_events: list[JournalEvent]) -> list[Finding]:
     """H41: a bulk triage waiver (`decigraph triage waive`) is ONE info finding with the number of pairs it covers.
 
@@ -1601,8 +1661,7 @@ def review(root: str | Path, base: str, head: str | None = None, *, directory: s
     report.findings.extend(_migrate_findings(policy, new_events, before, after, directory))
     report.findings.extend(_rename_findings(root, base_commit, head, after))
     report.findings.extend(_supersede_scope_findings(report, after))
-    report.findings.extend(Finding(item.code, item.level, item.message, item.decision_ids)
-                           for item in candidates.review_findings(policy, before, after))
+    report.findings.extend(_cluster_candidate_findings(candidates.review_findings(policy, before, after), before))
     report.findings.extend(_bulk_waiver_findings(new_events))
 
     validator = GraphValidator()
@@ -1732,6 +1791,10 @@ def to_markdown(report: ReviewReport, *, fail_on: str = "conflicts", max_files: 
     if report.shallow:
         lines += ["History here is shallow, so the comparison is against the tip of the base branch. "
                   "Fetch full history (fetch-depth: 0) for exact results.", ""]
+    for finding in report.findings:
+        if finding.code == "policy_strengthened":      # tightening passes; say so in one visible line
+            lines += [f"**Policy tightened:** {_cell(finding.message)} This is not a failure.", ""]
+            break
     body_start = len(lines)
 
     existing = [finding for finding in report.findings

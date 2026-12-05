@@ -8,6 +8,26 @@ change is defined in [docs/semver-policy.md](docs/semver-policy.md).
 
 ## [Unreleased]
 
+### Changed (docs, messages and ergonomics)
+- pm-guide section 6 has one row per finding code (the duplicated candidate/triage/cross-path/correction rows are merged), no
+  internal ticket ids, and the import advice no longer contradicts itself. It documents that `--path` is repeated per path (two
+  paths after one `--path` is now an error that says so), that `verify_approvals` approval is per pull request and not per
+  decision (what that means for an agent carrying a person's name), and the rollout checklist step 2 now says what review
+  does: tightening is `policy_strengthened` (info, passes, one visible line in the pull request comment), loosening is
+  `policy_weakened` (error).
+- `decigraph-mcp` without the `[mcp]` extra prints one line with the install command instead of a traceback (new entry point
+  `decigraph.mcp_cli`).
+- `status` takes `--tag`, `--path`, `--legacy` / `--no-legacy`, `--mine` and `--limit`, and prints a one-line count per proposer.
+  `reject` and `deprecate` take several ids and `--query` / `--tag` / `--from-import`. A legacy status of several words
+  ("Under discussion") is kept whole in the tag and the skip message. `whoami` says why it reports an agent and how to run as a
+  person.
+- Bulk `accept` checks conflicts for up to 10,000 chosen decisions (was 1,000; 4,000 accepts take about 24 s with the check);
+  beyond that it names the exact way to continue in batches. Skips of one kind are grouped even when the other decision's
+  title differs.
+- Review shows near-duplicate pairs that one change adds together (at least 5 decisions, at least as many pairs as decisions)
+  as ONE item per cluster with the single `decigraph triage waive --ids ...` command (new `--ids`) instead of one error per
+  pair. A lone pair or a pair against an older accepted decision is reported as before.
+
 ### Changed (H60, H63; AC4, AC7)
 - Tightening `allow_self_approval` or `approvers` no longer invalidates decisions accepted earlier: `validate`, `verify` and
   `review` judge an old accept by the committed policy in force when it was recorded (counted as `grandfathered`), like

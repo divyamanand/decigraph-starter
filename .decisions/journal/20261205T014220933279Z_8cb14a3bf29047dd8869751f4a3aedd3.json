@@ -1,0 +1,30 @@
+{
+  "action": "propose",
+  "actor": {
+    "id": "wave13-s5",
+    "kind": "agent",
+    "name": null,
+    "on_behalf_of": "noreply@anthropic.com"
+  },
+  "changes": [
+    {
+      "after_hash": "sha256:81ff4e133d86f710f7a9497eef885a196704b736fffceac7228947df29570056",
+      "after_revision": 1,
+      "after_status": "proposed",
+      "before_revision": null,
+      "before_status": null,
+      "change": "created",
+      "kind": "decision",
+      "record_id": "dec_61d9299d154c482c9e829cd41e31fea6"
+    }
+  ],
+  "decision_ids": [
+    "dec_61d9299d154c482c9e829cd41e31fea6"
+  ],
+  "edge_ids": [],
+  "event_id": "evt_8cb14a3bf29047dd8869751f4a3aedd3",
+  "note": "",
+  "prev_hash": null,
+  "schema_version": "1.1",
+  "timestamp": "2026-12-05T01:42:20.933279Z"
+}

@@ -1297,6 +1297,47 @@ class DecisionService:
                     revised = kept
             return BulkSignOff(action, revised, skipped, event, warnings)
 
+    def retire_many(self, action: str, references: Iterable[str], *, actor: Actor, reason: str) -> BulkSignOff:
+        """One person rejects (proposals) or deprecates (proposed, accepted or rejected decisions) many decisions in one
+        lock and one unit of work, one event each. Every decision is judged on its own by the rules of a single
+        ``reject``/``deprecate`` (state, ``path_approvers`` for its scope); one that fails is SKIPPED with its reason."""
+        if action not in ("reject", "deprecate"):
+            raise InvalidAction(f"cannot {action} in bulk")
+        allowed = {"proposed"} if action == "reject" else {"proposed", "accepted", "rejected"}
+        with self._lock:
+            before = self._begin(action, actor)
+            self._require_reason(action, reason)
+            now = self._clock()
+            revised: list[Decision] = []
+            skipped: list[SkippedDecision] = []
+            seen: set[str] = set()
+            for reference in references:
+                try:
+                    current = before.get(reference)
+                except (NotFound, InvalidAction) as error:
+                    skipped.append(SkippedDecision(reference, "", str(error)))
+                    continue
+                if current.id in seen:
+                    continue
+                seen.add(current.id)
+                try:
+                    self._policy.check_scope(action, actor, current.scope)
+                    self._require_status(action, current, allowed)
+                    update = ({"status": "rejected", "decided_by": actor.label(), "decided_at": now,
+                               "approval": {"mode": actor.kind}} if action == "reject" else {"status": "deprecated"})
+                    revised.append(self._revise(current, now, **update))
+                except (PolicyViolation, InvalidAction) as error:
+                    skipped.append(SkippedDecision(current.id, current.title, str(error)))
+                except ValidationError as error:
+                    skipped.append(SkippedDecision(current.id, current.title, describe_validation_error(error)))
+            warnings: list[ValidationIssue] = []
+            event = None
+            if revised:
+                result = self._apply(action, actor, now, before=before, put_decisions=revised, note=reason,
+                                     bulk=len(revised) > 20, one_event_each=True)
+                warnings, event = result.warnings, result.event
+            return BulkSignOff(action, revised, skipped, event, warnings)
+
     def _sign_off(self, action: str, decision_id: str, actor: Actor, expected_revision: int | None,
                   note: str) -> ActionResult:
         """A person approves; the decision is accepted once enough people have."""
