@@ -75,6 +75,7 @@ def _literal_prefix(pattern: str) -> list[str]:
     return parts
 
 
+@lru_cache(maxsize=262144)
 def paths_overlap(left: str, right: str) -> bool:
     """True when some file could fall under both scope patterns."""
     if not (scope_paths.is_glob(left) or scope_paths.is_glob(right)):
@@ -388,7 +389,8 @@ def find_overlaps(decisions: Iterable[Decision], scope_paths_: Iterable[str], ti
                 duplicates.append(Duplicate(item, "exact", 1.0))
             else:
                 other = _token_set(item.title)
-                score = len(near_set & other) / len(near_set | other) if near_set and other else 0.0
+                shared = len(near_set & other) if near_set and other else 0
+                score = shared / (len(near_set) + len(other) - shared) if shared else 0.0
                 if score >= threshold:
                     duplicates.append(Duplicate(item, "near", round(score, 2)))
     overlaps.sort(key=lambda found: (found.decision.status != "accepted", found.decision.id))
