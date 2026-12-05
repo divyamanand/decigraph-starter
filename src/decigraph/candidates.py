@@ -329,7 +329,8 @@ def heuristic_checker(to_check: list[Decision], accepted: list[Decision],
         compared = _most_alike(report.overlaps, new, duplicates)
         left_out += len(report.overlaps) - len(compared)
         if coverage is not None and new.status == "accepted":      # AD1: the overlaps are already found; reuse them
-            coverage[new.id] = _cover_entry(new, report.overlaps, topics, COVER_CAP)
+            scanned = report.overlaps[:COVER_SCAN]       # the same cap covering_accepted applies: a repository-wide scope matches everything
+            coverage[new.id] = _cover_entry(new, scanned, topics, COVER_CAP, len(report.overlaps) <= COVER_SCAN)
         for found in compared:
             other = found.decision
             key = _pair(new, other)
