@@ -1364,6 +1364,23 @@ def cmd_review(args: argparse.Namespace) -> None:
         raise SystemExit(1)
 
 
+def cmd_audit(args: argparse.Namespace) -> None:
+    from decigraph import audit as audit_module
+    root = find_root(args.root)
+    if not gitio.is_repository(root):
+        raise CliError(f"{root} is not a Git repository")
+    try:
+        data = audit_module.audit(root, args.from_ref, args.to_ref, DIRECTORY)
+    except gitio.GitError as error:
+        raise CliError(str(error)) from None
+    if args.json:
+        print(json.dumps(data, ensure_ascii=False, indent=2))
+    else:
+        print(audit_module.to_text(data), end="")
+    if data["errors"]:
+        raise SystemExit(1)
+
+
 def cmd_anchor(args: argparse.Namespace) -> None:
     from decigraph import anchor as anchor_module
     root = find_root(args.root)
@@ -1571,6 +1588,11 @@ def build_parser() -> argparse.ArgumentParser:
         sub.add_argument("--by", metavar="ACTOR", help="only decisions proposed by this actor (agent:bot1, bot1 or an e-mail)")
         sub.add_argument("--limit", type=int, default=100)
         sub.add_argument("--all", action="store_true", help="show every match, ignoring --limit")
+
+    sub = add("audit", cmd_audit, "Replay review commit by commit over a range of history and print audit evidence (read-only)")
+    sub.add_argument("--from", dest="from_ref", metavar="X",
+                     help="audit the commits after X (default: the whole first-parent history)")
+    sub.add_argument("--to", dest="to_ref", metavar="Y", default="HEAD", help="last commit to audit (default: HEAD)")
 
     sub = add("anchor", cmd_anchor, "Print (or --verify) a journal head hash to pin outside the repository")
     sub.add_argument("--verify", metavar="ANCHOR", help="check the journal against a pinned anchor; exit 1 if it differs")

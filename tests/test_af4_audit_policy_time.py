@@ -96,6 +96,10 @@ def test_five_single_approves_within_ten_seconds_are_a_bulk_action():
     assert bulk_actions(people) == []
 
 
+def sign_as(repo, email):
+    git(repo, "config", "user.email", email)
+
+
 def commit_with_author_date(repo, message, author_date):
     git(repo, "add", "-A")
     env = {**os.environ, "GIT_AUTHOR_DATE": author_date.isoformat()}
@@ -134,10 +138,15 @@ def test_audit_prints_an_evidence_table_and_findings_by_commit(git_repo, monkeyp
     commit(git_repo, "init", when=NOW - timedelta(days=10))
     decision = clocked(git_repo, NOW - timedelta(days=9)).propose(
         Decision(title="Orders live in PostgreSQL", summary="Orders live in PostgreSQL."), actor=BEN).decisions[0]
+    sign_as(git_repo, "ben@example.com")
     commit(git_repo, "propose", when=NOW - timedelta(days=9))
     clocked(git_repo, NOW - timedelta(days=8)).approve(decision.id, actor=ASHA)
+    sign_as(git_repo, "asha@example.com")
+    commit(git_repo, "asha approves", when=NOW - timedelta(days=8))
     clocked(git_repo, NOW - timedelta(days=8, seconds=-100)).approve(decision.id, actor=CARA)
-    commit(git_repo, "approve", when=NOW - timedelta(days=8))
+    sign_as(git_repo, "cara@example.com")
+    commit(git_repo, "cara approves", when=NOW - timedelta(days=7))
+    sign_as(git_repo, "asha@example.com")
     capsys.readouterr()
     assert main(["audit", "--json"]) == 0
     data = json.loads(capsys.readouterr().out)
