@@ -249,7 +249,11 @@ def test_a_title_that_differs_only_in_its_technology_is_found_across_sibling_pat
     accepted = make({"title": "Public API for partners uses REST", "summary": "REST.", "paths": ["apps/partners"]}, True)
     new = make({"title": "Public API for partners uses GraphQL", "summary": "GraphQL.", "paths": ["apps/partner-portal"]})
     found = candidates.heuristic_checker([new], [accepted, new], set())
-    assert [f.code for f in found] == [candidates.CROSS_PATH_CODE]
+    # H57: the folder names share "partner" and the title says so too, so the scopes cannot tell them apart: a candidate_conflict
+    # (triage_required under required_triage), no longer only the cross-path warning. Unrelated folder names stay a warning.
+    assert [f.code for f in found] == [candidates.CONFLICT_CODE]
+    other = make({"title": "Public API for partners uses GraphQL", "summary": "GraphQL.", "paths": ["apps/vendors"]})
+    assert [f.code for f in candidates.heuristic_checker([other], [accepted, other], set())] == [candidates.CROSS_PATH_CODE]
 
 
 # ------------------------------------------------------------------ the propose-time hint list

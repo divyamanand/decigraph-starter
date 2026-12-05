@@ -927,7 +927,7 @@ class DecisionService:
             # Pick the few candidates from the metadata (the same predicates, so nothing is missed), then read
             # only those decisions for the ranking.
             first = overlap.find_overlaps([row.as_decision_like() for row in rows.values()], decision.scope.paths,
-                                          decision.title, components=decision.scope.components, exclude_id=decision.id)
+                                          decision.title, components=decision.scope.components, exclude_id=decision.id, topic_for=decision)
             wanted = {found.decision.id for found in (*first.overlaps, *first.duplicates, *first.superseded)}
             decisions = [record for identifier in sorted(wanted)
                          if (record := self.decisions.read_uncached(identifier)) is not None]

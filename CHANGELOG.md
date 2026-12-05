@@ -8,6 +8,19 @@ change is defined in [docs/semver-policy.md](docs/semver-policy.md).
 
 ## [Unreleased]
 
+### Changed (H57, AC1)
+- Scope blind spot: a contradiction no longer depends on a shared path. A new decision with no path or component (tags only, or
+  nothing), an accepted one with none (an imported ADR), or a folder whose name shares the subject with the other decision
+  ("services/orders-v2" against "src/orders", title says "order" on both) is compared with ONE shared topic word and every rule of
+  an overlapping pair: `candidate_conflict` (`triage_required` under `required_triage`), also at `propose` time as an accepted
+  conflict. Two shared topic words on unrelated folders stay the `cross_path_candidate` warning; one is not looked at. False
+  positives on the 408 + 330 + 130 consistent pairs are unchanged (0, 2, 3 with no scope; 0, 2, 4 on one path); recall with no
+  scope on either side is 240 of 290 (264 of 290 on one path).
+- `decigraph import` and `propose --from-json LIST` use the existing files and folders that a decision's text names
+  (`src/orders/store.py`, `src/orders/`) as its scope when it has none, say how many, and print a warning listing the imported
+  decisions that still have no path or component. `propose` of a scope-less decision prints a note. `accept --all-ready`
+  says how many of the accepted decisions have no scope. pm-guide section 3 now says when another-path decisions are listed.
+
 ### Changed (H54, AB7)
 - CI detection: `decigraph review` counts as CI when any of `CI`, `GITHUB_ACTIONS`, `GITLAB_CI`, `BUILDKITE`, `CIRCLECI`,
   `JENKINS_URL`, `TF_BUILD` is set; without pull-request information `verification_skipped` is then an error on any CI

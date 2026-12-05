@@ -139,6 +139,41 @@ def supersede_scope_mismatch(old: Decision, new: Decision) -> bool:
     return scopes_overlap(old.scope.paths, old.scope.components, new.scope.paths, new.scope.components) is None
 
 
+def scope_less(decision) -> bool:
+    """H57: no path and no component (tags only, or nothing): the decision names no place, so it may apply anywhere."""
+    return not decision.scope.paths and not decision.scope.components
+
+
+# Folder and file words that name a layer or a kind of place, not a subject ("src/orders" and "services/orders-v2" share "order").
+_GENERIC_PATH_WORDS = frozenset("""src lib libs app apps source sources services service svc packages package pkg internal cmd bin
+test tests spec specs doc docs api apis core common shared util utils helper helpers web server client public private main index
+module modules component components base default config configs script scripts tool tools build dist vendor""".split())
+_PATH_EXTENSIONS = frozenset("py js ts tsx jsx go rs java kt rb php cs cpp c h md json yaml yml toml sql sh tf".split())
+_PATH_WORD = re.compile(r"[a-z]+")
+
+
+@lru_cache(maxsize=16384)
+def _scope_name_tokens(paths: tuple[str, ...], components: tuple[str, ...]) -> frozenset[str]:
+    from decigraph import contradiction
+    found: set[str] = set()
+    for text in (*paths, *components):
+        for segment in scope_paths.normalize(text).lower().split("/"):
+            if scope_paths.is_glob(segment):
+                continue
+            pieces = segment.split(".")
+            if len(pieces) > 1 and pieces[-1] in _PATH_EXTENSIONS:
+                pieces = pieces[:-1]
+            for word in _PATH_WORD.findall(" ".join(pieces)):
+                if len(word) > 2 and word not in _GENERIC_PATH_WORDS and word not in _PATH_EXTENSIONS:
+                    found.add(contradiction.title_stem(word))
+    return frozenset(found)
+
+
+def scope_name_tokens(decision) -> frozenset[str]:
+    """Stemmed subject words in a decision's folder, file and component names ("services/orders-v2" -> {"order"})."""
+    return _scope_name_tokens(tuple(decision.scope.paths), tuple(decision.scope.components))
+
+
 def lost_paths(old: Iterable[str], new: Iterable[str]) -> list[str]:
     """Old scope patterns that no pattern of the new scope covers any more."""
     kept = list(new)
@@ -236,18 +271,24 @@ def _topic_words(title: str) -> tuple[frozenset[str], frozenset[str]]:
     return frozenset(word for word in stems if word not in choices and word not in weak and len(word) > 2), choices
 
 
-def _topic_neighbours(decisions: list[Decision], title: str, skip: set[str]) -> list[Decision]:
-    """Accepted decisions outside the scope that share a topic word and one more word (topic or technology name) with ``title``."""
+def _topic_neighbours(decisions: list[Decision], title: str, skip: set[str], new: Decision | None = None) -> list[Decision]:
+    """Accepted decisions outside the scope that share a topic word and one more word (topic or technology name) with ``title``.
+
+    H57: ONE shared topic word is enough when the scopes cannot tell the two apart: the proposal or the accepted decision has
+    no path or component (tags only, or nothing), or their folder/file names share a subject word ("src/orders", "services/orders-v2").
+    """
     topic, choices = _topic_words(title)
     if not topic:
         return []
+    names = scope_name_tokens(new) if new is not None else frozenset()
     ranked = []
     for item in decisions:
         if item.status != "accepted" or item.id in skip:
             continue
         other_topic, other_choices = _topic_words(item.title)
         shared_topic = len(topic & other_topic)
-        if shared_topic and shared_topic + len(choices & other_choices) >= 2:
+        loose = bool(new is not None and shared_topic and (scope_less(new) or scope_less(item) or names & scope_name_tokens(item) & topic))
+        if shared_topic and (loose or shared_topic + len(choices & other_choices) >= 2):
             ranked.append((-shared_topic, item.id, item))
     ranked.sort(key=lambda row: (row[0], row[1]))
     return [row[2] for row in ranked[:MAX_TOPIC_NEIGHBOURS]]
@@ -274,7 +315,8 @@ class OverlapReport:
 def find_overlaps(decisions: Iterable[Decision], scope_paths_: Iterable[str], title: str, *,
                   components: Iterable[str] = (), exclude_id: str | None = None,
                   threshold: float = NEAR_DUPLICATE_THRESHOLD, new: Decision | None = None,
-                  limit: int | None = None, index: "OverlapIndex | None" = None, topics: bool | None = None) -> OverlapReport:
+                  limit: int | None = None, index: "OverlapIndex | None" = None, topics: bool | None = None,
+                  topic_for: Decision | None = None) -> OverlapReport:
     """Accepted and proposed decisions whose scope overlaps, and those whose title duplicates ``title``.
 
     Overlaps are listed accepted first, then proposed, each by id. Duplicates are exact first, then
@@ -329,7 +371,7 @@ def find_overlaps(decisions: Iterable[Decision], scope_paths_: Iterable[str], ti
     elsewhere: list[Overlap] = []
     if tokens and (topics if topics is not None else (new is not None or exclude_id is not None)):
         taken = {found.decision.id for found in overlaps} | {found.decision.id for found in duplicates}
-        neighbours = _topic_neighbours([item for item in decisions if item.id != exclude_id], title, taken)
+        neighbours = _topic_neighbours([item for item in decisions if item.id != exclude_id], title, taken, new or topic_for)
         if new is None:
             duplicates.extend(Duplicate(item, "topic", 0.0) for item in neighbours)   # candidates to read, not a verdict
         else:
