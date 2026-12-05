@@ -107,9 +107,7 @@ def test_r3_review_shows_old_and_new_text_and_warns_inside_the_tamper_gate(git_r
     service, d = build(git_repo)
     service.correct(d.id, actor=ASHA, reason="typo", summary="Refund requests are processed synchronously via a queue.")
     commit(git_repo, "correction")
-    service.approve(d.id, actor=BEN)
-    commit(git_repo, "second approval", author=("Ben Okoro", "ben@example.com"))
-    report = review.review(git_repo, "main", "HEAD")
+    report = review.review(git_repo, "main", "HEAD")                    # H61: warns while only the corrector approved
     warn = found(report, "correction_meaning_may_change")
     assert len(warn) == 1 and warn[0].level == "warning"
     assert "asynchronously via a queue" in warn[0].message and "synchronously via a queue" in warn[0].message

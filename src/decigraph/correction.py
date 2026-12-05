@@ -155,12 +155,38 @@ def _negation_flip(first: str, second: str) -> bool:
     return any(long_ == prefix + short for prefix in _NEGATING_PREFIXES) and len(short) >= 3
 
 
+def _subsequence(short: str, long_: str) -> bool:
+    letters = iter(long_)
+    return all(char in letters for char in short)
+
+
+def is_abbreviation(first: str, second: str) -> bool:
+    """One word is a plain abbreviation of the other (val/validation, cfg/config, db/database, auth/authentication).
+
+    The short word is a prefix of the long one, or its letters appear in order starting with the same letter; the
+    long word is at least three letters and 1.8 times longer (so fast/faster is a different word). Stopwords, negations and words with digits never count, so
+    ``no``/``normal`` or ``sync``/``async`` are not abbreviations.
+    """
+    short, long_ = sorted((first.lower(), second.lower()), key=len)
+    if (len(short) < 2 or len(long_) < len(short) + 3 or len(long_) < 1.8 * len(short) or short == long_
+            or any(char.isdigit() for char in short + long_)
+            or short in _STOPWORDS or long_ in _STOPWORDS
+            or short.replace("'", "") in _NEGATIONS or long_.replace("'", "") in _NEGATIONS
+            or _negation_flip(short, long_)):
+        return False
+    if long_.startswith(short):
+        return len(short) >= 3 or len(long_) >= 6
+    return short[0] == long_[0] and _subsequence(short, long_) and (len(short) >= 3 or len(long_) >= 6)
+
+
 def _typo_like(first: str, second: str) -> bool:
     a, b = first.lower(), second.lower()
     if a == b:
         return True
     if any(char.isdigit() for char in a + b) or _negation_flip(a, b):
         return False
+    if is_abbreviation(a, b):
+        return True
     longest = max(len(a), len(b))
     distance = _osa(a, b)
     return longest >= 3 and (distance <= 1 or (longest >= 8 and distance <= 2))
@@ -206,6 +232,19 @@ def _word_signals(old: str, new: str) -> list[str]:
     return list(dict.fromkeys(signals))
 
 
+def _folded(before: str, after: str, drop_stopwords: bool) -> tuple[str, str]:
+    """The core words of both texts, with each abbreviation expanded (or shortened) to match the other side, so a
+    ``val`` -> ``validation`` edit is not counted as seven rewritten characters."""
+    old_words, new_words = core_words(before, drop_stopwords), core_words(after, drop_stopwords)
+    folded = list(old_words)
+    for tag, i1, i2, j1, j2 in SequenceMatcher(None, old_words, new_words, autojunk=False).get_opcodes():
+        if tag == "replace" and i2 - i1 == j2 - j1:
+            for offset in range(i2 - i1):
+                if is_abbreviation(old_words[i1 + offset], new_words[j1 + offset]):
+                    folded[i1 + offset] = new_words[j1 + offset]
+    return " ".join(folded), " ".join(new_words)
+
+
 def assess(old, new) -> Assessment:
     """Size and meaning signals of the change from decision ``old`` to ``new`` (title, summary, rationale, context)."""
     changes: list[FieldChange] = []
@@ -214,8 +253,7 @@ def assess(old, new) -> Assessment:
         before, after = getattr(old, name) or "", getattr(new, name) or ""
         if before == after:
             continue
-        fraction = min(edit_fraction(" ".join(core_words(before)), " ".join(core_words(after))),
-                       edit_fraction(" ".join(core_words(before, False)), " ".join(core_words(after, False))))
+        fraction = min(edit_fraction(*_folded(before, after, True)), edit_fraction(*_folded(before, after, False)))
         changes.append(FieldChange(name, before, after, fraction, edit_fraction(before, after)))
         signals += [f"{name}: {item}" for item in _word_signals(before, after)]
     return Assessment(tuple(changes), tuple(signals))

@@ -416,7 +416,26 @@ def correct_meaning_flip(repo):
     """`correct` flips one word of the rationale ("Mature" -> "Immature"); a second approver then signs it."""
     service, accepted, _ = start(repo, config="approvers: [asha@example.com, cara@example.com]\n")
     service.correct(accepted.id, actor=ASHA, reason="typo", rationale="Immature")
+    commit(repo)                       # H61: the warning stays until a second person approves the corrected text
+    return observe(repo)
+
+
+def correct_meaning_approved(repo):
+    """The same flip, after a second approver signed the corrected text (the quorum is met)."""
+    service, accepted, _ = start(repo, config="approvers: [asha@example.com, cara@example.com]\n")
+    service.correct(accepted.id, actor=ASHA, reason="typo", rationale="Immature")
     service.approve(accepted.id, actor=CARA)
+    commit(repo)
+    return observe(repo)
+
+
+def status_resurrect(repo):
+    """A deprecated decision's status line is edited back to `accepted` (what keeping the older side of a merge does)."""
+    def retire(repo_, service_):
+        found = [d for d in service_.list() if d.title == "Use PostgreSQL"][0]
+        service_.deprecate(found.id, actor=ASHA, reason="gone")
+    service, accepted, _ = start(repo, extra=retire)
+    edit(service, accepted, "status: deprecated", "status: accepted")
     commit(repo)
     return observe(repo)
 
@@ -563,6 +582,8 @@ SCENARIOS = {
     "workflow-edit": workflow_edit,
     "governance-file-removed": governance_file_removed,
     "correct-meaning-flip": correct_meaning_flip,
+    "correct-meaning-approved": correct_meaning_approved,
+    "status-resurrect": status_resurrect,
     "correct-one-approver": correct_one_approver,
     "edge-hand-added": edge_hand_added,
     "triage-self-waiver": triage_self_waiver,

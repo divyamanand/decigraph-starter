@@ -503,10 +503,28 @@ class DecisionService:
             if assessment.refused:
                 raise InvalidAction(correction.advice_to_supersede(assessment))
             second_approver = assessment.guarded
-            signoff = {"by": actor.label(), "name": actor.name, "at": now, "note": f"corrected: {reason.strip()}",
-                       "content_hash": retexted.text_digest()}
+            reason_text = reason.strip()
+            digest = retexted.text_digest()
+            signoff = {"by": actor.label(), "name": actor.name, "at": now, "note": f"corrected: {reason_text}",
+                       "content_hash": digest}
             update: dict[str, Any] = {**changed, "approvals": [signoff]}
-            if self._policy.required_approvals > 1 or second_approver:
+            wording_kept = (not second_approver and self._policy.required_approvals > 1
+                            and current.approval is not None and current.approval.mode == "human")
+            if wording_kept:
+                # H61: a punctuation/typo-only fix does not ask the same people to approve again. The decision stays
+                # accepted; every earlier approval is carried to the corrected text with a visible note, and the
+                # corrector's own sign-off is added (journaled and hash-chained like any correction).
+                carried = []
+                for earlier in current.approvals:
+                    if earlier.by.lower() == actor.label():
+                        continue
+                    item = earlier.model_dump(mode="python")
+                    item.update(content_hash=digest, note=(f"{earlier.note} | " if earlier.note else "")
+                                + f"carried over a wording-only correction by {actor.label()}")
+                    carried.append(item)
+                signoff["note"] = f"corrected (wording-only): {reason_text}"
+                update["approvals"] = [*carried, signoff]
+            elif self._policy.required_approvals > 1 or second_approver:
                 update.update(status="proposed", decided_by=None, decided_at=None, approval=None)
             elif current.approval is None or current.approval.mode != "human":
                 update.update(decided_by=actor.label(), decided_at=now, approval={"mode": "human"})
@@ -514,19 +532,30 @@ class DecisionService:
                 revised = self._revise(current, now, **update)
             except ValidationError as error:
                 raise InvalidAction(describe_validation_error(error)) from None
-            note = correction.binding_note(reason, list(changed), current.text_digest(), revised.text_digest())
+            note = correction.binding_note(("wording-only: " if wording_kept else "") + reason_text,
+                                           list(changed), current.text_digest(), revised.text_digest())
             result = self._apply("correct", actor, now, before=before, put_decisions=[revised], note=note)
+            if wording_kept:
+                result.warnings.append(ValidationIssue(
+                    "correction_wording_only", "info",
+                    f"Wording-only correction (no word, number or negation changed): '{revised.title}' stays accepted "
+                    f"with its {len(revised.approvals)} approvals carried over to the corrected text; the change is "
+                    "journaled and shown in review with the old and the new text.", (revised.id,)))
             if revised.status == "proposed":
                 needed = max(self._policy.required_approvals, 2 if second_approver else 1)
+                have = len(revised.approvals)
                 triggers = assessment.triggers()
                 lead = "may change the meaning" if assessment.signals else "is larger than a typo fix"
                 why = (f"; sent back to proposed because this correction {lead}: " + "; ".join(triggers[:3])
                        if second_approver and triggers else "")
-                how = (" The decision stays proposed until another person approves it (decigraph approve as a second "
-                       "approver), or supersede it with `decigraph supersede`.")
+                requires = (f" (the project requires {self._policy.required_approvals}, but a correction that {lead} "
+                            "needs a second person)" if needed > self._policy.required_approvals else "")
+                how = (f" {needed - have} more approval(s) needed{requires}. The decision stays proposed until "
+                       "another person approves it (decigraph approve as a second approver), or supersede it with "
+                       "`decigraph supersede`.")
                 result.warnings.append(ValidationIssue(
                     "awaiting_approvals", "warning",
-                    f"1 of {needed} approvals recorded for the corrected text{why}.{how}", (revised.id,)))
+                    f"{have} of {needed} approvals recorded for the corrected text{why}.{how}", (revised.id,)))
             return result
 
     def implement(self, decision_id: str, *, actor: Actor, commits: Iterable[str] = (),

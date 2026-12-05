@@ -88,7 +88,45 @@ def adding_commits(root: str | Path, base_commit: str, head: str, directory: str
                                   fields[4].lower(), int(fields[5] or 0), int(fields[6] or 0))
         elif commit is not None and line.startswith(prefix + "/") and line.endswith(".json"):
             found.setdefault(line.rsplit("/", 1)[-1], commit)
+    for name, merge in _merge_added(root, base_commit, head, prefix).items():
+        found.setdefault(name, merge)
     return found, shallow
+
+
+def _merge_added(root: str | Path, base_commit: str, head: str, prefix: str) -> dict[str, AddingCommit]:
+    """Journal files a merge commit itself adds (new against every parent), e.g. the events ``repair`` wrote.
+
+    A plain log shows nothing for a merge commit, so events committed with the merge (pm-guide: commit the
+    repair events with the merge) looked as if no commit added them. ``-m`` lists one diff per parent; a file is the
+    merge's own only when it is new against all of them.
+    """
+    try:
+        out = gitio.run(root, "log", "-m", "--merges", "--diff-filter=A", "--no-renames", "--name-only",
+                        f"--format={_MARK}%H{_SEP}%ae{_SEP}%ce{_SEP}%P{_SEP}%aE{_SEP}%at{_SEP}%ct",
+                        f"{base_commit}..{head}", "--", prefix)
+    except gitio.GitError:
+        return {}
+    entries: dict[str, list[set[str]]] = {}
+    commits: dict[str, AddingCommit] = {}
+    current: set[str] | None = None
+    for line in out.splitlines():
+        if line.startswith(_MARK):
+            fields = line[len(_MARK):].split(_SEP)
+            commits.setdefault(fields[0], AddingCommit(
+                fields[0], fields[1].lower(), fields[2].lower(), len(fields[3].split()), fields[4].lower(),
+                int(fields[5] or 0), int(fields[6] or 0)))
+            current = set()
+            entries.setdefault(fields[0], []).append(current)
+        elif current is not None and line.startswith(prefix + "/") and line.endswith(".json"):
+            current.add(line.rsplit("/", 1)[-1])
+    found: dict[str, AddingCommit] = {}
+    for sha, sets in entries.items():
+        commit = commits[sha]
+        if len(sets) < commit.parents:
+            continue                     # a parent's diff was empty: nothing is new against every parent
+        for name in set.intersection(*sets):
+            found.setdefault(name, commit)
+    return found
 
 
 def _file_for(event: JournalEvent, files: dict[str, AddingCommit]) -> AddingCommit | None:

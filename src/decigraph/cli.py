@@ -760,7 +760,8 @@ def cmd_validate(args: argparse.Namespace) -> None:
     integrity = verify_module.verify_history(
         state.hashed_events(), state.decision_hashes,
         {identifier: item.title for identifier, item in state.decisions.items()}, state.unreadable, sorted(state.stray),
-        service.policy().clock_skew)
+        service.policy().clock_skew,
+        statuses={identifier: getattr(item.status, "value", item.status) for identifier, item in state.decisions.items()})
     quorum = quorum_module.check_accepted(state.decisions, state.events, service.policy(),
                                           required_at=quorum_module.required_history(service.repository_root, DIRECTORY))
     integrity.issues.extend(quorum.issues)
@@ -811,10 +812,19 @@ def cmd_repair(args: argparse.Namespace) -> None:
                                        "reason": i.reason, "kept_status": i.kept_status} for i in items],
                             "dry_run": bool(args.dry_run)}
     refused = [item for item in items if item.action == "refuse"]
+    conflicted = review_module.worktree_state(root, DIRECTORY).conflicted
+    if conflicted:
+        data["conflict_markers"] = list(conflicted)
+        emit(args, data, "\n".join([*(repair_module.describe(item) for item in items),
+                                    *(f"conflict_markers: {verify_module.conflict_message(path)}" for path in conflicted)]))
+        raise CliError(f"{len(conflicted)} record file(s) still hold merge conflict markers: " + ", ".join(conflicted)
+                       + ". Resolve them first (keep one side, then add the file); repair cannot work on a file it "
+                       "cannot read, and nothing was recorded.")
     if not items:
         dropped = repair_module.dropped_in_tree(root, DIRECTORY)
         data["dropped"] = dropped
-        forked = [issue for issue in review_module.verify_worktree(root, DIRECTORY).issues if issue.code == "chain_forked"]
+        forked = [issue for issue in review_module.verify_worktree(root, DIRECTORY).issues
+                  if issue.code == "chain_forked" and verify_module.SETTLED_TEXT not in issue.message]
         data["chain_forked"] = len(forked)
         message = "Nothing to repair: every decision file matches its newest journal event."
         if forked and getattr(args, "acknowledge", False):

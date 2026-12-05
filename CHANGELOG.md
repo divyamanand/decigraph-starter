@@ -8,6 +8,20 @@ change is defined in [docs/semver-policy.md](docs/semver-policy.md).
 
 ## [Unreleased]
 
+### Fixed (AC3 / H59, AC5 / H61)
+- `status_regression` (error, `verify` and `review`): a decision the journal superseded, rejected or deprecated can no longer
+  be `proposed` or `accepted` again, whether by hand or by keeping the older side of a merge conflict. `repair` refuses the
+  older status and says which file to keep. A contested accept-versus-reject of one proposal stays a choice for an approver.
+- Events a merge commit itself adds (pm-guide step 7: repair events committed with the merge) are now attributed to that
+  commit by `review`; the wrong "shallow history" `actor_unchecked` warning is gone.
+- `repair` reports `conflict_markers` (and exits 1) instead of "Nothing to repair" when a record file still holds conflict
+  markers; the `chain_forked` note says the merge was already recorded once `repair` ran.
+- `correct`: at `required_approvals` of 2 or more a wording-only correction (punctuation, case, spacing, articles, small joining
+  words, an abbreviation spelled out such as `val` to `validation`) keeps the decision `accepted`; earlier approvals are carried
+  to the corrected text with a "wording-only" note, still journaled and hash-chained (`correction_wording_only`, info).
+  A meaning-changing correction approved by a second person clears `correction_meaning_may_change` (it becomes the info
+  `correction_meaning_reviewed`). The demotion message now says "N of M approvals recorded ... K more needed" and why.
+
 ### Changed (H54, AB7)
 - CI detection: `decigraph review` counts as CI when any of `CI`, `GITHUB_ACTIONS`, `GITLAB_CI`, `BUILDKITE`, `CIRCLECI`,
   `JENKINS_URL`, `TF_BUILD` is set; without pull-request information `verification_skipped` is then an error on any CI
