@@ -1,0 +1,1643 @@
+{
+ "about": "Sealed held-out set for the recall work on spelled-out numbers, unit-less changes, absolute wording, semantic reversals and scope-less proposals (round-10 finding H79). Written after the first held-out set had been seen by the author and BEFORE any further rule change: new domains (health, games, travel, energy, schools, retail), new wording. Measured once; never tuned on. See tests/test_contradiction_h79.py.",
+ "contradicting": [
+  {
+   "id": "sp1",
+   "class": "spelled",
+   "accepted": {
+    "title": "Telemetry samples are kept for 90 days",
+    "summary": "Raw samples older than 90 days are removed.",
+    "paths": [
+     "pipeline/store"
+    ]
+   },
+   "new": {
+    "title": "Retain raw samples for six months",
+    "summary": "Raw samples older than six months are removed.",
+    "paths": [
+     "pipeline/store"
+    ],
+    "tags": []
+   }
+  },
+  {
+   "id": "sp2",
+   "class": "spelled",
+   "accepted": {
+    "title": "Ward round summaries are due within 24 hours",
+    "summary": "The summary must be filed 24 hours after the round.",
+    "paths": [
+     "clinic/rounds"
+    ]
+   },
+   "new": {
+    "title": "Summaries must be filed within forty-eight hours",
+    "summary": "The summary must be filed forty-eight hours after the round.",
+    "paths": [
+     "clinic/rounds"
+    ],
+    "tags": []
+   }
+  },
+  {
+   "id": "sp3",
+   "class": "spelled",
+   "accepted": {
+    "title": "Lobby size is 8 players",
+    "summary": "A match starts with up to 8 players.",
+    "paths": [
+     "game/lobby"
+    ]
+   },
+   "new": {
+    "title": "Matches start with sixteen players",
+    "summary": "A match starts with up to sixteen players.",
+    "paths": [
+     "game/lobby"
+    ],
+    "tags": []
+   }
+  },
+  {
+   "id": "sp4",
+   "class": "spelled",
+   "accepted": {
+    "title": "Quote validity is 14 days",
+    "summary": "A quote expires 14 days after it is issued.",
+    "paths": [
+     "sales/quotes"
+    ]
+   },
+   "new": {
+    "title": "Quotes stay valid for thirty days",
+    "summary": "A quote expires thirty days after it is issued.",
+    "paths": [
+     "sales/quotes"
+    ],
+    "tags": []
+   }
+  },
+  {
+   "id": "sp5",
+   "class": "spelled",
+   "accepted": {
+    "title": "Cold chain alarm after 10 minutes above range",
+    "summary": "The fridge alarm rings once the range is exceeded for 10 minutes.",
+    "paths": [
+     "logistics/cold"
+    ]
+   },
+   "new": {
+    "title": "Sound the cold chain alarm after two minutes out of range",
+    "summary": "The fridge alarm rings once the range is exceeded for two minutes.",
+    "paths": [
+     "logistics/cold"
+    ],
+    "tags": []
+   }
+  },
+  {
+   "id": "sp6",
+   "class": "spelled",
+   "accepted": {
+    "title": "Students may borrow 3 books",
+    "summary": "A loan card allows 3 books at once.",
+    "paths": [
+     "library/loans"
+    ]
+   },
+   "new": {
+    "title": "Students may borrow twelve books at a time",
+    "summary": "A loan card allows twelve books at once.",
+    "paths": [
+     "library/loans"
+    ],
+    "tags": []
+   }
+  },
+  {
+   "id": "sp7",
+   "class": "spelled",
+   "accepted": {
+    "title": "Boarding closes 20 minutes before departure",
+    "summary": "Gate staff stop boarding 20 minutes before departure.",
+    "paths": [
+     "airport/gates"
+    ]
+   },
+   "new": {
+    "title": "Close boarding one hour before departure",
+    "summary": "Gate staff stop boarding one hour before departure.",
+    "paths": [
+     "airport/gates"
+    ],
+    "tags": []
+   }
+  },
+  {
+   "id": "sp8",
+   "class": "spelled",
+   "accepted": {
+    "title": "Meter readings upload every 15 minutes",
+    "summary": "Smart meters send a reading every 15 minutes.",
+    "paths": [
+     "energy/meters"
+    ]
+   },
+   "new": {
+    "title": "Meters upload a reading every half hour",
+    "summary": "Smart meters send a reading every half hour.",
+    "paths": [
+     "energy/meters"
+    ],
+    "tags": []
+   }
+  },
+  {
+   "id": "bn1",
+   "class": "bare-number",
+   "accepted": {
+    "title": "Overdraft ceiling is 500",
+    "summary": "Accounts may go 500 EUR below zero.",
+    "paths": [
+     "bank/accounts"
+    ]
+   },
+   "new": {
+    "title": "Overdraft is limited to 1,500",
+    "summary": "Accounts may go 1,500 EUR below zero.",
+    "paths": [
+     "bank/accounts"
+    ],
+    "tags": []
+   }
+  },
+  {
+   "id": "bn2",
+   "class": "bare-number",
+   "accepted": {
+    "title": "Auto-scaling adds nodes when load reaches 70",
+    "summary": "Another node joins when utilisation hits 70 percent.",
+    "paths": [
+     "infra/scaling"
+    ]
+   },
+   "new": {
+    "title": "Scale out once utilisation passes 90",
+    "summary": "Another node joins when utilisation hits 90 percent.",
+    "paths": [
+     "infra/scaling"
+    ],
+    "tags": []
+   }
+  },
+  {
+   "id": "bn3",
+   "class": "bare-number",
+   "accepted": {
+    "title": "Players are banned after 3 reports",
+    "summary": "Three verified reports cause a ban.",
+    "paths": [
+     "game/moderation"
+    ]
+   },
+   "new": {
+    "title": "A ban is issued at 10 verified reports",
+    "summary": "Ten verified reports cause a ban.",
+    "paths": [
+     "game/moderation"
+    ],
+    "tags": []
+   }
+  },
+  {
+   "id": "bn4",
+   "class": "bare-number",
+   "accepted": {
+    "title": "Triage escalates at pain score 7",
+    "summary": "Patients scoring 7 or higher are escalated.",
+    "paths": [
+     "clinic/triage"
+    ]
+   },
+   "new": {
+    "title": "Escalate when the pain score exceeds 5",
+    "summary": "Patients scoring above 5 are escalated.",
+    "paths": [
+     "clinic/triage"
+    ],
+    "tags": []
+   }
+  },
+  {
+   "id": "bn5",
+   "class": "bare-number",
+   "accepted": {
+    "title": "Max seats per booking: 6",
+    "summary": "A single booking may hold 6 seats.",
+    "paths": [
+     "travel/booking"
+    ]
+   },
+   "new": {
+    "title": "Bookings are capped at 9 seats",
+    "summary": "A single booking may hold 9 seats.",
+    "paths": [
+     "travel/booking"
+    ],
+    "tags": []
+   }
+  },
+  {
+   "id": "bn6",
+   "class": "bare-number",
+   "accepted": {
+    "title": "Discount applies from 3 items",
+    "summary": "Buying 3 items triggers the bundle discount.",
+    "paths": [
+     "shop/bundles"
+    ]
+   },
+   "new": {
+    "title": "Bundle discount starts at 5 items",
+    "summary": "Buying 5 items triggers the bundle discount.",
+    "paths": [
+     "shop/bundles"
+    ],
+    "tags": []
+   }
+  },
+  {
+   "id": "bn7",
+   "class": "bare-number",
+   "accepted": {
+    "title": "Failed logins lock the account at 5",
+    "summary": "The fifth failed login locks the account.",
+    "paths": [
+     "auth/lockout"
+    ]
+   },
+   "new": {
+    "title": "Lock the account after 8 failed logins",
+    "summary": "The eighth failed login locks the account.",
+    "paths": [
+     "auth/lockout"
+    ],
+    "tags": []
+   }
+  },
+  {
+   "id": "bn8",
+   "class": "bare-number",
+   "accepted": {
+    "title": "Warm-up fires 20 requests",
+    "summary": "A deploy sends 20 warm-up requests.",
+    "paths": [
+     "deploy/warmup"
+    ]
+   },
+   "new": {
+    "title": "The warm-up sends 100 requests",
+    "summary": "A deploy sends 100 warm-up requests.",
+    "paths": [
+     "deploy/warmup"
+    ],
+    "tags": []
+   }
+  },
+  {
+   "id": "bn9",
+   "class": "bare-number",
+   "accepted": {
+    "title": "Tutor groups hold 12 students",
+    "summary": "A tutor group has up to 12 students.",
+    "paths": [
+     "school/groups"
+    ]
+   },
+   "new": {
+    "title": "Tutor groups may have 25 students",
+    "summary": "A tutor group has up to 25 students.",
+    "paths": [
+     "school/groups"
+    ],
+    "tags": []
+   }
+  },
+  {
+   "id": "bn10",
+   "class": "bare-number",
+   "accepted": {
+    "title": "Credit hold at balance 2,000",
+    "summary": "Orders pause when the balance passes 2,000.",
+    "paths": [
+     "sales/credit"
+    ]
+   },
+   "new": {
+    "title": "Hold orders when the balance reaches 750",
+    "summary": "Orders pause when the balance passes 750.",
+    "paths": [
+     "sales/credit"
+    ],
+    "tags": []
+   }
+  },
+  {
+   "id": "ab1",
+   "class": "absolute",
+   "accepted": {
+    "title": "Baggage is free up to 20 kg",
+    "summary": "Bags above 20 kg are charged per kilo.",
+    "paths": [
+     "airline/bags"
+    ]
+   },
+   "new": {
+    "title": "Baggage is free whatever the weight",
+    "summary": "Passengers are never charged for bags.",
+    "paths": [
+     "airline/bags"
+    ],
+    "tags": []
+   }
+  },
+  {
+   "id": "ab2",
+   "class": "absolute",
+   "accepted": {
+    "title": "Uploads are limited to 100 per hour",
+    "summary": "Accounts above that get a 429.",
+    "paths": [
+     "media/uploads"
+    ]
+   },
+   "new": {
+    "title": "Uploads are unlimited",
+    "summary": "There is no hourly bound on uploads.",
+    "paths": [
+     "media/uploads"
+    ],
+    "tags": []
+   }
+  },
+  {
+   "id": "ab3",
+   "class": "absolute",
+   "accepted": {
+    "title": "Reports are generated in batches overnight",
+    "summary": "A nightly batch builds all reports.",
+    "paths": [
+     "bi/reports"
+    ]
+   },
+   "new": {
+    "title": "Generate every report on demand, one request at a time",
+    "summary": "Each report is built the moment it is asked for.",
+    "paths": [
+     "bi/reports"
+    ],
+    "tags": []
+   }
+  },
+  {
+   "id": "ab4",
+   "class": "absolute",
+   "accepted": {
+    "title": "Late fees apply only after a 7 day grace period",
+    "summary": "Nothing is charged inside the grace period.",
+    "paths": [
+     "billing/late"
+    ]
+   },
+   "new": {
+    "title": "Late fees apply to every overdue invoice from day one",
+    "summary": "Fees start immediately.",
+    "paths": [
+     "billing/late"
+    ],
+    "tags": []
+   }
+  },
+  {
+   "id": "ab5",
+   "class": "absolute",
+   "accepted": {
+    "title": "Overtime requires a manager's approval",
+    "summary": "Staff may not log overtime unless approved.",
+    "paths": [
+     "hr/overtime"
+    ]
+   },
+   "new": {
+    "title": "Anybody may log overtime",
+    "summary": "Overtime entries are accepted without approval.",
+    "paths": [
+     "hr/overtime"
+    ],
+    "tags": []
+   }
+  },
+  {
+   "id": "ab6",
+   "class": "absolute",
+   "accepted": {
+    "title": "Deliveries are made within the 2 hour slot the customer picked",
+    "summary": "Couriers arrive inside the chosen slot.",
+    "paths": [
+     "courier/slots"
+    ]
+   },
+   "new": {
+    "title": "Deliveries arrive any time during the day",
+    "summary": "No slot is promised.",
+    "paths": [
+     "courier/slots"
+    ],
+    "tags": []
+   }
+  },
+  {
+   "id": "ab7",
+   "class": "absolute",
+   "accepted": {
+    "title": "Refund requests above 100 EUR go to a supervisor",
+    "summary": "Smaller refunds are auto-approved.",
+    "paths": [
+     "support/refunds"
+    ]
+   },
+   "new": {
+    "title": "Auto-approve every refund request",
+    "summary": "No supervisor looks at refunds.",
+    "paths": [
+     "support/refunds"
+    ],
+    "tags": []
+   }
+  },
+  {
+   "id": "ab8",
+   "class": "absolute",
+   "accepted": {
+    "title": "Free tier includes 1,000 API calls a month",
+    "summary": "After that calls are billed.",
+    "paths": [
+     "api/pricing"
+    ]
+   },
+   "new": {
+    "title": "Free tier has no call limit",
+    "summary": "Calls are never billed on the free tier.",
+    "paths": [
+     "api/pricing"
+    ],
+    "tags": []
+   }
+  },
+  {
+   "id": "rv1",
+   "class": "reversal",
+   "accepted": {
+    "title": "Cluster nodes talk over mutual TLS",
+    "summary": "A node without a valid client certificate is rejected.",
+    "paths": [
+     "infra/mesh"
+    ]
+   },
+   "new": {
+    "title": "Nodes talk to each other over plain HTTP",
+    "summary": "Intra-cluster traffic is unencrypted.",
+    "paths": [
+     "infra/mesh"
+    ],
+    "tags": []
+   }
+  },
+  {
+   "id": "rv2",
+   "class": "reversal",
+   "accepted": {
+    "title": "Bootloader checks a CRC of the image",
+    "summary": "An image with a bad CRC is not started.",
+    "paths": [
+     "firmware/boot"
+    ]
+   },
+   "new": {
+    "title": "Skip the CRC check at boot to save time",
+    "summary": "The bootloader starts any image.",
+    "paths": [
+     "firmware/boot"
+    ],
+    "tags": []
+   }
+  },
+  {
+   "id": "rv3",
+   "class": "reversal",
+   "accepted": {
+    "title": "Support console requires two-factor login",
+    "summary": "Agents enter a one-time code after the password.",
+    "paths": [
+     "support/console"
+    ]
+   },
+   "new": {
+    "title": "Turn off two-factor for the support console",
+    "summary": "Agents log in with a password only.",
+    "paths": [
+     "support/console"
+    ],
+    "tags": []
+   }
+  },
+  {
+   "id": "rv4",
+   "class": "reversal",
+   "accepted": {
+    "title": "Uploaded images are validated against the allowed types",
+    "summary": "Unknown content types are refused.",
+    "paths": [
+     "media/upload"
+    ]
+   },
+   "new": {
+    "title": "Accept uploaded files without validating the type",
+    "summary": "Any content type is stored.",
+    "paths": [
+     "media/upload"
+    ],
+    "tags": []
+   }
+  },
+  {
+   "id": "rv5",
+   "class": "reversal",
+   "accepted": {
+    "title": "Nightly jobs never overlap",
+    "summary": "A new run waits until the previous one finished.",
+    "paths": [
+     "ops/cron"
+    ]
+   },
+   "new": {
+    "title": "Let nightly jobs run concurrently",
+    "summary": "Overlapping runs are fine.",
+    "paths": [
+     "ops/cron"
+    ],
+    "tags": []
+   }
+  },
+  {
+   "id": "rv6",
+   "class": "reversal",
+   "accepted": {
+    "title": "Patient records are encrypted at rest",
+    "summary": "Disks and backups use AES-256.",
+    "paths": [
+     "clinic/storage"
+    ]
+   },
+   "new": {
+    "title": "Store patient records unencrypted on the shared volume",
+    "summary": "The shared volume holds readable files.",
+    "paths": [
+     "clinic/storage"
+    ],
+    "tags": []
+   }
+  },
+  {
+   "id": "rv7",
+   "class": "reversal",
+   "accepted": {
+    "title": "The payment gateway call is retried automatically",
+    "summary": "A failed call is repeated twice with backoff.",
+    "paths": [
+     "shop/gateway"
+    ]
+   },
+   "new": {
+    "title": "Never repeat a failed gateway call",
+    "summary": "The caller sees the first failure.",
+    "paths": [
+     "shop/gateway"
+    ],
+    "tags": []
+   }
+  },
+  {
+   "id": "rv8",
+   "class": "reversal",
+   "accepted": {
+    "title": "Sessions are stored in the database",
+    "summary": "A session row survives a restart.",
+    "paths": [
+     "auth/sessions"
+    ]
+   },
+   "new": {
+    "title": "Keep sessions in process memory only",
+    "summary": "A restart logs everyone out.",
+    "paths": [
+     "auth/sessions"
+    ],
+    "tags": []
+   }
+  },
+  {
+   "id": "rv9",
+   "class": "reversal",
+   "accepted": {
+    "title": "Data is deleted when a customer leaves",
+    "summary": "Accounts are erased 30 days after closure.",
+    "paths": [
+     "privacy/erasure"
+    ]
+   },
+   "new": {
+    "title": "Keep all customer data forever",
+    "summary": "Nothing is erased after an account closes.",
+    "paths": [
+     "privacy/erasure"
+    ],
+    "tags": []
+   }
+  },
+  {
+   "id": "rv10",
+   "class": "reversal",
+   "accepted": {
+    "title": "Search is eventually consistent",
+    "summary": "Index updates arrive within seconds.",
+    "paths": [
+     "search/index"
+    ]
+   },
+   "new": {
+    "title": "Search must be strongly consistent with writes",
+    "summary": "Writes block until the index is updated.",
+    "paths": [
+     "search/index"
+    ],
+    "tags": []
+   }
+  },
+  {
+   "id": "rv11",
+   "class": "reversal",
+   "accepted": {
+    "title": "Alerts page the on-call engineer",
+    "summary": "Critical alerts ring the pager.",
+    "paths": [
+     "ops/alerts"
+    ]
+   },
+   "new": {
+    "title": "Critical alerts are only posted to chat",
+    "summary": "Nobody is paged.",
+    "paths": [
+     "ops/alerts"
+    ],
+    "tags": []
+   }
+  },
+  {
+   "id": "rv12",
+   "class": "reversal",
+   "accepted": {
+    "title": "Drivers must use the company app for check-ins",
+    "summary": "Paper check-ins are not accepted.",
+    "paths": [
+     "courier/checkin"
+    ]
+   },
+   "new": {
+    "title": "Drivers may check in on paper",
+    "summary": "Paper sheets are scanned later.",
+    "paths": [
+     "courier/checkin"
+    ],
+    "tags": []
+   }
+  },
+  {
+   "id": "rv13",
+   "class": "reversal",
+   "accepted": {
+    "title": "Ads are served from our own domain",
+    "summary": "The ad host is a subdomain of ours.",
+    "paths": [
+     "ads/serve"
+    ]
+   },
+   "new": {
+    "title": "Serve ads from the partner's domain",
+    "summary": "Third-party hosts deliver the creative.",
+    "paths": [
+     "ads/serve"
+    ],
+    "tags": []
+   }
+  },
+  {
+   "id": "rv14",
+   "class": "reversal",
+   "accepted": {
+    "title": "Grades are final once published",
+    "summary": "Published grades are read only.",
+    "paths": [
+     "school/grades"
+    ]
+   },
+   "new": {
+    "title": "Teachers can change published grades",
+    "summary": "Edits after publication are allowed.",
+    "paths": [
+     "school/grades"
+    ],
+    "tags": []
+   }
+  },
+  {
+   "id": "sl1",
+   "class": "scopeless",
+   "accepted": {
+    "title": "Maps use OpenStreetMap tiles",
+    "summary": "The map layer renders OpenStreetMap tiles.",
+    "paths": [
+     "web/maps"
+    ]
+   },
+   "new": {
+    "title": "Switch the map layer to Google Maps tiles",
+    "summary": "Tiles come from Google.",
+    "paths": [],
+    "tags": [
+     "topic"
+    ]
+   }
+  },
+  {
+   "id": "sl2",
+   "class": "scopeless",
+   "accepted": {
+    "title": "Appointments can be cancelled up to 24 hours ahead",
+    "summary": "Later cancellations are charged.",
+    "paths": [
+     "clinic/booking"
+    ]
+   },
+   "new": {
+    "title": "Appointments can be cancelled up to the last minute",
+    "summary": "Cancelling is free until the start.",
+    "paths": [],
+    "tags": [
+     "topic"
+    ]
+   }
+  },
+  {
+   "id": "sl3",
+   "class": "scopeless",
+   "accepted": {
+    "title": "Chat history is kept for 30 days",
+    "summary": "Older messages are deleted.",
+    "paths": [
+     "chat/store"
+    ]
+   },
+   "new": {
+    "title": "Chat history is kept for two years",
+    "summary": "Messages are deleted after two years.",
+    "paths": [],
+    "tags": [
+     "topic"
+    ]
+   }
+  },
+  {
+   "id": "sl4",
+   "class": "scopeless",
+   "accepted": {
+    "title": "Payroll runs on the 25th",
+    "summary": "Salaries are paid on the 25th of each month.",
+    "paths": [
+     "hr/payroll"
+    ]
+   },
+   "new": {
+    "title": "Payroll runs on the last working day",
+    "summary": "Salaries are paid on the final working day.",
+    "paths": [],
+    "tags": [
+     "topic"
+    ]
+   }
+  },
+  {
+   "id": "sl5",
+   "class": "scopeless",
+   "accepted": {
+    "title": "Emails are sent from a no-reply address",
+    "summary": "Recipients cannot answer.",
+    "paths": [
+     "crm/mail"
+    ]
+   },
+   "new": {
+    "title": "Emails are sent from the account manager's address",
+    "summary": "Recipients can reply directly.",
+    "paths": [],
+    "tags": [
+     "topic"
+    ]
+   }
+  },
+  {
+   "id": "sl6",
+   "class": "scopeless",
+   "accepted": {
+    "title": "We use Kafka for event streaming",
+    "summary": "Events flow through Kafka topics.",
+    "paths": [
+     "data/events"
+    ]
+   },
+   "new": {
+    "title": "Replace Kafka with Pulsar for events",
+    "summary": "Events flow through Pulsar.",
+    "paths": [],
+    "tags": [
+     "topic"
+    ]
+   }
+  },
+  {
+   "id": "sl7",
+   "class": "scopeless",
+   "accepted": {
+    "title": "Free shipping above 50 EUR",
+    "summary": "Small baskets pay shipping.",
+    "paths": [
+     "shop/shipping"
+    ]
+   },
+   "new": {
+    "title": "Free shipping above 80 EUR",
+    "summary": "Baskets over 80 EUR ship free.",
+    "paths": [],
+    "tags": [
+     "topic"
+    ]
+   }
+  },
+  {
+   "id": "sl8",
+   "class": "scopeless",
+   "accepted": {
+    "title": "Reports are PDF only",
+    "summary": "No other export format is offered.",
+    "paths": [
+     "bi/export"
+    ]
+   },
+   "new": {
+    "title": "Offer reports as spreadsheets as well",
+    "summary": "CSV and XLSX exports are added.",
+    "paths": [],
+    "tags": [
+     "topic"
+    ]
+   }
+  }
+ ],
+ "consistent": [
+  {
+   "id": "n1",
+   "kind": "same-topic",
+   "a": {
+    "title": "Telemetry samples are kept for 90 days",
+    "summary": "Raw samples older than 90 days are removed.",
+    "paths": [
+     "src/x"
+    ]
+   },
+   "b": {
+    "title": "Telemetry samples are compressed with zstd",
+    "summary": "Compression happens before storage.",
+    "paths": [
+     "src/x"
+    ]
+   }
+  },
+  {
+   "id": "n2",
+   "kind": "same-topic",
+   "a": {
+    "title": "Ward round summaries are due within 24 hours",
+    "summary": "The summary must be filed 24 hours after the round.",
+    "paths": [
+     "src/x"
+    ]
+   },
+   "b": {
+    "title": "Ward summaries are signed by the consultant",
+    "summary": "A signature is added when filing.",
+    "paths": [
+     "src/x"
+    ]
+   }
+  },
+  {
+   "id": "n3",
+   "kind": "same-topic",
+   "a": {
+    "title": "Lobby size is 8 players",
+    "summary": "A match starts with up to 8 players.",
+    "paths": [
+     "src/x"
+    ]
+   },
+   "b": {
+    "title": "Lobbies are matched by skill rating",
+    "summary": "Matchmaking groups similar players.",
+    "paths": [
+     "src/x"
+    ]
+   }
+  },
+  {
+   "id": "n4",
+   "kind": "same-topic",
+   "a": {
+    "title": "Quote validity is 14 days",
+    "summary": "A quote expires 14 days after it is issued.",
+    "paths": [
+     "src/x"
+    ]
+   },
+   "b": {
+    "title": "Quotes carry a unique reference",
+    "summary": "The reference appears on every page.",
+    "paths": [
+     "src/x"
+    ]
+   }
+  },
+  {
+   "id": "n5",
+   "kind": "same-topic",
+   "a": {
+    "title": "Students may borrow 3 books",
+    "summary": "A loan card allows 3 books at once.",
+    "paths": [
+     "src/x"
+    ]
+   },
+   "b": {
+    "title": "Loans are renewed online",
+    "summary": "Renewal needs no visit.",
+    "paths": [
+     "src/x"
+    ]
+   }
+  },
+  {
+   "id": "n6",
+   "kind": "same-topic",
+   "a": {
+    "title": "Overdraft ceiling is 500",
+    "summary": "Accounts may go 500 EUR below zero.",
+    "paths": [
+     "src/x"
+    ]
+   },
+   "b": {
+    "title": "Overdraft interest is charged daily",
+    "summary": "Interest accrues each day.",
+    "paths": [
+     "src/x"
+    ]
+   }
+  },
+  {
+   "id": "n7",
+   "kind": "same-topic",
+   "a": {
+    "title": "Players are banned after 3 reports",
+    "summary": "Three verified reports cause a ban.",
+    "paths": [
+     "src/x"
+    ]
+   },
+   "b": {
+    "title": "Bans can be appealed within a week",
+    "summary": "An appeal goes to a moderator.",
+    "paths": [
+     "src/x"
+    ]
+   }
+  },
+  {
+   "id": "n8",
+   "kind": "same-topic",
+   "a": {
+    "title": "Baggage is free up to 20 kg",
+    "summary": "Bags above 20 kg are charged per kilo.",
+    "paths": [
+     "src/x"
+    ]
+   },
+   "b": {
+    "title": "Baggage fees are shown at booking",
+    "summary": "The price is part of the fare breakdown.",
+    "paths": [
+     "src/x"
+    ]
+   }
+  },
+  {
+   "id": "n9",
+   "kind": "same-topic",
+   "a": {
+    "title": "Cluster nodes talk over mutual TLS",
+    "summary": "A node without a valid client certificate is rejected.",
+    "paths": [
+     "src/x"
+    ]
+   },
+   "b": {
+    "title": "Cluster certificates are rotated automatically",
+    "summary": "Rotation happens every 60 days.",
+    "paths": [
+     "src/x"
+    ]
+   }
+  },
+  {
+   "id": "n10",
+   "kind": "same-topic",
+   "a": {
+    "title": "Bootloader checks a CRC of the image",
+    "summary": "An image with a bad CRC is not started.",
+    "paths": [
+     "src/x"
+    ]
+   },
+   "b": {
+    "title": "Bootloader prints its version on the console",
+    "summary": "The line is shown at start.",
+    "paths": [
+     "src/x"
+    ]
+   }
+  },
+  {
+   "id": "n11",
+   "kind": "same-topic",
+   "a": {
+    "title": "Support console requires two-factor login",
+    "summary": "Agents enter a one-time code after the password.",
+    "paths": [
+     "src/x"
+    ]
+   },
+   "b": {
+    "title": "Support console sessions end after 15 minutes",
+    "summary": "Idle sessions are closed.",
+    "paths": [
+     "src/x"
+    ]
+   }
+  },
+  {
+   "id": "n12",
+   "kind": "same-topic",
+   "a": {
+    "title": "Nightly jobs never overlap",
+    "summary": "A new run waits until the previous one finished.",
+    "paths": [
+     "src/x"
+    ]
+   },
+   "b": {
+    "title": "Nightly jobs report their duration",
+    "summary": "Duration goes to the metrics store.",
+    "paths": [
+     "src/x"
+    ]
+   }
+  },
+  {
+   "id": "n13",
+   "kind": "same-topic",
+   "a": {
+    "title": "Patient records are encrypted at rest",
+    "summary": "Disks and backups use AES-256.",
+    "paths": [
+     "src/x"
+    ]
+   },
+   "b": {
+    "title": "Patient records are mirrored to a second site",
+    "summary": "Replication is asynchronous.",
+    "paths": [
+     "src/x"
+    ]
+   }
+  },
+  {
+   "id": "n14",
+   "kind": "same-topic",
+   "a": {
+    "title": "The payment gateway call is retried automatically",
+    "summary": "A failed call is repeated twice with backoff.",
+    "paths": [
+     "src/x"
+    ]
+   },
+   "b": {
+    "title": "Gateway calls carry an idempotency key",
+    "summary": "The key is a UUID.",
+    "paths": [
+     "src/x"
+    ]
+   }
+  },
+  {
+   "id": "n15",
+   "kind": "same-topic",
+   "a": {
+    "title": "Sessions are stored in the database",
+    "summary": "A session row survives a restart.",
+    "paths": [
+     "src/x"
+    ]
+   },
+   "b": {
+    "title": "Session cookies are HTTP only",
+    "summary": "Scripts cannot read the cookie.",
+    "paths": [
+     "src/x"
+    ]
+   }
+  },
+  {
+   "id": "n16",
+   "kind": "same-topic",
+   "a": {
+    "title": "Alerts page the on-call engineer",
+    "summary": "Critical alerts ring the pager.",
+    "paths": [
+     "src/x"
+    ]
+   },
+   "b": {
+    "title": "Alerts include a link to the runbook",
+    "summary": "The runbook URL is part of the message.",
+    "paths": [
+     "src/x"
+    ]
+   }
+  },
+  {
+   "id": "n17",
+   "kind": "diff-quantity",
+   "a": {
+    "title": "Lobby size is 8 players",
+    "summary": "A match starts with up to 8 players.",
+    "paths": [
+     "src/x"
+    ]
+   },
+   "b": {
+    "title": "Matches last at most 20 minutes",
+    "summary": "A longer match is ended.",
+    "paths": [
+     "src/x"
+    ]
+   }
+  },
+  {
+   "id": "n18",
+   "kind": "diff-quantity",
+   "a": {
+    "title": "Overdraft ceiling is 500",
+    "summary": "Accounts may go 500 EUR below zero.",
+    "paths": [
+     "src/x"
+    ]
+   },
+   "b": {
+    "title": "Statements are produced on the 3rd",
+    "summary": "Statement day is the 3rd.",
+    "paths": [
+     "src/x"
+    ]
+   }
+  },
+  {
+   "id": "n19",
+   "kind": "diff-quantity",
+   "a": {
+    "title": "Triage escalates at pain score 7",
+    "summary": "Patients scoring 7 or higher are escalated.",
+    "paths": [
+     "src/x"
+    ]
+   },
+   "b": {
+    "title": "Triage reassessment is every 30 minutes",
+    "summary": "Waiting patients are re-scored.",
+    "paths": [
+     "src/x"
+    ]
+   }
+  },
+  {
+   "id": "n20",
+   "kind": "diff-quantity",
+   "a": {
+    "title": "Max seats per booking: 6",
+    "summary": "A single booking may hold 6 seats.",
+    "paths": [
+     "src/x"
+    ]
+   },
+   "b": {
+    "title": "Booking holds expire after 15 minutes",
+    "summary": "Unpaid holds are released.",
+    "paths": [
+     "src/x"
+    ]
+   }
+  },
+  {
+   "id": "n21",
+   "kind": "diff-quantity",
+   "a": {
+    "title": "Failed logins lock the account at 5",
+    "summary": "The fifth failed login locks the account.",
+    "paths": [
+     "src/x"
+    ]
+   },
+   "b": {
+    "title": "Password reset links last 1 hour",
+    "summary": "Links expire after an hour.",
+    "paths": [
+     "src/x"
+    ]
+   }
+  },
+  {
+   "id": "n22",
+   "kind": "diff-quantity",
+   "a": {
+    "title": "Tutor groups hold 12 students",
+    "summary": "A tutor group has up to 12 students.",
+    "paths": [
+     "src/x"
+    ]
+   },
+   "b": {
+    "title": "Attendance is recorded twice a day",
+    "summary": "Registers are taken morning and afternoon.",
+    "paths": [
+     "src/x"
+    ]
+   }
+  },
+  {
+   "id": "n23",
+   "kind": "diff-quantity",
+   "a": {
+    "title": "Credit hold at balance 2,000",
+    "summary": "Orders pause when the balance passes 2,000.",
+    "paths": [
+     "src/x"
+    ]
+   },
+   "b": {
+    "title": "Credit reviews happen quarterly",
+    "summary": "Finance reviews limits every quarter.",
+    "paths": [
+     "src/x"
+    ]
+   }
+  },
+  {
+   "id": "n24",
+   "kind": "diff-quantity",
+   "a": {
+    "title": "Discount applies from 3 items",
+    "summary": "Buying 3 items triggers the bundle discount.",
+    "paths": [
+     "src/x"
+    ]
+   },
+   "b": {
+    "title": "Bundle discounts are shown in the cart",
+    "summary": "The saving appears as a line.",
+    "paths": [
+     "src/x"
+    ]
+   }
+  },
+  {
+   "id": "n25",
+   "kind": "equal-value",
+   "a": {
+    "title": "Telemetry samples are kept for 90 days",
+    "summary": "Raw samples older than 90 days are removed.",
+    "paths": [
+     "src/x"
+    ]
+   },
+   "b": {
+    "title": "Aggregates are kept for three months",
+    "summary": "Hourly aggregates stay for three months.",
+    "paths": [
+     "src/x"
+    ]
+   }
+  },
+  {
+   "id": "n26",
+   "kind": "equal-value",
+   "a": {
+    "title": "Quote validity is 14 days",
+    "summary": "A quote expires 14 days after it is issued.",
+    "paths": [
+     "src/x"
+    ]
+   },
+   "b": {
+    "title": "Reservations hold stock for two weeks",
+    "summary": "Stock is released after two weeks.",
+    "paths": [
+     "src/x"
+    ]
+   }
+  },
+  {
+   "id": "n27",
+   "kind": "equal-value",
+   "a": {
+    "title": "Meter readings upload every 15 minutes",
+    "summary": "Smart meters send a reading every 15 minutes.",
+    "paths": [
+     "src/x"
+    ]
+   },
+   "b": {
+    "title": "Meter firmware checks for updates every fifteen minutes",
+    "summary": "The check is a tiny request.",
+    "paths": [
+     "src/x"
+    ]
+   }
+  },
+  {
+   "id": "n28",
+   "kind": "equal-value",
+   "a": {
+    "title": "Boarding closes 20 minutes before departure",
+    "summary": "Gate staff stop boarding 20 minutes before departure.",
+    "paths": [
+     "src/x"
+    ]
+   },
+   "b": {
+    "title": "Baggage drop closes twenty minutes before departure",
+    "summary": "Counters close at the same time.",
+    "paths": [
+     "src/x"
+    ]
+   }
+  },
+  {
+   "id": "n29",
+   "kind": "conditional",
+   "a": {
+    "title": "Baggage is free up to 20 kg",
+    "summary": "Bags above 20 kg are charged per kilo.",
+    "paths": [
+     "src/x"
+    ]
+   },
+   "b": {
+    "title": "Baggage is free for elite members up to 40 kg",
+    "summary": "Elite members get a higher allowance.",
+    "paths": [
+     "src/x"
+    ]
+   }
+  },
+  {
+   "id": "n30",
+   "kind": "conditional",
+   "a": {
+    "title": "Refund requests above 100 EUR go to a supervisor",
+    "summary": "Smaller refunds are auto-approved.",
+    "paths": [
+     "src/x"
+    ]
+   },
+   "b": {
+    "title": "Refunds above 100 EUR are reported to finance weekly",
+    "summary": "A summary is mailed on Mondays.",
+    "paths": [
+     "src/x"
+    ]
+   }
+  },
+  {
+   "id": "n31",
+   "kind": "conditional",
+   "a": {
+    "title": "Late fees apply only after a 7 day grace period",
+    "summary": "Nothing is charged inside the grace period.",
+    "paths": [
+     "src/x"
+    ]
+   },
+   "b": {
+    "title": "Late fees are waived for first-time customers",
+    "summary": "A first late payment costs nothing.",
+    "paths": [
+     "src/x"
+    ]
+   }
+  },
+  {
+   "id": "n32",
+   "kind": "conditional",
+   "a": {
+    "title": "Overtime requires a manager's approval",
+    "summary": "Staff may not log overtime unless approved.",
+    "paths": [
+     "src/x"
+    ]
+   },
+   "b": {
+    "title": "Overtime of contractors is approved by the agency",
+    "summary": "Agency approval replaces the manager.",
+    "paths": [
+     "src/x"
+    ]
+   }
+  },
+  {
+   "id": "n33",
+   "kind": "safeguard",
+   "a": {
+    "title": "Bootloader checks a CRC of the image",
+    "summary": "An image with a bad CRC is not started.",
+    "paths": [
+     "src/x"
+    ]
+   },
+   "b": {
+    "title": "Bootloader CRC failures are logged",
+    "summary": "A failure counter is incremented.",
+    "paths": [
+     "src/x"
+    ]
+   }
+  },
+  {
+   "id": "n34",
+   "kind": "safeguard",
+   "a": {
+    "title": "Support console requires two-factor login",
+    "summary": "Agents enter a one-time code.",
+    "paths": [
+     "src/x"
+    ]
+   },
+   "b": {
+    "title": "Two-factor codes are delivered by authenticator app",
+    "summary": "SMS codes are not used.",
+    "paths": [
+     "src/x"
+    ]
+   }
+  },
+  {
+   "id": "n35",
+   "kind": "safeguard",
+   "a": {
+    "title": "Patient records are encrypted at rest",
+    "summary": "Disks and backups use AES-256.",
+    "paths": [
+     "src/x"
+    ]
+   },
+   "b": {
+    "title": "Encryption keys are held in an HSM",
+    "summary": "Keys never leave the module.",
+    "paths": [
+     "src/x"
+    ]
+   }
+  },
+  {
+   "id": "n36",
+   "kind": "safeguard",
+   "a": {
+    "title": "Uploaded images are validated against the allowed types",
+    "summary": "Unknown content types are refused.",
+    "paths": [
+     "src/x"
+    ]
+   },
+   "b": {
+    "title": "Allowed image types are listed in configuration",
+    "summary": "The list is a plain file.",
+    "paths": [
+     "src/x"
+    ]
+   }
+  },
+  {
+   "id": "n37",
+   "kind": "scopeless",
+   "a": {
+    "title": "Maps use OpenStreetMap tiles",
+    "summary": "The map layer renders OpenStreetMap tiles.",
+    "paths": [
+     "src/x"
+    ]
+   },
+   "b": {
+    "title": "Maps show the user's current position",
+    "summary": "A blue dot marks the user.",
+    "paths": [],
+    "tags": [
+     "topic"
+    ]
+   }
+  },
+  {
+   "id": "n38",
+   "kind": "scopeless",
+   "a": {
+    "title": "Chat history is kept for 30 days",
+    "summary": "Older messages are deleted.",
+    "paths": [
+     "src/x"
+    ]
+   },
+   "b": {
+    "title": "Chat messages can be edited for five minutes",
+    "summary": "Edits are marked as edited.",
+    "paths": [],
+    "tags": [
+     "topic"
+    ]
+   }
+  },
+  {
+   "id": "n39",
+   "kind": "scopeless",
+   "a": {
+    "title": "We use Kafka for event streaming",
+    "summary": "Events flow through Kafka topics.",
+    "paths": [
+     "src/x"
+    ]
+   },
+   "b": {
+    "title": "Event schemas are registered centrally",
+    "summary": "A schema registry validates payloads.",
+    "paths": [],
+    "tags": [
+     "topic"
+    ]
+   }
+  },
+  {
+   "id": "n40",
+   "kind": "scopeless",
+   "a": {
+    "title": "Free shipping above 50 EUR",
+    "summary": "Small baskets pay shipping.",
+    "paths": [
+     "src/x"
+    ]
+   },
+   "b": {
+    "title": "Shipping is tracked with a parcel number",
+    "summary": "The number is emailed.",
+    "paths": [],
+    "tags": [
+     "topic"
+    ]
+   }
+  }
+ ]
+}

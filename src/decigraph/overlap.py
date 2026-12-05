@@ -284,21 +284,29 @@ def _topic_neighbours(decisions: list[Decision], title: str, skip: set[str], new
     H57: ONE shared topic word is enough when the scopes cannot tell the two apart: the proposal or the accepted decision has
     no path or component (tags only, or nothing), or their folder/file names share a subject word ("src/orders", "services/orders-v2").
     """
+    from decigraph import semantic
     topic, choices = _topic_words(title)
-    if not topic:
+    # H79: the same neighbours review finds (candidates._TopicIndex): topic words of the text for a decision that names no path,
+    # and the safeguard a title names (watchdog, signature check, TLS ...)
+    keys = semantic.topic_keys(new.title, new.summary or "") if new is not None and scope_less(new) else frozenset()
+    families = semantic.title_families(new.title) if new is not None else frozenset()
+    if not topic and not keys and not families:
         return []
     names = scope_name_tokens(new) if new is not None else frozenset()
     ranked = []
     for item in decisions:
-        if item.status != "accepted" or item.id in skip:
+        if item.id in skip or not (item.status == "accepted" or (item.status == "proposed" and (new is None or is_awaiting(item)))):
             continue
         other_topic, other_choices = _topic_words(item.title)
         shared_topic = len(topic & other_topic)
         loose = bool(new is not None and shared_topic and (scope_less(new) or scope_less(item) or names & scope_name_tokens(item) & topic))
         if shared_topic and (loose or shared_topic + len(choices & other_choices) >= 2):
-            ranked.append((-shared_topic, item.id, item))
-    ranked.sort(key=lambda row: (row[0], row[1]))
-    return [row[2] for row in ranked[:MAX_TOPIC_NEIGHBOURS]]
+            ranked.append((item.status != "accepted", -shared_topic, item.id, item))
+        elif (families and families & semantic.title_families(item.title)) \
+                or (keys and len(keys & semantic.topic_keys(item.title, item.summary or "")) >= semantic.TEXT_NEIGHBOUR_SHARED):
+            ranked.append((item.status != "accepted", 0, item.id, item))
+    ranked.sort(key=lambda row: row[:3])
+    return [row[3] for row in ranked[:MAX_TOPIC_NEIGHBOURS]]
 
 
 @dataclass(frozen=True)
@@ -483,6 +491,11 @@ def to_json(report: OverlapReport) -> dict:
                                           "proposing it again; supersede it only if the choice changes"}
                                for found in report.duplicates if found.decision.status == "accepted" and found.kind in ("exact", "near")
                                and found.decision.id not in {o.decision.id for o in accepted_first(report) if repeats(o)}],
+        # H79: decisions awaiting an approval (a `correct` sent them back to proposed) that the proposal may contradict
+        "awaiting_approval_conflicts": [{**brief(found.decision), "reasons": list(found.reasons), "awaiting": awaiting_label(found.decision),
+                                         "advice": f"contradicts a decision {awaiting_label(found.decision)}: it constrains nothing yet, "
+                                                   "but accepting both would leave two opposite choices"}
+                                        for found in awaiting_first(report)],
         "candidate_conflict_advice": "if one of these contradicts your proposal run `decigraph link <yours> "
                                      "conflicts_with <other>` (or supersede it); if it is independent, a person "
                                      "links them related_to with a note starting 'independent:'.",
@@ -504,9 +517,28 @@ def repeats(found: Overlap) -> bool:
     return bool(found.reasons) and all(is_repeat_reason(reason) for reason in found.reasons)
 
 
+def is_awaiting(decision) -> bool:
+    """A proposed decision that already carries an approval: a second person has still to approve it (a decision that `correct`
+    sent back to proposed, or one that needs more approvals than it has). It constrains nothing yet, but a proposal that
+    contradicts it should say so (H79)."""
+    return getattr(decision, "status", "") == "proposed" and bool(getattr(decision, "approvals", None))
+
+
 def accepted_first(report: OverlapReport) -> list[Overlap]:
     """The ACCEPTED decisions whose wording repeats or contradicts the proposal (same scope first, then other scopes)."""
-    return [found for found in report.overlaps if found.reasons and found.decision.status == "accepted"] + list(report.elsewhere)
+    return [found for found in report.overlaps if found.reasons and found.decision.status == "accepted"] \
+        + [found for found in report.elsewhere if found.decision.status == "accepted"]
+
+
+def awaiting_first(report: OverlapReport) -> list[Overlap]:
+    """Decisions awaiting an approval whose wording contradicts the proposal (never a bare repeat: they are not accepted yet)."""
+    return [found for found in (*report.overlaps, *report.elsewhere)
+            if found.reasons and is_awaiting(found.decision) and not repeats(found)]
+
+
+def awaiting_label(decision) -> str:
+    count = len(getattr(decision, "approvals", None) or ())
+    return "awaiting its second approval" if count == 1 else f"awaiting more approvals ({count} so far)"
 
 
 def to_lines(report: OverlapReport) -> list[str]:
@@ -519,7 +551,13 @@ def to_lines(report: OverlapReport) -> list[str]:
                   + ("REPEAT of an accepted decision (do not record it twice): " + found.why if repeats(found) else found.why)
                   + ("" if found.reason == "another scope" else f"  (scope: {found.reason})")
                   + ("  [another scope]" if found.reason == "another scope" else "") for found in first]
-    listed = {found.decision.id for found in first}
+    waiting = awaiting_first(report)
+    if waiting:
+        lines.append("Decisions awaiting approval that this proposal may contradict (they constrain nothing yet):")
+        lines += [f"  {found.decision.short_id}  {found.decision.status:<9}  {found.decision.title}  <- contradicts a decision "
+                  f"{awaiting_label(found.decision)}: {found.why}"
+                  + ("  [another scope]" if found.reason == "another scope" else f"  (scope: {found.reason})") for found in waiting]
+    listed = {found.decision.id for found in first} | {found.decision.id for found in waiting}
     rest = [found for found in report.overlaps if found.decision.id not in listed]
     if rest:
         lines.append("Decisions already covering the same scope:")

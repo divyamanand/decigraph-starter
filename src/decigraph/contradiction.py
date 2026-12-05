@@ -188,7 +188,8 @@ _PHRASES: tuple[tuple[re.Pattern, str], ...] = tuple((re.compile(p), r) for p, r
     (r"\bhibernate(?:'s)? (?:auto[- ]?)?ddl\b|\bhbm2ddl\b|\bauto[- ]?ddl\b|\blet hibernate (?:create|update|manage|generate)\b[^.;!?\n]{0,20}\bschema\b|"
      r"\bhibernate (?:creates?|updates?|generates?) (?:the |our )?(?:schema|tables)\b", " autoddl "),
     (r"\bno re-?attempts?\b|\bwithout re-?attempts?\b|\bre-?attempts? (?:are )?(?:disabled|not (?:made|allowed))\b", " noretry "),
-    (r"\bre-?attempts?\b|\bre-tr(?:y|ies)\b", " retry "),
+    (r"\b(?:no|without(?: any)?|never|not|disable[sd]?)\s+(?:automatic(?:ally)?\s+)?(?:re-?runs?|re-?execut\w+|re-?submi\w+|re-?tr(?:y|ies)|run(?:ning)? (?:\w+ )?again)\b", " noretry "),
+    (r"\bre-?attempts?\b|\bre-tr(?:y|ies)\b|\bre-?runs?\b|\bre-?execut(?:e|es|ed|ing|ion)\b|\bre-?submi\w+|\brun(?:s|ning)? (?:\w+ )?again\b|\btried again\b|\btry again\b", " retry "),
     (r"\b(?:up[- ]?front|in advance|paid in full)\b", " upfront "),
     (r"\b((?:annual|yearly)\b[^.;!?\n]{0,40}?\b(?:billed|charged|paid|invoiced|collected)(?: in)? )(?:monthly|per month|every month|each month)\b", r"\1 instalment "),
     # ---- H58 (round 7): domain paraphrases (mobile, infrastructure, ML, fintech) folded to one token per concept
@@ -692,7 +693,7 @@ def canonical_word(word: str) -> str:
 
 # name -> (members, topic words). Members are single tokens after _PHRASES/_ALIASES.
 _CATEGORY_DATA: dict[str, tuple[str, str]] = {
-    "database": ("postgresql mysql mariadb mongodb sqlite dynamodb cassandra cockroachdb couchdb oracle documentdb "
+    "database": ("postgresql mysql mariadb mongodb sqlite lmdb rocksdb leveldb duckdb dynamodb cassandra cockroachdb couchdb oracle documentdb "
                  "relationaldb", ""),
     "cache": ("redis memcached varnish", ""),
     "message queue": ("kafka rabbitmq sqs nats pulsar celery sidekiq bullmq activemq resque redis", ""),
@@ -1837,6 +1838,9 @@ def contradiction_reasons(new, other, *, categories: bool = True) -> list[str]:
     reasons.extend(rejected_alternative_reasons(new, other))
     if not any(r.startswith(("duplicate", "the titles")) for r in reasons):
         reasons.extend(_summary_repeat_reasons(new, other))
+    if categories:
+        from decigraph import semantic          # H79: spelled-out and unit-less numbers, absolute wording, skipped safeguards
+        reasons.extend(reason for reason in semantic.semantic_reasons(new, other) if reason not in reasons)
     return reasons
 
 

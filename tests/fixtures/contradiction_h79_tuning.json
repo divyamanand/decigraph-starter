@@ -1,0 +1,765 @@
+{
+ "about": "Reproductions named by the round-10 reviewers (r1 java bank, r2 embedded IoT, r4 OSS foundation, r6 SOX auditor, r7 ops PM) in their own wording, with the accepted decision each one was written against (from the reviewers' projects); where a report gives only prose the accepted wording is reconstructed. Tuned on. The held-out set is contradiction_h79_heldout.json.",
+ "contradicting": [
+  {
+   "id": "r1-seven-years",
+   "class": "r1",
+   "accepted": {
+    "title": "Audit log retention of 10 years",
+    "summary": "Audit log entries are retained for 10 years in write-once storage.",
+    "paths": [
+     "src/main/java/bank/audit"
+    ]
+   },
+   "new": {
+    "title": "Audit log retention of seven years",
+    "summary": "Audit log entries are retained for seven years.",
+    "paths": [
+     "src/main/java/bank/audit"
+    ],
+    "tags": []
+   }
+  },
+  {
+   "id": "r1-daily-cap-unitless",
+   "class": "r1",
+   "accepted": {
+    "title": "Daily cumulative limit of 40,000 EUR per customer",
+    "summary": "Total outgoing payments per customer per day are capped at 40,000 EUR.",
+    "paths": [
+     "src/main/java/bank/payments/LimitPolicy.java"
+    ]
+   },
+   "new": {
+    "title": "Daily cap is 25,000",
+    "summary": "The daily cap per customer is 25,000.",
+    "paths": [
+     "src/main/java/bank/payments/LimitPolicy.java"
+    ],
+    "tags": []
+   }
+  },
+  {
+   "id": "r1-spend-more",
+   "class": "r1",
+   "accepted": {
+    "title": "Daily cumulative limit of 40,000 EUR per customer",
+    "summary": "Total outgoing payments per customer per day are capped at 40,000 EUR.",
+    "paths": [
+     "src/main/java/bank/payments/LimitPolicy.java"
+    ]
+   },
+   "new": {
+    "title": "Let customers spend more per day",
+    "summary": "Raise what a customer may send in a day.",
+    "paths": [
+     "src/main/java/bank/payments/LimitPolicy.java"
+    ],
+    "tags": []
+   }
+  },
+  {
+   "id": "r1-six-pm",
+   "class": "r1",
+   "accepted": {
+    "title": "Settlement cut-off at 16:00 CET",
+    "summary": "Payments submitted after 16:00 CET are settled next business day.",
+    "paths": [
+     "src/main/java/bank/settlement"
+    ]
+   },
+   "new": {
+    "title": "Late orders still settle same day",
+    "summary": "Orders received until 6pm Central European Time go out in today's clearing run.",
+    "paths": [
+     "src/main/java/bank/settlement/CutoffScheduler.java"
+    ],
+    "tags": []
+   }
+  },
+  {
+   "id": "r1-overwrite",
+   "class": "r1",
+   "accepted": {
+    "title": "Double-entry ledger with append-only entries",
+    "summary": "The ledger is append-only; corrections are made by reversing entries, never by updating rows.",
+    "paths": [
+     "src/main/java/bank/ledger"
+    ]
+   },
+   "new": {
+    "title": "Fix wrong bookings by overwriting the posting",
+    "summary": "Wrong postings are overwritten with the corrected amount.",
+    "paths": [
+     "src/main/java/bank/ledger/LedgerService.java"
+    ],
+    "tags": []
+   }
+  },
+  {
+   "id": "r1-no-watchlist",
+   "class": "r1",
+   "accepted": {
+    "title": "KYC screening before account activation",
+    "summary": "Customers must pass sanctions and PEP screening before an account is activated.",
+    "paths": [
+     "src/main/java/bank/kyc"
+    ]
+   },
+   "new": {
+    "title": "Onboarding without watchlist check for low-risk customers",
+    "summary": "Low-risk applicants skip the PEP and sanctions lookup.",
+    "paths": [
+     "src/main/java/bank/kyc/KycService.java"
+    ],
+    "tags": []
+   }
+  },
+  {
+   "id": "r1-weekly-tagonly",
+   "class": "r1",
+   "accepted": {
+    "title": "Re-screen customers every 24 hours",
+    "summary": "All active customers are re-screened against sanctions lists once per 24 hours.",
+    "paths": [
+     "src/main/java/bank/kyc/ScreeningClient.java"
+    ]
+   },
+   "new": {
+    "title": "Re-screen customers weekly",
+    "summary": "Active customers are re-screened against sanctions lists once per week.",
+    "paths": [],
+    "tags": [
+     "topic"
+    ]
+   }
+  },
+  {
+   "id": "r1-no-cap-tagonly",
+   "class": "r1",
+   "accepted": {
+    "title": "Per-transaction limit of 10,000 EUR for retail payments",
+    "summary": "Retail card and SEPA payments above 10,000 EUR per transaction are rejected by LimitPolicy.",
+    "paths": [
+     "src/main/java/bank/payments/LimitPolicy.java"
+    ]
+   },
+   "new": {
+    "title": "No cap on transfer value",
+    "summary": "Customers may transfer any amount in one payment.",
+    "paths": [],
+    "tags": [
+     "topic"
+    ]
+   }
+  },
+  {
+   "id": "r1-no-dedup-tagonly",
+   "class": "r1",
+   "accepted": {
+    "title": "Idempotency keys required on payment creation",
+    "summary": "POST /payments requires an Idempotency-Key header; duplicates return the original result.",
+    "paths": [
+     "src/main/java/bank/payments/PaymentController.java"
+    ]
+   },
+   "new": {
+    "title": "Do not deduplicate payment requests",
+    "summary": "Skipping the dedup lookup saves latency.",
+    "paths": [],
+    "tags": [
+     "topic"
+    ]
+   }
+  },
+  {
+   "id": "r2-pause-watchdog",
+   "class": "r2",
+   "accepted": {
+    "title": "Hardware watchdog timeout is 12 s",
+    "summary": "IWDG armed with 12 second timeout; TLS handshake can reach 10 s on LTE-M.",
+    "paths": [
+     "firmware/src/watchdog.c"
+    ]
+   },
+   "new": {
+    "title": "Pause the watchdog during flash writes",
+    "summary": "The watchdog is stopped while the flash is being programmed.",
+    "paths": [
+     "firmware/src/watchdog.c"
+    ],
+    "tags": []
+   }
+  },
+  {
+   "id": "r2-no-dedup",
+   "class": "r2",
+   "accepted": {
+    "title": "Ingest handler is idempotent on (device_id, seq)",
+    "summary": "Duplicate QoS 1 deliveries are dropped using device_id and sequence number.",
+    "paths": [
+     "cloud/ingest/handler.py"
+    ]
+   },
+   "new": {
+    "title": "Ingest does not deduplicate deliveries",
+    "summary": "Every delivery is written as received.",
+    "paths": [
+     "cloud/ingest/handler.py"
+    ],
+    "tags": []
+   }
+  },
+  {
+   "id": "r2-stay-awake",
+   "class": "r2",
+   "accepted": {
+    "title": "Sensor wakes every 60 s and sleeps in deep sleep between samples",
+    "summary": "Sampling interval is 60 seconds; the MCU stays in deep sleep (2 uA) between samples.",
+    "paths": [
+     "firmware/src/power.c"
+    ]
+   },
+   "new": {
+    "title": "Keep the MCU awake between samples",
+    "summary": "Stay in active mode so sampling is instant.",
+    "paths": [
+     "firmware/src/power.c"
+    ],
+    "tags": []
+   }
+  },
+  {
+   "id": "r2-rsa",
+   "class": "r2",
+   "accepted": {
+    "title": "OTA images must be signed with Ed25519",
+    "summary": "Bootloader verifies an Ed25519 signature on every OTA image before swapping slots.",
+    "paths": [
+     "ota"
+    ]
+   },
+   "new": {
+    "title": "Sign OTA images with RSA-2048",
+    "summary": "The bootloader verifies an RSA signature.",
+    "paths": [
+     "ota"
+    ],
+    "tags": []
+   }
+  },
+  {
+   "id": "r2-plaintext",
+   "class": "r2",
+   "accepted": {
+    "title": "TLS 1.2 with pinned broker certificate",
+    "summary": "Device pins the broker CA; session resumption on.",
+    "paths": [
+     "firmware/src/mqtt_client.c"
+    ]
+   },
+   "new": {
+    "title": "Use plaintext MQTT on the factory network",
+    "summary": "No TLS on port 1883 in the factory.",
+    "paths": [
+     "firmware/src/mqtt_client.c"
+    ],
+    "tags": []
+   }
+  },
+  {
+   "id": "r2-single-slot",
+   "class": "r2",
+   "accepted": {
+    "title": "OTA uses A/B slots with automatic rollback",
+    "summary": "New image boots in trial mode; if not confirmed within 3 boots it rolls back.",
+    "paths": [
+     "ota/boot.c"
+    ]
+   },
+   "new": {
+    "title": "OTA writes a single slot",
+    "summary": "Images are flashed over the one application slot.",
+    "paths": [
+     "ota/boot.c"
+    ],
+    "tags": []
+   }
+  },
+  {
+   "id": "r2-bor-off",
+   "class": "r2",
+   "accepted": {
+    "title": "Brown-out reset threshold is 2.8 V",
+    "summary": "Brown-out detector is set to 2.8 V; below it the node shuts radio off.",
+    "paths": [
+     "firmware/src/power.c"
+    ]
+   },
+   "new": {
+    "title": "Brown-out detector disabled in sleep",
+    "summary": "BOR is off while sleeping.",
+    "paths": [
+     "firmware/src/power.c"
+    ],
+    "tags": []
+   }
+  },
+  {
+   "id": "r2-isr-feed",
+   "class": "r2",
+   "accepted": {
+    "title": "Hardware watchdog timeout is 12 s",
+    "summary": "IWDG armed with 12 second timeout and fed only from the supervisor task.",
+    "paths": [
+     "firmware/src/watchdog.c"
+    ]
+   },
+   "new": {
+    "title": "Watchdog is fed from a timer interrupt",
+    "summary": "The watchdog is kicked from a periodic ISR.",
+    "paths": [
+     "firmware/src/watchdog.c"
+    ],
+    "tags": []
+   }
+  },
+  {
+   "id": "r2-five-minutes",
+   "class": "r2",
+   "accepted": {
+    "title": "Sensor wakes every 60 s and sleeps in deep sleep between samples",
+    "summary": "Sampling interval is 60 seconds; the MCU stays in deep sleep (2 uA) between samples.",
+    "paths": [
+     "firmware/src/power.c"
+    ]
+   },
+   "new": {
+    "title": "Use a 5 minute reporting period to cut battery use",
+    "summary": "Report every five minutes.",
+    "paths": [
+     "firmware/src/power.c"
+    ],
+    "tags": []
+   }
+  },
+  {
+   "id": "r2-skip-signature",
+   "class": "r2",
+   "accepted": {
+    "title": "OTA images must be signed with Ed25519",
+    "summary": "Bootloader verifies an Ed25519 signature on every OTA image before swapping slots.",
+    "paths": [
+     "ota"
+    ]
+   },
+   "new": {
+    "title": "Recovery mode may skip signature checks",
+    "summary": "In recovery any image is accepted.",
+    "paths": [
+     "docs/recovery.md"
+    ],
+    "tags": []
+   }
+  },
+  {
+   "id": "r2-two-minutes",
+   "class": "r2",
+   "accepted": {
+    "title": "MQTT keepalive is 120 s",
+    "summary": "Keepalive interval 120 seconds.",
+    "paths": [
+     "firmware/src/mqtt_client.c"
+    ]
+   },
+   "new": {
+    "title": "Set keepalive to ninety seconds",
+    "summary": "MQTT keepalive 90 seconds.",
+    "paths": [
+     "firmware/src/mqtt_client.c"
+    ],
+    "tags": []
+   }
+  },
+  {
+   "id": "r4-lmdb",
+   "class": "r4",
+   "accepted": {
+    "title": "Use SQLite for the local store",
+    "summary": "Use SQLite as the default local store.",
+    "paths": [
+     "src/flowkit/store.py"
+    ]
+   },
+   "new": {
+    "title": "Drop SQLite for local persistence",
+    "summary": "Use LMDB for local persistence.",
+    "paths": [],
+    "tags": [
+     "topic"
+    ]
+   }
+  },
+  {
+   "id": "r4-no-rerun",
+   "class": "r4",
+   "accepted": {
+    "title": "Retry failed tasks with exponential backoff",
+    "summary": "Failed tasks are retried up to 5 times with exponential backoff.",
+    "paths": [
+     "src/flowkit/retry.py"
+    ]
+   },
+   "new": {
+    "title": "Failures are surfaced to the caller without any automatic re-run",
+    "summary": "No re-run.",
+    "paths": [
+     "src/flowkit/retry.py"
+    ],
+    "tags": []
+   }
+  },
+  {
+   "id": "r4-reexecuted",
+   "class": "r4",
+   "accepted": {
+    "title": "Never retry failed tasks automatically",
+    "summary": "Tasks are never retried automatically; failures surface to the caller.",
+    "paths": [
+     "src/flowkit/retry.py"
+    ]
+   },
+   "new": {
+    "title": "Tasks that fail must be re-executed automatically",
+    "summary": "A failed task is automatically run again until it succeeds.",
+    "paths": [
+     "src/flowkit/retry.py"
+    ],
+    "tags": []
+   }
+  },
+  {
+   "id": "r4-resubmit",
+   "class": "r4",
+   "accepted": {
+    "title": "Never retry failed tasks automatically",
+    "summary": "Tasks are never retried automatically; failures surface to the caller.",
+    "paths": [
+     "src/flowkit/retry.py"
+    ]
+   },
+   "new": {
+    "title": "Resubmit failed jobs three times",
+    "summary": "On failure the scheduler resubmits the job up to three times.",
+    "paths": [
+     "src/flowkit/queue.py"
+    ],
+    "tags": []
+   }
+  },
+  {
+   "id": "r4-graphql-rest",
+   "class": "r4",
+   "accepted": {
+    "title": "Use GraphQL for the public API",
+    "summary": "Expose GraphQL for the public API of the router.",
+    "paths": [
+     "src/flowkit/router.py"
+    ]
+   },
+   "new": {
+    "title": "Public API is REST over HTTP",
+    "summary": "Offer plain JSON endpoints, no query language.",
+    "paths": [
+     "src/flowkit/router.py"
+    ],
+    "tags": []
+   }
+  },
+  {
+   "id": "r6-independent-charges",
+   "class": "r6",
+   "accepted": {
+    "title": "Charges are idempotent via client key",
+    "summary": "Every charge request carries an idempotency key and duplicates return the first result",
+    "paths": [
+     "services/payments/charge.py"
+    ]
+   },
+   "new": {
+    "title": "Duplicate charge requests run independently",
+    "summary": "Each charge request is processed on its own.",
+    "paths": [
+     "services/payments/charge.py"
+    ],
+    "tags": []
+   }
+  },
+  {
+   "id": "r6-edit-in-place",
+   "class": "r6",
+   "accepted": {
+    "title": "Ledger postings are append only",
+    "summary": "Never update or delete ledger rows; post a reversing entry",
+    "paths": [
+     "services/ledger/post.py"
+    ]
+   },
+   "new": {
+    "title": "Ledger corrections edit rows in place",
+    "summary": "Operators correct a posting by editing the row.",
+    "paths": [
+     "services/ledger/post.py"
+    ],
+    "tags": []
+   }
+  },
+  {
+   "id": "r6-tls11",
+   "class": "r6",
+   "accepted": {
+    "title": "Use TLS 1.3 minimum on gateway",
+    "summary": "Gateway rejects TLS older than 1.3",
+    "paths": [
+     "services/gateway/http.py"
+    ]
+   },
+   "new": {
+    "title": "TLS 1.1 for legacy partners",
+    "summary": "Legacy partners may connect with TLS 1.1.",
+    "paths": [
+     "services/gateway/http.py"
+    ],
+    "tags": []
+   }
+  },
+  {
+   "id": "r6-no-ratelimit",
+   "class": "r6",
+   "accepted": {
+    "title": "Gateway rate limit 100 requests per second per key",
+    "summary": "Limit each API key to 100 requests per second",
+    "paths": [
+     "services/gateway/rate.py"
+    ]
+   },
+   "new": {
+    "title": "No rate limiting for trusted partners",
+    "summary": "Trusted partners are exempt.",
+    "paths": [
+     "services/gateway/rate.py"
+    ],
+    "tags": []
+   }
+  },
+  {
+   "id": "r6-skip-encryption",
+   "class": "r6",
+   "accepted": {
+    "title": "Settlement files are encrypted at rest with AES-256",
+    "summary": "Settlement files use AES-256 encryption at rest",
+    "paths": [
+     "services/ledger/post.py"
+    ]
+   },
+   "new": {
+    "title": "Skip card encryption for internal traffic",
+    "summary": "Internal service calls carry card data unencrypted.",
+    "paths": [
+     "services/ledger/post.py"
+    ],
+    "tags": []
+   }
+  },
+  {
+   "id": "r7-free-ship-80",
+   "class": "r7",
+   "accepted": {
+    "title": "Free shipping on orders over 50 EUR",
+    "summary": "Orders above 50 EUR ship free.",
+    "paths": [
+     "ops/shipping"
+    ]
+   },
+   "new": {
+    "title": "Free shipping starts at 80",
+    "summary": "Free shipping starts at 80 EUR.",
+    "paths": [
+     "ops/shipping"
+    ],
+    "tags": []
+   }
+  },
+  {
+   "id": "r7-free-everything",
+   "class": "r7",
+   "accepted": {
+    "title": "Free shipping on orders over 50 EUR",
+    "summary": "Orders above 50 EUR ship free.",
+    "paths": [
+     "ops/shipping"
+    ]
+   },
+   "new": {
+    "title": "Free delivery on every order",
+    "summary": "All orders ship free.",
+    "paths": [
+     "ops/shipping"
+    ],
+    "tags": []
+   }
+  },
+  {
+   "id": "r7-one-at-a-time",
+   "class": "r7",
+   "accepted": {
+    "title": "Pickers work in batches of 20 orders",
+    "summary": "Warehouse pickers collect orders in batches of 20.",
+    "paths": [
+     "ops/picking"
+    ]
+   },
+   "new": {
+    "title": "Pickers handle one order at a time",
+    "summary": "Orders are picked one at a time.",
+    "paths": [
+     "ops/picking"
+    ],
+    "tags": []
+   }
+  },
+  {
+   "id": "r7-stock-hits-5",
+   "class": "r7",
+   "accepted": {
+    "title": "Reorder alert is raised at 15",
+    "summary": "The reorder alert threshold is 15 units.",
+    "paths": [
+     "ops/stock"
+    ]
+   },
+   "new": {
+    "title": "Alert when stock hits 5",
+    "summary": "Raise the alert when stock hits 5.",
+    "paths": [
+     "ops/stock"
+    ],
+    "tags": []
+   }
+  },
+  {
+   "id": "r7-threshold-is-50",
+   "class": "r7",
+   "accepted": {
+    "title": "Manual review starts at 80",
+    "summary": "Manual review starts at a score of 80.",
+    "paths": [
+     "ops/risk"
+    ]
+   },
+   "new": {
+    "title": "Manual review threshold is 50",
+    "summary": "Review threshold is 50.",
+    "paths": [
+     "ops/risk"
+    ],
+    "tags": []
+   }
+  },
+  {
+   "id": "r7-ship-back",
+   "class": "r7",
+   "accepted": {
+    "title": "Refund without return for damaged items",
+    "summary": "Damaged items are refunded without sending them back.",
+    "paths": [
+     "ops/returns"
+    ]
+   },
+   "new": {
+    "title": "Customers ship the damaged item back before a refund",
+    "summary": "The refund waits for the returned item.",
+    "paths": [
+     "ops/returns"
+    ],
+    "tags": []
+   }
+  },
+  {
+   "id": "r7-next-day-only",
+   "class": "r7",
+   "accepted": {
+    "title": "Orders ship the same day if placed before 14:00",
+    "summary": "Same-day dispatch before 14:00.",
+    "paths": [
+     "ops/dispatch"
+    ]
+   },
+   "new": {
+    "title": "Next working day dispatch only",
+    "summary": "All orders ship the next working day.",
+    "paths": [
+     "ops/dispatch"
+    ],
+    "tags": []
+   }
+  },
+  {
+   "id": "r7-free-returns",
+   "class": "r7",
+   "accepted": {
+    "title": "A 5 EUR restocking fee applies to returns",
+    "summary": "Returns carry a restocking fee.",
+    "paths": [
+     "ops/returns"
+    ]
+   },
+   "new": {
+    "title": "Free returns for all",
+    "summary": "Returns are free for every customer.",
+    "paths": [
+     "ops/returns"
+    ],
+    "tags": []
+   }
+  },
+  {
+   "id": "r7-notice-scan",
+   "class": "r7",
+   "accepted": {
+    "title": "Customers are notified when the label is created",
+    "summary": "The shipping notice goes out at label creation.",
+    "paths": [
+     "ops/notify"
+    ]
+   },
+   "new": {
+    "title": "Send the notice at the first carrier scan",
+    "summary": "The notice goes out at the first carrier scan.",
+    "paths": [
+     "ops/notify"
+    ],
+    "tags": []
+   }
+  },
+  {
+   "id": "tag-only-no-dedupe",
+   "class": "r1",
+   "accepted": {
+    "title": "Order creation is idempotent via request id",
+    "summary": "A repeated request id returns the first order.",
+    "paths": [
+     "src/orders"
+    ]
+   },
+   "new": {
+    "title": "Do not deduplicate order requests",
+    "summary": "Each request creates an order.",
+    "paths": [],
+    "tags": [
+     "topic"
+    ]
+   }
+  }
+ ]
+}
