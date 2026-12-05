@@ -73,10 +73,12 @@ def stub_approvers(monkeypatch, logins):
 
 
 def test_foreign_event_is_accepted_when_the_platform_confirms_that_persons_approval(git_repo, monkeypatch):
-    service, pg = make_project(git_repo, MAPPED + "verify_approvals: true\n")
+    # H63: the excuse needs the commit author to be a listed alias (or trusted committer) as well.
+    service, pg = make_project(git_repo, MAPPED + "verify_approvals: true\n"
+                               "author_aliases:\n  12+asha@users.noreply.github.com: asha@example.com\n")
     service.comment(pg.id, actor=ASHA, text="mine")
     service.comment(pg.id, actor=BEN, text="ben, via squash")
-    commit(git_repo, "squash", author=("Asha Rao", "asha@example.com"))
+    commit(git_repo, "squash", author=("Asha Rao", "12+asha@users.noreply.github.com"))
     stub_approvers(monkeypatch, ["ben-o"])
     assert found(review.review(git_repo, "main", "HEAD", platform=platform())) == []
     stub_approvers(monkeypatch, ["someone-else"])

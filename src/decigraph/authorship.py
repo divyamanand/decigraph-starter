@@ -16,6 +16,9 @@ event file to the commit that added it:
 * ``event_recorded_earlier`` (info): an event is dated more than a day before its commit but after its chain
   predecessor and the base commit: work that was committed late.
 * Policy ``trusted_committers`` lists bots whose commits may carry events of anyone; those are not checked.
+* A person's platform-confirmed approval (``verify_approvals``, current at the head commit) excuses an event they
+  did not author only when the commit's author is itself listed under ``author_aliases`` or ``trusted_committers``
+  (H63); an unlisted author, such as an agent's ``noreply@anthropic.com``, stays ``actor_commit_mismatch``.
 * ``actor_unchecked`` (warning): the event cannot be attributed. This happens when the adding commit
   was made by a known bot (an e-mail mapped to a login ending in "bot", or containing "[bot]"),
   when it is not in the history we have (shallow clone, merge commit), when one commit added events by
@@ -67,6 +70,25 @@ def is_bot(email: str, policy: DecisionPolicy) -> bool:
     email = email.lower()
     login = (policy.github_login(email) or "").lower()
     return "[bot]" in email or login.endswith("bot")
+
+
+_AGENT_AUTHOR = re.compile(r"(?:^noreply@(?:anthropic\.com|openai\.com|github\.com|cursor\.(?:com|sh))$|\[bot\]@|"
+                           r"^(?:claude|codex|copilot|cursor|devin|aider)[\w.+-]*@|@users\.noreply\.github\.com$)")
+
+
+def looks_like_agent(email: str) -> bool:
+    """A bot or agent commit address (noreply@anthropic.com, x[bot]@users.noreply.github.com, ...), as a hint only."""
+    return bool(_AGENT_AUTHOR.search((email or "").strip().lower()))
+
+
+def agent_onboarding(email: str, persons: list[str]) -> str:
+    """What to tell someone whose agent commits as ``email``: the two ways to onboard it."""
+    person = persons[0] if persons else "<the person it acts for>"
+    return (f" {email} looks like an agent or bot address. Onboard it once, in a policy-only pull request that a "
+            f"CODEOWNER of config.yaml approves: map it to the person it acts for (`author_aliases: {{{email}: "
+            f"{person}}}`; then that person's events in its commits pass), or list a bot under `trusted_committers` "
+            "together with require_signed_commits. Until then run the agent with that person's git identity "
+            "(set user.email, in a separate commit per person), or have the person commit.")
 
 
 def adding_commits(root: str | Path, base_commit: str, head: str, directory: str) -> tuple[dict[str, AddingCommit], bool]:
@@ -332,17 +354,25 @@ def check_authorship(root: str | Path, base_commit: str, head: str | None, direc
                 "the base commit, so nothing is wrong.", _primaries(recorded_earlier)))
         if trusted:
             continue
+        # H63: a platform-confirmed approval of the named person (at the head commit) excuses an event the author
+        # did not write only when the author is itself a listed identity (author_aliases or trusted_committers):
+        # otherwise a bot could forge events in the names of two people who merely approved the pull request.
+        author_known = any(policy.is_alias_mapped(address)
+                           for address in (commit.author_email, commit.mailmap_author) if address)
         coauthors: set[str] | None = None
         foreign: dict[str, list[JournalEvent]] = {}
+        approved_not_excused: set[str] = set()
         for event, _ in group:
             person = person_of(event)
             if person is None:
                 note(event, sha, "the agent has no person it acts for")
             elif shallow and commit.parents == 0:
                 note(event, sha, "the history is shallow, so the commit that added it is not known")
-            elif person in author_ids or person in confirmed:
+            elif person in author_ids or (person in confirmed and author_known):
                 continue
             else:
+                if person in confirmed:
+                    approved_not_excused.add(person)
                 if policy.is_alias_mapped(person):
                     if coauthors is None:
                         coauthors = _coauthors(root, sha)
@@ -364,7 +394,14 @@ def check_authorship(root: str | Path, base_commit: str, head: str | None, direc
                 f"{len(every)} journal event(s) ({ids}; {every[0].action}) name {who}, but commit "
                 f"{label} that added them was authored by {commit.author_email}, who is not that person. They may "
                 "have been written by hand for someone else. The committer e-mail and Co-authored-by trailers "
-                "are not trusted." + NEXT_STEPS,
+                "are not trusted." + NEXT_STEPS
+                + (agent_onboarding(commit.author_email, sorted(foreign)) if looks_like_agent(commit.author_email) else "")
+                + (
+                    " " + ", ".join(sorted(approved_not_excused)) + " approved the pull request on GitHub, but that "
+                    "approval only excuses events in a commit whose author is listed under author_aliases or "
+                    "trusted_committers in the base config.yaml (otherwise a bot could write events in the names of "
+                    "people who merely approved the change): the author here is " + commit.author_email + "."
+                    if approved_not_excused else ""),
                 _primaries(every)))
     for (key, why), events in unchecked.items():
         names = ", ".join(sorted({event.actor.display() for event in events}))

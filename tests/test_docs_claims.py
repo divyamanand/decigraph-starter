@@ -329,6 +329,30 @@ def squash_trick(repo):
     return observe(repo)
 
 
+def bot_forged_approved_events(repo, monkeypatch):
+    """A bot commit (its own author e-mail) carries events in the names of two people who approved the PR (H63)."""
+    from decigraph import approvals_check
+    from decigraph.approvals_check import PlatformInfo
+    from decigraph.platform_github import ApproverReport
+    config = ("verify_approvals: true\nidentities:\n  asha@example.com: asha-r\n  cara@example.com: cara-d\n")
+    service, _, proposed = start(repo, config=config)
+    service.comment(proposed.id, actor=ASHA, text="forged for asha")
+    service.comment(proposed.id, actor=CARA, text="forged for cara")
+    commit(repo, "agent commit", author="noreply@anthropic.com")
+    monkeypatch.setattr(approvals_check, "fetch_approvers",
+                        lambda *a, **k: ApproverReport(approvers=("asha-r", "cara-d"), head_sha="a" * 40))
+    report = review.review(repo, "main", "HEAD", platform=PlatformInfo("o/r", 7, "tok", "a" * 40))
+    return Observed(report, review.verify_worktree(repo))
+
+
+def merge_group_approvals(repo):
+    """The merge-queue run of a repository that verifies approvals: no pull request, so no approval check (H63)."""
+    service, _, proposed = start(repo, config="verify_approvals: true\nidentities:\n  asha@example.com: asha-r\n")
+    service.comment(proposed.id, actor=ASHA, text="queued")
+    commit(repo, "queued")
+    return Observed(review.review(repo, "main", "HEAD", merge_group=True), review.verify_worktree(repo))
+
+
 def coauthor_trailer(repo):
     """Asha commits an event written for Cara and names Cara in a Co-authored-by trailer (free text)."""
     service, _, proposed = start(repo, config="identities:\n  asha@example.com: asha-r\n  cara@example.com: cara-c\n")
@@ -556,6 +580,8 @@ SCENARIOS = {
     "conflict-link-removal": conflict_link_removal,
     "schema-10-injection": schema_10_injection,
     "squash-trick": squash_trick,
+    "bot-forged-approved-events": bot_forged_approved_events,
+    "merge-group-approvals": merge_group_approvals,
     "coauthor-trailer": coauthor_trailer,
     "signer-mismatch": signer_mismatch,
     "second-agent-id": second_agent_id,

@@ -209,7 +209,8 @@ def verify_worktree(root: str | Path, directory: str = ".decisions") -> verify.V
     result.issues.extend(verify.approval_issues(state.decisions))
     # H23: the quorum cross-check (approvals vs journal, approvers, no self-approval, agent-accept ban).
     result.issues.extend(quorum.check_accepted(
-        state.decisions, state.events, policy, required_at=quorum.required_history(root, directory)).issues)
+        state.decisions, state.events, policy, required_at=quorum.required_history(root, directory),
+        policy_at=quorum.policy_history(root, directory, defaults_before_first=True)).issues)
     result.issues.extend(verify.edge_issues(state.edges, state.edge_hashes, state.hashed_events(), titles))
     result.issues.extend(replay_issues(root, directory, state, policy))
     if config_problem:
@@ -331,15 +332,19 @@ ONBOARDING_HELP = (
 )
 
 
-def _owner_approval(root: Path, base_commit: str, directory: str, platform) -> str | None:
+def _owner_approval(root: Path, base_commit: str, directory: str, platform,
+                    policy: DecisionPolicy | None = None, unresolved: list[str] | None = None) -> str | None:
     """The login of a CODEOWNER of the policy file who currently approves the pull request, or None.
 
-    Fails closed: no platform, no CODEOWNERS entry, a team owner (cannot be expanded) or a platform error all give None.
+    Fails closed: no platform, no CODEOWNERS entry or a platform error give None. A team owner (``@org/team``) is
+    expanded through the GitHub API; when the token cannot read teams, through ``codeowner_teams`` of the BASE
+    policy (never the head's: a pull request cannot add itself to the team). A team that cannot be expanded either
+    way is appended to ``unresolved`` so the finding can say how to fix it.
     """
     if platform is None:
         return None
     from decigraph import approvals_check
-    from decigraph.platform_github import PlatformError, fetch_approvers
+    from decigraph.platform_github import PlatformError, fetch_approvers, fetch_team_members
     owners = approvals_check.codeowners_at(root, base_commit)
     if owners.status != "present":
         return None
@@ -349,7 +354,24 @@ def _owner_approval(root: Path, base_commit: str, directory: str, platform) -> s
                                  api_url=platform.api_url)
     except PlatformError:
         return None
-    return next((login for login in report.approvers if f"@{login}".lower() in listed), None)
+    approvers = [login.lower() for login in report.approvers]
+    direct = next((login for login in approvers if f"@{login}" in listed), None)
+    if direct is not None:
+        return direct
+    for owner, org, team in approvals_check.team_owners(sorted(listed)):
+        try:
+            members = fetch_team_members(org, team, platform.token, platform.api_url)
+        except PlatformError:
+            configured = policy.codeowner_teams.get(owner) if policy is not None else None
+            if configured is None:
+                if unresolved is not None:
+                    unresolved.append(owner)
+                continue
+            members = frozenset(configured)
+        match = next((login for login in approvers if login in members), None)
+        if match is not None:
+            return match
+    return None
 
 
 def _base_has_decisions_dir(root: Path, base_commit: str, directory: str) -> bool:
@@ -416,7 +438,13 @@ def _policy_findings(root: Path, base_commit: str, head: str | None, directory: 
             + ". It was reviewed against the base branch's rules. Weaken them in a separate, "
               "reviewed change that does not also record decisions.", path=path))
     elif onboarding:
-        approver = _owner_approval(root, base_commit, directory, platform)
+        unresolved_teams: list[str] = []
+        approver = _owner_approval(root, base_commit, directory, platform, base_policy, unresolved_teams)
+        team_hint = (" The CODEOWNERS entry for the policy file names the team "
+                     + ", ".join(unresolved_teams) + ", whose members could not be read from GitHub (the token "
+                     "cannot read teams): list them under codeowner_teams in the BASE branch's config.yaml "
+                     "(an earlier, reviewed change) or give the Action a token that can read the organisation's teams."
+                     if unresolved_teams else "")
         if approver is not None:
             findings.append(Finding(
                 "policy_change_approved", "info",
@@ -427,12 +455,12 @@ def _policy_findings(root: Path, base_commit: str, head: str | None, directory: 
                 "policy_weakened", "error",
                 f"This change widens who may decide in {path}: " + "; ".join(weaker)
                 + ". It was reviewed against the base branch's rules and no CODEOWNER approval was verified. "
-                + ONBOARDING_HELP, path=path))
+                + ONBOARDING_HELP + team_hint, path=path))
         else:
             findings.append(Finding(
                 "policy_changed", "warning",
                 f"{path} changed ({', '.join(changed)}): " + "; ".join(onboarding)
-                + ". A CODEOWNER of the policy file should approve it. " + ONBOARDING_HELP, path=path))
+                + ". A CODEOWNER of the policy file should approve it. " + ONBOARDING_HELP + team_hint, path=path))
     elif changed:
         findings.append(Finding(
             "policy_strengthened", "info",
@@ -533,6 +561,8 @@ def _quorum_findings(root: Path, base_commit: str, directory: str, policy: Decis
                       if before.decisions.get(identifier) is None or before.decisions[identifier].status != "accepted")
     result = quorum.check_accepted(after.decisions, after.events, policy,
                                    required_at=quorum.required_history(root, directory, base_commit),
+                                   policy_at=quorum.policy_history(root, directory, base_commit,
+                                                                   defaults_before_first=True),
                                    strict=newly, only=touched)
     return [Finding(issue.code, issue.level, issue.message, issue.decision_ids) for issue in result.issues]
 
@@ -636,11 +666,15 @@ def replay_issues(root: str | Path, directory: str, state: State, current: Decis
     """
     from decigraph import quorum
     history = quorum.policy_history(root, directory)
+    pre_config = quorum.policy_history(root, directory, defaults_before_first=True)
+    early: set[str] = set()        # events older than the first committed config (H60)
     groups: dict[int, tuple[DecisionPolicy, bool, list[JournalEvent]]] = {}
     ordered = sorted((e for e in state.events if e.schema_version != "1.0"), key=lambda e: (e.timestamp, e.event_id))
     for event in ordered:
         found = history(event.timestamp)
         policy = found if found is not None else current
+        if found is None and pre_config(event.timestamp) is not None:
+            early.add(event.event_id)
         groups.setdefault(id(policy), (policy, found is not None, []))[2].append(event)
     empty = State()
     issues: list[verify.Issue] = []
@@ -657,8 +691,18 @@ def replay_issues(root: str | Path, directory: str, state: State, current: Decis
                 continue
             seen.add(key)
             level = "error" if exact or SELF_APPROVAL_REASON in finding.message else "warning"
+            if level == "error" and not exact and ids_early(finding, events, early, state):
+                level = "warning"        # H60: no committed config was in force then, so the defaults (self-approval allowed) were
             issues.append(verify.Issue("policy_violation", level, finding.message, finding.decision_ids))
     return issues
+
+
+def ids_early(finding: Finding, events: list[JournalEvent], early: set[str], state: State) -> bool:
+    """True when a self-approval finding concerns only decisions whose deciding events pre-date every committed config."""
+    wanted = set(finding.decision_ids)
+    mine = [e for e in events if wanted & (set(e.decision_ids) | {c.record_id for c in e.changes})
+            and e.action in ("accept", "approve")]
+    return bool(mine) and all(e.event_id in early for e in mine)
 
 
 _RUNS_REVIEW = re.compile(r"decigraph[\s._-]*review|uses:\s*\S*decigraph", re.IGNORECASE)
@@ -1294,11 +1338,15 @@ def _group_info(findings: list[Finding]) -> list[Finding]:
 
 
 def review(root: str | Path, base: str, head: str | None = None, *, directory: str = ".decisions",
-           platform=None, local: bool = False) -> ReviewReport:
+           platform=None, local: bool = False, merge_group: bool = False) -> ReviewReport:
     """Compare the decision graph at "base" with "head" (the working tree when head is None).
 
     "local" marks a preflight on a developer machine: approval checks that need GitHub cannot run and are
     reported as info (``verification_skipped_local``) instead of failing. CI never sets it.
+
+    "merge_group" marks a GitHub merge-queue run (H63): it has no pull request, so the GitHub approval check cannot
+    run. That is reported as info (``verification_skipped_merge_group``) because every queued pull request had its own
+    ``pull_request`` run, where approvals were verified; hashes, chains, signing, policy and quorum are still checked.
     """
     root = Path(root)
     check_ref(base)
@@ -1390,6 +1438,13 @@ def review(root: str | Path, base: str, head: str | None = None, *, directory: s
             "Local preflight: the base policy sets verify_approvals, so approvals are checked against GitHub "
             "reviews on the pull request. They were not checked here (no --github-repo, --pr and GITHUB_TOKEN). "
             "Everything else was checked; CI still verifies approvals and fails when they are missing."))
+    elif policy.verify_approvals and platform is None and merge_group:
+        report.findings.append(Finding(
+            "verification_skipped_merge_group", "info",
+            "This is a merge-queue (merge_group) run: it has no pull request, so approvals were not checked against "
+            "GitHub reviews here. Each queued pull request had its own pull_request run, where verify_approvals "
+            "checked them, so keep that run a required check. Hashes, chains, signing, policy and quorum were "
+            "checked on the queue commit."))
     elif policy.verify_approvals and platform is None:
         report.findings.append(Finding(
             "verification_skipped", "error",
@@ -1587,6 +1642,9 @@ def to_markdown(report: ReviewReport, *, fail_on: str = "conflicts", max_files: 
     if any(finding.code == "verification_skipped_local" for finding in report.findings):
         lines += ["**Not checked here:** approvals against GitHub reviews (`verify_approvals` is on, and a local run has "
                   "no pull request or token). CI checks them and fails the pull request when they are missing.", ""]
+    if any(finding.code == "verification_skipped_merge_group" for finding in report.findings):
+        lines += ["**Not checked here:** approvals against GitHub reviews (`verify_approvals` is on, and a merge-queue run "
+                  "has no pull request). Each queued pull request's own `pull_request` run checked them.", ""]
     body_start = len(lines)
 
     existing = [finding for finding in report.findings

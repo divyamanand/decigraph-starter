@@ -85,6 +85,8 @@ runs:
         platform=()
         if [ "$EVENT_NAME" = "pull_request" ]; then
           platform=(--github-repo "$REPOSITORY" --pr "$PR_NUMBER" --github-head-sha "$PR_HEAD_SHA")
+        elif [ "$EVENT_NAME" = "merge_group" ]; then
+          platform=(--merge-group)
         fi
         status=0
         python -m decigraph review --base "origin/$base" --head HEAD --format github --fail-on "$FAIL_ON" \

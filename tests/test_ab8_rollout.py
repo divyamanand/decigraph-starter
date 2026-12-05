@@ -42,16 +42,16 @@ def test_strict_fails_and_lists_every_missing_item(git_repo, monkeypatch, capsys
     code, out = run(capsys, "--strict")
     assert code == 1
     for needle in ("verify_approvals is off", "require_signed_commits is off", "CODEOWNERS does not cover .decisions/",
-                   "merge driver is not installed"):
+                   "merge driver is not installed", "approvers is not set"):
         assert needle in out, out
-    assert "4 item(s) missing" in out
+    assert "5 item(s) missing" in out
 
 
 def test_strict_json_carries_the_failures(git_repo, monkeypatch, capsys):
     set_up(git_repo, monkeypatch, codeowners=False, driver=False)
     code, out = run(capsys, "--strict", "--json")
     data = json.loads(out)
-    assert code == 1 and len(data["strict_failures"]) == 4 and data["strict"] is True
+    assert code == 1 and len(data["strict_failures"]) == 5 and data["strict"] is True
 
 
 @pytest.mark.parametrize("missing,config,codeowners,driver", [

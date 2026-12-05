@@ -19,6 +19,69 @@ CODEOWNERS_ADVICE = (
 )
 
 
+def _team_warnings(owners: codeowners.CodeOwners, policy) -> list[str]:
+    """H63: a team owner can only approve a policy change or a decision when its members are known."""
+    if owners.status != "present":
+        return []
+    teams = sorted({owner.lower() for path in (codeowners.DECISIONS_DIR, ".decisions/config.yaml")
+                    for owner in owners.owners_for(path) if owner.startswith("@") and "/" in owner})
+    missing = [team for team in teams if team not in policy.codeowner_teams]
+    if not missing:
+        return []
+    return [f"CODEOWNERS names the team {', '.join(missing)} for .decisions/. DeciGraph can only expand a team when "
+            "the review has a token that may read the organisation's teams (the default Actions token cannot); without "
+            "that, no team member can approve a policy change (policy_change_approved never fires) or count as a "
+            "decision approver. Give the Action such a token, or list the members under codeowner_teams in "
+            ".decisions/config.yaml (for example '@org/team': [github-login, ...])."]
+
+
+def _merge_group_warnings(root: Path, policy) -> list[str]:
+    """H63: with verify_approvals, a merge_group run cannot check approvals (it has no pull request)."""
+    if policy is None or not policy.verify_approvals:
+        return []
+    folder = root / ".github" / "workflows"
+    warnings = []
+    for path in sorted(folder.glob("*.y*ml")) if folder.is_dir() else []:
+        try:
+            text = path.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        lowered = text.lower()
+        if "decigraph" not in lowered or "merge_group" not in lowered:
+            continue
+        name = f".github/workflows/{path.name}"
+        if "pull_request" not in lowered:
+            warnings.append(
+                f"{name}: the DeciGraph check runs on merge_group only, and verify_approvals is on: a queue run has no "
+                "pull request, so approvals are never verified against GitHub reviews. Add a pull_request trigger and "
+                "make that run the required check (docs/ci-signing.md).")
+        else:
+            warnings.append(
+                f"{name}: runs on merge_group with verify_approvals on. The queue run skips the GitHub approval check "
+                "(info verification_skipped_merge_group): approvals are not re-verified there, only in each "
+                "pull_request run, so that run must stay a required check (docs/ci-signing.md).")
+    return warnings
+
+
+def _agent_author_warnings(root: Path, policy) -> list[str]:
+    """H63: commits by an agent's own e-mail (noreply@anthropic.com, x[bot]@...) that no alias or trusted entry maps."""
+    from decigraph import authorship
+    try:
+        log = gitio.run(root, "log", "-n", "300", "--format=%aE")
+    except gitio.GitError:
+        return []
+    found = sorted({line.strip().lower() for line in log.splitlines() if line.strip()
+                    and authorship.looks_like_agent(line)
+                    and not policy.is_alias_mapped(line) and not policy.is_trusted_committer(line)})
+    if not found:
+        return []
+    return [f"Recent commits are authored by {', '.join(found)}, which looks like an agent, bot or noreply address that "
+            "author_aliases and trusted_committers do not list. Review reports every decision event in such a commit as "
+            "actor_commit_mismatch. Onboard it in a policy-only pull request a CODEOWNER approves: map it to the person "
+            "it acts for (author_aliases: {<address>: <person e-mail>}), or list a bot under trusted_committers with "
+            "require_signed_commits (docs/ci-signing.md)."]
+
+
 def _editable() -> bool:
     try:
         text = metadata.distribution("decigraph-core").read_text("direct_url.json")
@@ -178,6 +241,9 @@ def inspect(root: Path, verify_approvals: bool, policy=None, decisions=None) -> 
         signing, signing_warnings = _signing(Path(root), policy)
         warnings += signing_warnings
         warnings += policy.config_warnings() + reachability.policy_problems(policy)
+        warnings += _team_warnings(owners, policy)
+        warnings += _merge_group_warnings(Path(root), policy)
+        warnings += _agent_author_warnings(Path(root), policy)
         warnings += [text for _, text in reachability.decision_problems(policy, list(decisions or []))]
     from decigraph import merge_driver
     driver = merge_driver.installed(Path(root))
@@ -194,6 +260,7 @@ def inspect(root: Path, verify_approvals: bool, policy=None, decisions=None) -> 
         "codeowners": "present" if covered else "absent",
         "codeowners_source": owners.source,
         "verify_approvals": verify_approvals,
+        "approvers_set": None if policy is None else bool(policy.approvers),
         "recommended_fail_on": "tamper",
         "shallow_clone": shallow,
         "signing": signing,
@@ -218,6 +285,10 @@ def strict_failures(data: dict) -> list[str]:
     if data.get("codeowners") != "present":
         missing.append("CODEOWNERS does not cover .decisions/: add '/.decisions/ @your-org/decision-owners' to "
                        ".github/CODEOWNERS and require Code Owner review in branch protection")
+    if data.get("approvers_set") is False:
+        missing.append("approvers is not set: any e-mail address counts as a person who may approve or accept "
+                       "(list the people in approvers: [...] in .decisions/config.yaml; "
+                       "decisions accepted before that change keep standing)")
     if data.get("merge_driver") != "installed":
         missing.append("the Git merge driver is not installed in this clone: run `decigraph doctor --fix`")
     return missing

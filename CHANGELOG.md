@@ -8,6 +8,22 @@ change is defined in [docs/semver-policy.md](docs/semver-policy.md).
 
 ## [Unreleased]
 
+### Changed (H60, H63; AC4, AC7)
+- Tightening `allow_self_approval` or `approvers` no longer invalidates decisions accepted earlier: `validate`, `verify` and
+  `review` judge an old accept by the committed policy in force when it was recorded (counted as `grandfathered`), like
+  `required_approvals`. An event older than every committed config is judged by the defaults (a self-approval there is a
+  warning). Decisions accepted by the change under review use the base policy.
+- `doctor --strict` lists empty `approvers` as missing; the rollout checklist and the `init` template say why.
+- New setting `codeowner_teams` (`'@org/team'` -> GitHub logins, read from the base branch): a team CODEOWNERS entry can now
+  approve policy onboarding (`policy_change_approved`) and count for decision approvals when the token cannot read teams;
+  otherwise the error names the team. `doctor` warns when a team owner is unresolved.
+- Merge queue: a `merge_group` run (Action, `review --merge-group`, or `GITHUB_EVENT_NAME=merge_group` in CI) reports
+  `verification_skipped_merge_group` (info) instead of the `verification_skipped` error; `doctor` warns when the queue is the
+  only run or does not re-verify approvals. README, checklist and ci-signing.md agree.
+- A person's GitHub approval now excuses an event they did not author only when the commit's author is listed under
+  `author_aliases` or `trusted_committers`: a bot committing as `noreply@anthropic.com` is `actor_commit_mismatch` even when the
+  named people approved the pull request. The error (and `doctor`) give the onboarding steps for agent author addresses.
+
 ### Changed (H54, AB7)
 - CI detection: `decigraph review` counts as CI when any of `CI`, `GITHUB_ACTIONS`, `GITLAB_CI`, `BUILDKITE`, `CIRCLECI`,
   `JENKINS_URL`, `TF_BUILD` is set; without pull-request information `verification_skipped` is then an error on any CI

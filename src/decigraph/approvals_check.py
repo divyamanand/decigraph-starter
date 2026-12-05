@@ -207,11 +207,15 @@ def verify_change(root: str | Path, base_commit: str, policy: DecisionPolicy, ne
             try:
                 members[owner] = fetch_team_members(org, team, platform.token, platform.api_url)
             except PlatformError as error:
+                if owner in policy.codeowner_teams:        # H63: the base config lists the members explicitly
+                    members[owner] = frozenset(policy.codeowner_teams[owner])
+                    continue
                 unresolved.append(Finding(
                     "team_unresolved", "error",
                     f"CODEOWNERS lists the team {owner} for {directory}/, but its members could not be read: {error}. "
                     "Approvals by team members cannot be verified (fails closed). Use a token that may read the "
-                    "organisation's teams, or list people in CODEOWNERS."))
+                    "organisation's teams, list the team's members under codeowner_teams in the base config.yaml, "
+                    "or list people in CODEOWNERS."))
     touched = {claim.decision_id for claim in claims}
     prior = {identifier: len(before.decisions[identifier].approvals)
              for identifier in touched if identifier in before.decisions}

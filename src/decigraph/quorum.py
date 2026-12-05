@@ -126,9 +126,13 @@ def required_history(root: str | Path, directory: str = ".decisions", ref: str =
     return required_at
 
 
-def policy_history(root: str | Path, directory: str = ".decisions", ref: str = "HEAD") -> Callable[[datetime], DecisionPolicy | None]:
+def policy_history(root: str | Path, directory: str = ".decisions", ref: str = "HEAD", *,
+                   defaults_before_first: bool = False) -> Callable[[datetime], DecisionPolicy | None]:
     """A function: moment -> the committed ``config.yaml`` policy in force then, or None when no committed version is
-    that old (or there is no usable history). Used to judge an old approval by the rules of its day (H53)."""
+    that old (or there is no usable history). Used to judge an old approval by the rules of its day (H53).
+
+    ``defaults_before_first`` (H60): when committed versions exist but none is old enough, answer the built-in
+    defaults (no committed rules were in force then) instead of None. Still None without any usable history."""
     versions: list[tuple[datetime, DecisionPolicy]] = []
     try:
         top = gitio.run(root, "rev-parse", "--show-prefix").strip()
@@ -149,16 +153,21 @@ def policy_history(root: str | Path, directory: str = ".decisions", ref: str = "
     def policy_at(moment: datetime) -> DecisionPolicy | None:
         moment = moment if moment.tzinfo else moment.replace(tzinfo=timezone.utc)
         known = [found for when, found in versions if when <= moment]
-        return known[-1] if known else None
+        if known:
+            return known[-1]
+        return DecisionPolicy() if (versions and defaults_before_first) else None
     return policy_at
 
 
 def check_accepted(decisions: dict[str, Decision], events: list[JournalEvent],
                    policy: DecisionPolicy, *, required_at: Callable[[datetime], int] | None = None,
                    strict: frozenset[str] | set[str] = frozenset(),
-                   only: set[str] | None = None) -> QuorumResult:
+                   only: set[str] | None = None,
+                   policy_at: Callable[[datetime], DecisionPolicy | None] | None = None) -> QuorumResult:
     """``only`` limits the check to those decision ids (review: the decisions this change touches).
-    ``strict`` ids are never grandfathered (decisions this change accepts)."""
+    ``strict`` ids are never grandfathered (decisions this change accepts).
+    ``policy_at`` (H60) gives the committed policy in force at a moment: an approval that counted under the rules in
+    force when the decision was accepted keeps counting after allow_self_approval / approvers are tightened."""
     result = QuorumResult()
     by_decision: dict[str, list[JournalEvent]] = {}
     for event in sorted(events, key=lambda e: (e.timestamp, e.event_id)):
@@ -232,6 +241,10 @@ def check_accepted(decisions: dict[str, Decision], events: list[JournalEvent],
             recorded = {signoff.by.lower() for signoff in decision.approvals}
             counted = {label for label in recorded & journalled_humans if _may_count(label, actors, decision, policy)}
             required = policy.required_approvals
+            accepted_then = None
+            if policy_at is not None and decision_id not in strict:
+                accepted_then = max((event.timestamp for event in history
+                                     if _status_after(event, decision_id)[1] == "accepted"), default=None)
             if required_at is not None and decision_id not in strict:
                 accepted_at = max((event.timestamp for event in history
                                    if _status_after(event, decision_id)[1] == "accepted"), default=None)
@@ -239,6 +252,14 @@ def check_accepted(decisions: dict[str, Decision], events: list[JournalEvent],
                 if 0 < then < required:
                     required = then
                     result.grandfathered += 1
+            if len(counted) < required and accepted_then is not None:
+                then_policy = policy_at(accepted_then)
+                if then_policy is not None:
+                    earlier = {label for label in recorded & journalled_humans
+                               if _may_count(label, actors, decision, then_policy)}
+                    if len(counted | earlier) >= required:
+                        counted |= earlier
+                        result.grandfathered += 1
             if len(counted) < required:
                 fail("accepted_without_quorum",
                      f"is accepted with {len(counted)} verified human approval{'s' * (len(counted) != 1)} "

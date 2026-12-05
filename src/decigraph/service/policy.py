@@ -161,6 +161,36 @@ class DecisionPolicy(StrictModel):
     # that person. With require_signed_commits the signer of a commit must be one of its author's keys
     # (signer_mismatch); a good signature by a person's key also vouches for that person's events in anyone's commit.
     signing_keys: dict[StrictStr, list[StrictStr]] = Field(default_factory=dict)
+    # codeowner_teams (H63): CODEOWNERS team entry ('@org/team') -> the GitHub logins of its members. Used when the
+    # team's members cannot be read from GitHub (the default Actions token may not), so a team owner of the policy
+    # file can still approve onboarding (policy_change_approved) and a team owner of .decisions/ can still count.
+    # Read from the BASE branch; adding a member in a pull request needs a CODEOWNER approval like any widening.
+    codeowner_teams: dict[StrictStr, list[StrictStr]] = Field(default_factory=dict)
+
+    @field_validator("codeowner_teams", mode="before")
+    @classmethod
+    def _normalise_teams(cls, value):
+        message = "codeowner_teams must map '@org/team' to a list of GitHub logins"
+        if not isinstance(value, dict):
+            raise ValueError(message)
+        result: dict[str, list[str]] = {}
+        for team, members in value.items():
+            if isinstance(members, str):
+                members = [members]
+            if not isinstance(team, str) or not isinstance(members, list) or not all(isinstance(m, str) for m in members):
+                raise ValueError(message)
+            key = team.strip().lower()
+            if not re.match(r"^@[\w.-]+/[\w.-]+$", key):
+                raise ValueError(f"codeowner_teams: {team!r} must look like '@org/team'")
+            logins = []
+            for member in members:
+                login = member.strip().lstrip("@")
+                if not _GITHUB_LOGIN.match(login):
+                    raise ValueError(f"codeowner_teams: {member!r} is not a valid GitHub login")
+                if login.lower() not in logins:
+                    logins.append(login.lower())
+            result[key] = logins
+        return result
 
     @field_validator("signing_keys", mode="before")
     @classmethod
@@ -392,6 +422,10 @@ class DecisionPolicy(StrictModel):
             added_keys = sorted(set(keys) - set(self.signing_keys.get(person, ())))
             if added_keys:
                 found.append(f"signing_keys for {person} widened by " + ", ".join(added_keys))
+        for team, members in new.codeowner_teams.items():
+            added_members = sorted(set(members) - set(self.codeowner_teams.get(team, ())))
+            if added_members:
+                found.append(f"codeowner_teams for {team} widened by " + ", ".join(added_members))
         added_trusted = sorted(set(new.trusted_committers) - set(self.trusted_committers))
         if added_trusted:
             found.append("trusted_committers widened by " + ", ".join(added_trusted))

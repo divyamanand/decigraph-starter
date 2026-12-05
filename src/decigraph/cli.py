@@ -42,7 +42,8 @@ required_approvals: {required_approvals}
 # is a policy_invalid error). Remove the "# " to switch one on; the values shown are the defaults unless noted.
 
 # Who may approve, reject, deprecate, confirm and supersede (their commit e-mail addresses).
-# Not set: everyone may.
+# Not set: everyone may, so any e-mail address (one nobody has seen) counts as a person. Set this before you rely
+# on the gate: `decigraph doctor --strict` lists it as missing. Decisions accepted before you set it keep standing.
 # approvers: [asha@example.com, ben@example.com]
 
 # May people approve their own proposals? (default: true; set false so a second person must approve)
@@ -762,7 +763,9 @@ def cmd_validate(args: argparse.Namespace) -> None:
         {identifier: item.title for identifier, item in state.decisions.items()}, state.unreadable, sorted(state.stray),
         service.policy().clock_skew)
     quorum = quorum_module.check_accepted(state.decisions, state.events, service.policy(),
-                                          required_at=quorum_module.required_history(service.repository_root, DIRECTORY))
+                                          required_at=quorum_module.required_history(service.repository_root, DIRECTORY),
+                                          policy_at=quorum_module.policy_history(
+                                              service.repository_root, DIRECTORY, defaults_before_first=True))
     integrity.issues.extend(quorum.issues)
     integrity.issues.extend(verify_module.edge_issues(
         state.edges, state.edge_hashes, state.hashed_events(),
@@ -947,7 +950,10 @@ def cmd_review(args: argparse.Namespace) -> None:
     # not CI. In CI (GITHUB_ACTIONS) or with --github-repo, a review that cannot verify approvals stays an error.
     in_ci = running_in_ci()
     local = platform is None and not in_ci          # --local states it; it is also the default off CI (never in CI)
-    report = review_module.review(root, args.base, args.head, platform=platform, local=local)
+    merge_group = bool(getattr(args, "merge_group", False)) or (
+        in_ci and os.environ.get("GITHUB_EVENT_NAME", "") == "merge_group")
+    report = review_module.review(root, args.base, args.head, platform=platform, local=local,
+                                  merge_group=merge_group and platform is None)
     markdown = review_module.to_markdown(report, fail_on=args.fail_on, show_existing=args.show_existing,
                                          show_all=bool(getattr(args, "show_all", False)))
     if args.markdown_out:
@@ -1264,6 +1270,10 @@ def build_parser() -> argparse.ArgumentParser:
                              help="local preflight: approvals that need GitHub are reported as info, not failures "
                                   "(implied when no --github-repo is given and none of CI, GITHUB_ACTIONS, GITLAB_CI, BUILDKITE, "
                                   "CIRCLECI, JENKINS_URL, TF_BUILD is set; in CI it is ignored: CI never downgrades the skip)")
+            sub.add_argument("--merge-group", action="store_true",
+                             help="this is a GitHub merge-queue run (no pull request): the GitHub approval check is "
+                                  "skipped with an info (verification_skipped_merge_group) instead of an error; implied "
+                                  "when GITHUB_EVENT_NAME is merge_group in CI")
             sub.add_argument("--show-all", action="store_true",
                              help="list every row in the Markdown report (default: at most 50 per table, then a count)")
             sub.add_argument("--github-repo", metavar="OWNER/NAME",

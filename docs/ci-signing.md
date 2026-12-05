@@ -63,12 +63,16 @@ The `signer_mismatch` message in the pull request comment names the signer it sa
   `author_aliases`/`signing_keys` and make one commit per person, or have an owner approve a `trusted_committers` bot
   that does the squash and set `require_signed_commits` so the bot's e-mail alone is not enough. Review checks the
   commits of the pull request (before the merge), so the squash commit itself is only checked by a `merge_group` run.
+- **Agent and noreply authors.** An agent that commits as `noreply@anthropic.com` (or any address no `author_aliases`/`trusted_committers` entry lists) has every event it carries judged `actor_commit_mismatch`, and a named person's `verify_approvals` approval does not excuse it. Map the address to the person it acts for, in a policy-only pull request a CODEOWNER approves: `author_aliases: {"noreply@anthropic.com": "you@example.com"}`; or list a bot under `trusted_committers` with `require_signed_commits`. `decigraph doctor` warns about such authors in recent history.
 - **Noreply authors.** GitHub's "keep my e-mail private" authors commits as `<id>+<login>@users.noreply.github.com`.
   Map it in `.decisions/config.yaml` on the base branch: `author_aliases: {"12345+ben@users.noreply.github.com":
   "ben@example.com"}`. Without that, every event by Ben is `actor_commit_mismatch`.
 - **Merge queue (`merge_group`).** A `merge_group` run has no pull request number, so with `verify_approvals: true`
-  the review cannot ask GitHub for approvals and reports `verification_skipped` (error). Keep the `pull_request` run as
-  the check that branch protection requires, and make the queue run check only what needs no pull request:
+  the review cannot ask GitHub for approvals. The Action runs it with `--merge-group` (the CLI also reads
+  `GITHUB_EVENT_NAME=merge_group` in CI): it reports `verification_skipped_merge_group` (info, not an error) and still
+  checks hashes, chains, signing, policy and quorum on the queue commit. Approvals were verified by each queued pull
+  request's own `pull_request` run, so keep that run the check that branch protection requires; if the queue is the
+  only run, approvals are never verified (`doctor` warns). Alternatively run only `decigraph verify` in the queue:
 
 ```yaml
 on: [pull_request, merge_group]
