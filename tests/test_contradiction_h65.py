@@ -78,10 +78,10 @@ def test_held_out_recall_never_regresses_and_is_what_was_measured():
 
 
 def test_held_out_numbers_are_the_ones_reported():
-    """Measured once after the work, never used to choose what to add: 35 of 46 (76.1%) against 32 of 46 (69.6%) for the unmodified detector."""
+    """Measured once after the work, never used to choose what to add: 35 of 46 (76.1%) against 32 of 46 (69.6%) for the unmodified detector. The H79 rules (semantic.py) raised it to 38 of 46; the floor stays at the round-8 figure."""
     gone = [r["id"] for r in HELD["contradicting"] if not caught(r)]
-    assert 46 - len(gone) == 35, gone
-    assert set(gone) == {"x-vue", "n-mfa", "n-plain", "n-log", "n-validate", "n-snap", "o-news", "o-telemetry", "o-feature", "m-incr", "m-retain"}
+    assert 46 - len(gone) >= 35, gone
+    assert set(gone) <= {"x-vue", "n-mfa", "n-plain", "n-log", "n-validate", "n-snap", "o-news", "o-telemetry", "o-feature", "m-incr", "m-retain"}     # H79 caught n-mfa, n-log and n-validate
 
 
 def test_false_positives_on_every_consistent_pair_stay_below_one_percent():

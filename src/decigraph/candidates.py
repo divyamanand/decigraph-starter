@@ -107,7 +107,7 @@ from dataclasses import dataclass
 from functools import lru_cache
 from typing import Callable, Iterable
 
-from decigraph import contradiction, overlap
+from decigraph import contradiction, overlap, semantic
 from decigraph.schema import Decision
 
 CONFLICT_CODE = "candidate_conflict"
@@ -249,6 +249,9 @@ class _TopicIndex:
     """Accepted decisions by strong title word, so a new decision finds topic neighbours without scanning them all."""
 
     def __init__(self, accepted: list[Decision]) -> None:
+        self._accepted = accepted
+        self._text: "dict[str, list[Decision]] | None" = None
+        self._families: dict[str, list[Decision]] = {}
         self.words: dict[str, list[Decision]] = {}
         self.strong: dict[str, frozenset[str]] = {}
         self.skeleton: dict[frozenset[str], list[Decision]] = {}
@@ -261,11 +264,43 @@ class _TopicIndex:
             if len(shape) >= 2:
                 self.skeleton.setdefault(shape, []).append(item)
 
+    def _channels(self) -> "tuple[dict[str, list[Decision]], dict[str, list[Decision]]]":
+        """H79: accepted decisions by topic word of title AND summary (synonyms folded) and by safeguard named in the title;
+        built on first use, so a review without a path-less decision pays nothing."""
+        if self._text is None:
+            self._text, self._families = {}, {}
+            for item in self._accepted:
+                for word in semantic.topic_keys(item.title, item.summary or ""):
+                    self._text.setdefault(word, []).append(item)
+                for family in semantic.title_families(item.title):
+                    self._families.setdefault(family, []).append(item)
+        return self._text, self._families
+
     def neighbours(self, new: Decision, skip: set[str], min_shared: int = CROSS_PATH_MIN_SHARED,
                    limit: int = CROSS_PATH_MAX_PER_DECISION * 3) -> list[tuple[Decision, list[str], int]]:
         mine = _strong_title_words(new.title)
         counts: dict[str, int] = {}
         found: dict[str, Decision] = {}
+        text_words, family_postings = self._channels()
+        extra: dict[str, int] = {}
+        for family in semantic.title_families(new.title):       # H79: "Recovery mode may skip signature checks" / "OTA images must be signed"
+            for item in family_postings.get(family, ())[:_CROSS_PATH_MAX_POSTINGS]:
+                if item.id != new.id and item.id not in skip:
+                    extra[item.id] = CROSS_PATH_MIN_SHARED
+                    found[item.id] = item
+        if overlap.scope_less(new):                              # H79: a tag-only proposal is compared by the words of its text
+            shared_text: dict[str, int] = {}
+            for word in semantic.topic_keys(new.title, new.summary or ""):
+                postings = text_words.get(word, ())
+                if len(postings) > _CROSS_PATH_MAX_POSTINGS:
+                    continue
+                for item in postings:
+                    if item.id != new.id and item.id not in skip:
+                        shared_text[item.id] = shared_text.get(item.id, 0) + 1
+                        found[item.id] = item
+            for identifier, count in shared_text.items():
+                if count >= semantic.TEXT_NEIGHBOUR_SHARED:
+                    extra[identifier] = max(extra.get(identifier, 0), CROSS_PATH_MIN_SHARED)
         for word in mine:
             postings = self.words.get(word, ())
             if len(postings) > _CROSS_PATH_MAX_POSTINGS:
@@ -282,9 +317,14 @@ class _TopicIndex:
                 if item.id != new.id and item.id not in skip:
                     counts[item.id] = max(counts.get(item.id, 0), CROSS_PATH_MIN_SHARED)
                     found[item.id] = item
+        for identifier, count in extra.items():
+            counts[identifier] = max(counts.get(identifier, 0), count)
         ranked = sorted((identifier for identifier, count in counts.items() if count >= min_shared),
                         key=lambda identifier: (-counts[identifier], identifier))
-        return [(found[i], sorted(mine & self.strong[i]), counts[i]) for i in ranked[:limit]]
+        topic_new = semantic.topic_keys(new.title, new.summary or "")
+        return [(found[i], sorted(mine & self.strong[i]) or sorted(topic_new & semantic.topic_keys(found[i].title, found[i].summary or ""))[:3]
+                 or sorted(semantic.title_families(new.title) & semantic.title_families(found[i].title)), counts[i])
+                for i in ranked[:limit]]
 
 
 def _pair_reasons(new: Decision, other: Decision, text: str, duplicate: str | None, nested: bool = False) -> list[str]:

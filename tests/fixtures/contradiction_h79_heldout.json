@@ -1,0 +1,1643 @@
+{
+ "about": "Held-out set for the recall work on spelled-out numbers, unit-less changes, absolute wording, semantic reversals and scope-less proposals (round-10 finding H79). Written BEFORE any lexicon or rule change of this work, in new wording on subjects that none of the round-10 reproductions (the tuning set) use. Never tuned on. The measurement of the unmodified detector is in tests/test_contradiction_h79.py.",
+ "contradicting": [
+  {
+   "id": "sp1",
+   "class": "spelled",
+   "accepted": {
+    "title": "Web sessions expire after 30 minutes",
+    "summary": "Idle web sessions are closed after 30 minutes.",
+    "paths": [
+     "src/auth"
+    ]
+   },
+   "new": {
+    "title": "Sessions expire after forty-five minutes",
+    "summary": "An idle session ends after forty-five minutes.",
+    "paths": [
+     "src/auth"
+    ],
+    "tags": []
+   }
+  },
+  {
+   "id": "sp2",
+   "class": "spelled",
+   "accepted": {
+    "title": "Backups are kept for 14 days",
+    "summary": "Nightly backups are deleted after 14 days.",
+    "paths": [
+     "ops/backup"
+    ]
+   },
+   "new": {
+    "title": "Keep backups for three weeks",
+    "summary": "Nightly backups are deleted after three weeks.",
+    "paths": [
+     "ops/backup"
+    ],
+    "tags": []
+   }
+  },
+  {
+   "id": "sp3",
+   "class": "spelled",
+   "accepted": {
+    "title": "Minimum password length is 12 characters",
+    "summary": "Shorter passwords are rejected at signup.",
+    "paths": [
+     "src/accounts"
+    ]
+   },
+   "new": {
+    "title": "Passwords need at least eight characters",
+    "summary": "Signup accepts passwords of eight characters or more.",
+    "paths": [
+     "src/accounts"
+    ],
+    "tags": []
+   }
+  },
+  {
+   "id": "sp4",
+   "class": "spelled",
+   "accepted": {
+    "title": "Invoices are due within 30 days",
+    "summary": "Payment terms are 30 days from the invoice date.",
+    "paths": [
+     "src/billing"
+    ]
+   },
+   "new": {
+    "title": "Invoices fall due after sixty days",
+    "summary": "Payment terms are sixty days from the invoice date.",
+    "paths": [
+     "src/billing"
+    ],
+    "tags": []
+   }
+  },
+  {
+   "id": "sp5",
+   "class": "spelled",
+   "accepted": {
+    "title": "Rate limit is 100 requests per minute",
+    "summary": "Each client may make 100 requests per minute.",
+    "paths": [
+     "src/gateway"
+    ]
+   },
+   "new": {
+    "title": "Limit clients to two hundred requests per minute",
+    "summary": "Each client may make two hundred requests per minute.",
+    "paths": [
+     "src/gateway"
+    ],
+    "tags": []
+   }
+  },
+  {
+   "id": "sp6",
+   "class": "spelled",
+   "accepted": {
+    "title": "Listing pages hold 50 items",
+    "summary": "Search results are paged 50 at a time.",
+    "paths": [
+     "src/search"
+    ]
+   },
+   "new": {
+    "title": "Listing pages hold twenty items",
+    "summary": "Search results are paged twenty at a time.",
+    "paths": [
+     "src/search"
+    ],
+    "tags": []
+   }
+  },
+  {
+   "id": "sp7",
+   "class": "spelled",
+   "accepted": {
+    "title": "Builds are killed after 10 minutes",
+    "summary": "A CI build that runs longer than 10 minutes is cancelled.",
+    "paths": [
+     "ci"
+    ]
+   },
+   "new": {
+    "title": "Cancel any build running past twenty minutes",
+    "summary": "A CI build that runs longer than twenty minutes is cancelled.",
+    "paths": [
+     "ci"
+    ],
+    "tags": []
+   }
+  },
+  {
+   "id": "sp8",
+   "class": "spelled",
+   "accepted": {
+    "title": "Patients are reminded 48 hours before an appointment",
+    "summary": "The reminder SMS goes out 48 hours ahead.",
+    "paths": [
+     "src/clinic"
+    ]
+   },
+   "new": {
+    "title": "Send the reminder one day before the appointment",
+    "summary": "The reminder SMS goes out one day ahead.",
+    "paths": [
+     "src/clinic"
+    ],
+    "tags": []
+   }
+  },
+  {
+   "id": "bn1",
+   "class": "bare-number",
+   "accepted": {
+    "title": "Free shipping threshold is 75",
+    "summary": "Orders of 75 EUR or more ship for free.",
+    "paths": [
+     "src/checkout"
+    ]
+   },
+   "new": {
+    "title": "Free shipping begins at 100",
+    "summary": "Shipping is free once the basket reaches 100 EUR.",
+    "paths": [
+     "src/checkout"
+    ],
+    "tags": []
+   }
+  },
+  {
+   "id": "bn2",
+   "class": "bare-number",
+   "accepted": {
+    "title": "Failed jobs are retried up to 3 times",
+    "summary": "The scheduler retries a failing job at most 3 times.",
+    "paths": [
+     "src/jobs"
+    ]
+   },
+   "new": {
+    "title": "Jobs are retried up to 6 times",
+    "summary": "The scheduler gives a failing job six retries.",
+    "paths": [
+     "src/jobs"
+    ],
+    "tags": []
+   }
+  },
+  {
+   "id": "bn3",
+   "class": "bare-number",
+   "accepted": {
+    "title": "Squads are capped at 8 people",
+    "summary": "A squad may not exceed 8 members.",
+    "paths": [
+     "org/teams"
+    ]
+   },
+   "new": {
+    "title": "Squads may have up to 12 members",
+    "summary": "Teams of up to 12 people are allowed.",
+    "paths": [
+     "org/teams"
+    ],
+    "tags": []
+   }
+  },
+  {
+   "id": "bn4",
+   "class": "bare-number",
+   "accepted": {
+    "title": "Manual fraud review starts at a score of 70",
+    "summary": "Transactions scoring 70 or above go to a reviewer.",
+    "paths": [
+     "src/fraud"
+    ]
+   },
+   "new": {
+    "title": "Reviewers see transactions when the score exceeds 85",
+    "summary": "Anything scoring above 85 is queued for manual review.",
+    "paths": [
+     "src/fraud"
+    ],
+    "tags": []
+   }
+  },
+  {
+   "id": "bn5",
+   "class": "bare-number",
+   "accepted": {
+    "title": "The pool holds 20 connections",
+    "summary": "The database pool is sized at 20.",
+    "paths": [
+     "src/db"
+    ]
+   },
+   "new": {
+    "title": "Raise the pool to 50",
+    "summary": "The database pool is sized at 50.",
+    "paths": [
+     "src/db"
+    ],
+    "tags": []
+   }
+  },
+  {
+   "id": "bn6",
+   "class": "bare-number",
+   "accepted": {
+    "title": "Quorum is 3 nodes",
+    "summary": "A write commits once 3 nodes acknowledge it.",
+    "paths": [
+     "src/cluster"
+    ]
+   },
+   "new": {
+    "title": "Cluster needs 5 nodes to commit",
+    "summary": "A write commits once 5 nodes acknowledge it.",
+    "paths": [
+     "src/cluster"
+    ],
+    "tags": []
+   }
+  },
+  {
+   "id": "bn7",
+   "class": "bare-number",
+   "accepted": {
+    "title": "Tickets escalate after 4 unanswered replies",
+    "summary": "The fourth unanswered reply escalates the ticket.",
+    "paths": [
+     "src/support"
+    ]
+   },
+   "new": {
+    "title": "Tickets escalate when unanswered replies hit 6",
+    "summary": "The sixth unanswered reply escalates the ticket.",
+    "paths": [
+     "src/support"
+    ],
+    "tags": []
+   }
+  },
+  {
+   "id": "bn8",
+   "class": "bare-number",
+   "accepted": {
+    "title": "Carts hold at most 30 items",
+    "summary": "A cart refuses the 31st line item.",
+    "paths": [
+     "src/cart"
+    ]
+   },
+   "new": {
+    "title": "Carts may contain up to 50 items",
+    "summary": "A cart refuses the 51st line item.",
+    "paths": [
+     "src/cart"
+    ],
+    "tags": []
+   }
+  },
+  {
+   "id": "bn9",
+   "class": "bare-number",
+   "accepted": {
+    "title": "Reorder point is 40",
+    "summary": "Replenishment is triggered when stock falls to 40.",
+    "paths": [
+     "src/inventory"
+    ]
+   },
+   "new": {
+    "title": "Trigger replenishment once inventory drops under 25",
+    "summary": "Replenishment fires below 25 units on hand.",
+    "paths": [
+     "src/inventory"
+    ],
+    "tags": []
+   }
+  },
+  {
+   "id": "bn10",
+   "class": "bare-number",
+   "accepted": {
+    "title": "Gold tier starts at 500 points",
+    "summary": "Members reach gold at 500 points.",
+    "paths": [
+     "src/loyalty"
+    ]
+   },
+   "new": {
+    "title": "Gold status requires 800 points",
+    "summary": "Members reach gold at 800 points.",
+    "paths": [
+     "src/loyalty"
+    ],
+    "tags": []
+   }
+  },
+  {
+   "id": "ab1",
+   "class": "absolute",
+   "accepted": {
+    "title": "Delivery is free above 60 EUR",
+    "summary": "Baskets under 60 EUR pay a delivery fee.",
+    "paths": [
+     "src/shipping"
+    ]
+   },
+   "new": {
+    "title": "All deliveries are free, no minimum",
+    "summary": "Every order ships free whatever the basket value.",
+    "paths": [
+     "src/shipping"
+    ],
+    "tags": []
+   }
+  },
+  {
+   "id": "ab2",
+   "class": "absolute",
+   "accepted": {
+    "title": "Rate limit of 100 requests per minute per key",
+    "summary": "Keys above the limit receive HTTP 429.",
+    "paths": [
+     "src/gateway"
+    ]
+   },
+   "new": {
+    "title": "No rate limit for API clients",
+    "summary": "Clients may call as often as they like.",
+    "paths": [
+     "src/gateway"
+    ],
+    "tags": []
+   }
+  },
+  {
+   "id": "ab3",
+   "class": "absolute",
+   "accepted": {
+    "title": "Process jobs in batches of 50",
+    "summary": "The worker pulls 50 jobs per batch.",
+    "paths": [
+     "src/worker"
+    ]
+   },
+   "new": {
+    "title": "Process one job at a time",
+    "summary": "The worker pulls a single job per cycle.",
+    "paths": [
+     "src/worker"
+    ],
+    "tags": []
+   }
+  },
+  {
+   "id": "ab4",
+   "class": "absolute",
+   "accepted": {
+    "title": "Discounts apply only to annual plans",
+    "summary": "Monthly plans never receive a discount.",
+    "paths": [
+     "src/pricing"
+    ]
+   },
+   "new": {
+    "title": "Discounts apply to every plan",
+    "summary": "Both monthly and annual plans are discounted.",
+    "paths": [
+     "src/pricing"
+    ],
+    "tags": []
+   }
+  },
+  {
+   "id": "ab5",
+   "class": "absolute",
+   "accepted": {
+    "title": "Admins export data after manager approval",
+    "summary": "An export needs a manager sign-off.",
+    "paths": [
+     "src/export"
+    ]
+   },
+   "new": {
+    "title": "Anyone can export data without approval",
+    "summary": "Exports run immediately for any user.",
+    "paths": [
+     "src/export"
+    ],
+    "tags": []
+   }
+  },
+  {
+   "id": "ab6",
+   "class": "absolute",
+   "accepted": {
+    "title": "Orders placed before noon ship the same day",
+    "summary": "Late orders go out the next working day.",
+    "paths": [
+     "src/dispatch"
+    ]
+   },
+   "new": {
+    "title": "All orders ship the following working day only",
+    "summary": "Nothing ships on the day it is ordered.",
+    "paths": [
+     "src/dispatch"
+    ],
+    "tags": []
+   }
+  },
+  {
+   "id": "ab7",
+   "class": "absolute",
+   "accepted": {
+    "title": "Refunds are capped at 200 EUR per ticket",
+    "summary": "Agents cannot refund more than 200 EUR on one ticket.",
+    "paths": [
+     "src/refunds"
+    ]
+   },
+   "new": {
+    "title": "Refunds are uncapped",
+    "summary": "Agents may refund any amount.",
+    "paths": [
+     "src/refunds"
+    ],
+    "tags": []
+   }
+  },
+  {
+   "id": "ab8",
+   "class": "absolute",
+   "accepted": {
+    "title": "Guests may upload files up to 5 MB",
+    "summary": "Larger guest uploads are rejected.",
+    "paths": [
+     "src/upload"
+    ]
+   },
+   "new": {
+    "title": "Guests may upload files of any size",
+    "summary": "There is no size check for guest uploads.",
+    "paths": [
+     "src/upload"
+    ],
+    "tags": []
+   }
+  },
+  {
+   "id": "rv1",
+   "class": "reversal",
+   "accepted": {
+    "title": "Webhook payloads are signed with HMAC",
+    "summary": "Receivers verify the signature on every webhook.",
+    "paths": [
+     "src/webhooks"
+    ]
+   },
+   "new": {
+    "title": "Skip signature verification for partner webhooks",
+    "summary": "Partner webhooks are trusted without a signature check.",
+    "paths": [
+     "src/webhooks"
+    ],
+    "tags": []
+   }
+  },
+  {
+   "id": "rv2",
+   "class": "reversal",
+   "accepted": {
+    "title": "Database connections use TLS",
+    "summary": "Clients refuse a database connection that is not encrypted.",
+    "paths": [
+     "src/db"
+    ]
+   },
+   "new": {
+    "title": "Allow plaintext database connections inside the VPC",
+    "summary": "The VPC is trusted so encryption is not needed.",
+    "paths": [
+     "src/db"
+    ],
+    "tags": []
+   }
+  },
+  {
+   "id": "rv3",
+   "class": "reversal",
+   "accepted": {
+    "title": "Deploys require a canary stage",
+    "summary": "Every release goes to 5 percent of traffic first.",
+    "paths": [
+     "deploy"
+    ]
+   },
+   "new": {
+    "title": "Disable the canary stage for hotfixes",
+    "summary": "Hotfixes go straight to all traffic.",
+    "paths": [
+     "deploy"
+    ],
+    "tags": []
+   }
+  },
+  {
+   "id": "rv4",
+   "class": "reversal",
+   "accepted": {
+    "title": "Order creation is idempotent via request id",
+    "summary": "A repeated request id returns the first order.",
+    "paths": [
+     "src/orders"
+    ]
+   },
+   "new": {
+    "title": "Process repeated order requests independently",
+    "summary": "Each order request is handled on its own, with no dedup.",
+    "paths": [
+     "src/orders"
+    ],
+    "tags": []
+   }
+  },
+  {
+   "id": "rv5",
+   "class": "reversal",
+   "accepted": {
+    "title": "Passwords are hashed with bcrypt",
+    "summary": "Stored hashes use bcrypt.",
+    "paths": [
+     "src/accounts"
+    ]
+   },
+   "new": {
+    "title": "Hash passwords with SHA-256",
+    "summary": "Stored hashes use a single SHA-256 round.",
+    "paths": [
+     "src/accounts"
+    ],
+    "tags": []
+   }
+  },
+  {
+   "id": "rv6",
+   "class": "reversal",
+   "accepted": {
+    "title": "Firmware updates use dual-bank flash with rollback",
+    "summary": "A failed update returns to the previous bank.",
+    "paths": [
+     "firmware/update"
+    ]
+   },
+   "new": {
+    "title": "Use a single bank for firmware images",
+    "summary": "Updates overwrite the one firmware bank in place.",
+    "paths": [
+     "firmware/update"
+    ],
+    "tags": []
+   }
+  },
+  {
+   "id": "rv7",
+   "class": "reversal",
+   "accepted": {
+    "title": "A watchdog restarts hung workers",
+    "summary": "The supervisor kills any worker that stops responding.",
+    "paths": [
+     "src/supervisor"
+    ]
+   },
+   "new": {
+    "title": "Pause the watchdog during migrations",
+    "summary": "The watchdog is switched off while migrations run.",
+    "paths": [
+     "src/supervisor"
+    ],
+    "tags": []
+   }
+  },
+  {
+   "id": "rv8",
+   "class": "reversal",
+   "accepted": {
+    "title": "Devices sleep between uploads",
+    "summary": "The radio and CPU sleep between scheduled uploads.",
+    "paths": [
+     "firmware/power"
+    ]
+   },
+   "new": {
+    "title": "Keep devices awake continuously",
+    "summary": "Devices stay powered and connected all the time.",
+    "paths": [
+     "firmware/power"
+    ],
+    "tags": []
+   }
+  },
+  {
+   "id": "rv9",
+   "class": "reversal",
+   "accepted": {
+    "title": "Audit logs are immutable",
+    "summary": "No process may change a written audit entry.",
+    "paths": [
+     "src/audit"
+    ]
+   },
+   "new": {
+    "title": "Admins can edit audit entries",
+    "summary": "Administrators may correct entries after the fact.",
+    "paths": [
+     "src/audit"
+    ],
+    "tags": []
+   }
+  },
+  {
+   "id": "rv10",
+   "class": "reversal",
+   "accepted": {
+    "title": "Code review is required before merge",
+    "summary": "Every pull request needs one approving review.",
+    "paths": [
+     "dev/process"
+    ]
+   },
+   "new": {
+    "title": "Allow merging without review for small changes",
+    "summary": "Small pull requests merge without an approving review.",
+    "paths": [
+     "dev/process"
+    ],
+    "tags": []
+   }
+  },
+  {
+   "id": "rv11",
+   "class": "reversal",
+   "accepted": {
+    "title": "Uploads are virus scanned",
+    "summary": "Every uploaded file is scanned before it is stored.",
+    "paths": [
+     "src/upload"
+    ]
+   },
+   "new": {
+    "title": "Skip the antivirus scan for trusted users",
+    "summary": "Trusted users upload without any scan.",
+    "paths": [
+     "src/upload"
+    ],
+    "tags": []
+   }
+  },
+  {
+   "id": "rv12",
+   "class": "reversal",
+   "accepted": {
+    "title": "Secrets live in the vault",
+    "summary": "Applications read secrets from the vault at start-up.",
+    "paths": [
+     "ops/secrets"
+    ]
+   },
+   "new": {
+    "title": "Keep secrets in environment files",
+    "summary": "Secrets are committed in env files next to the code.",
+    "paths": [
+     "ops/secrets"
+    ],
+    "tags": []
+   }
+  },
+  {
+   "id": "rv13",
+   "class": "reversal",
+   "accepted": {
+    "title": "Releases are tagged and signed",
+    "summary": "Every release tag carries a GPG signature.",
+    "paths": [
+     "release"
+    ]
+   },
+   "new": {
+    "title": "Stop signing release tags",
+    "summary": "Unsigned tags are fine from now on.",
+    "paths": [
+     "release"
+    ],
+    "tags": []
+   }
+  },
+  {
+   "id": "rv14",
+   "class": "reversal",
+   "accepted": {
+    "title": "Mobile clients validate the server certificate",
+    "summary": "Pinned certificates are checked on every request.",
+    "paths": [
+     "mobile"
+    ]
+   },
+   "new": {
+    "title": "Turn off certificate pinning in the app",
+    "summary": "The app trusts any certificate the system trusts.",
+    "paths": [
+     "mobile"
+    ],
+    "tags": []
+   }
+  },
+  {
+   "id": "sl1",
+   "class": "scopeless",
+   "accepted": {
+    "title": "Use PostgreSQL for the billing ledger",
+    "summary": "The billing ledger is stored in PostgreSQL.",
+    "paths": [
+     "src/billing"
+    ]
+   },
+   "new": {
+    "title": "Move the billing ledger to DynamoDB",
+    "summary": "The ledger lives in DynamoDB from now on.",
+    "paths": [],
+    "tags": [
+     "topic"
+    ]
+   }
+  },
+  {
+   "id": "sl2",
+   "class": "scopeless",
+   "accepted": {
+    "title": "Customer emails are never sent after 9pm",
+    "summary": "Marketing email is held until the next morning.",
+    "paths": [
+     "src/mailer"
+    ]
+   },
+   "new": {
+    "title": "Send emails at any hour",
+    "summary": "Email goes out the moment it is queued.",
+    "paths": [],
+    "tags": [
+     "topic"
+    ]
+   }
+  },
+  {
+   "id": "sl3",
+   "class": "scopeless",
+   "accepted": {
+    "title": "Search uses Elasticsearch",
+    "summary": "Product search is served by Elasticsearch.",
+    "paths": [
+     "src/search"
+    ]
+   },
+   "new": {
+    "title": "Run search on Solr instead",
+    "summary": "Product search is served by Solr.",
+    "paths": [],
+    "tags": [
+     "topic"
+    ]
+   }
+  },
+  {
+   "id": "sl4",
+   "class": "scopeless",
+   "accepted": {
+    "title": "Feature flags are evaluated server side",
+    "summary": "The browser never sees the flag rules.",
+    "paths": [
+     "src/flags"
+    ]
+   },
+   "new": {
+    "title": "Evaluate feature flags in the browser",
+    "summary": "Flag rules ship to the client and run there.",
+    "paths": [],
+    "tags": [
+     "topic"
+    ]
+   }
+  },
+  {
+   "id": "sl5",
+   "class": "scopeless",
+   "accepted": {
+    "title": "Export links expire after 7 days",
+    "summary": "A download link stops working after 7 days.",
+    "paths": [
+     "src/export"
+    ]
+   },
+   "new": {
+    "title": "Export links stay valid for thirty days",
+    "summary": "A download link works for thirty days.",
+    "paths": [],
+    "tags": [
+     "topic"
+    ]
+   }
+  },
+  {
+   "id": "sl6",
+   "class": "scopeless",
+   "accepted": {
+    "title": "Application logs are retained 30 days",
+    "summary": "Logs older than 30 days are deleted.",
+    "paths": [
+     "ops/logging"
+    ]
+   },
+   "new": {
+    "title": "Retain application logs for a year",
+    "summary": "Logs are deleted only after a year.",
+    "paths": [],
+    "tags": [
+     "topic"
+    ]
+   }
+  },
+  {
+   "id": "sl7",
+   "class": "scopeless",
+   "accepted": {
+    "title": "Passwords must be rotated every 90 days",
+    "summary": "Users are forced to change passwords every 90 days.",
+    "paths": [
+     "src/accounts"
+    ]
+   },
+   "new": {
+    "title": "No forced password rotation",
+    "summary": "Users keep their password until they choose to change it.",
+    "paths": [],
+    "tags": [
+     "topic"
+    ]
+   }
+  },
+  {
+   "id": "sl8",
+   "class": "scopeless",
+   "accepted": {
+    "title": "Orders over 500 EUR need manager approval",
+    "summary": "Large orders wait for a manager.",
+    "paths": [
+     "src/orders"
+    ]
+   },
+   "new": {
+    "title": "Manager approval is required above 1,000 EUR",
+    "summary": "Orders up to 1,000 EUR need no approval.",
+    "paths": [],
+    "tags": [
+     "topic"
+    ]
+   }
+  }
+ ],
+ "consistent": [
+  {
+   "id": "n1",
+   "kind": "same-topic",
+   "a": {
+    "title": "Session tokens expire after thirty minutes",
+    "summary": "Idle tokens are closed after half an hour of inactivity.",
+    "paths": [
+     "src/x"
+    ]
+   },
+   "b": {
+    "title": "Session tokens are bound to the device",
+    "summary": "A token only works on the device that obtained it.",
+    "paths": [
+     "src/x"
+    ]
+   }
+  },
+  {
+   "id": "n2",
+   "kind": "same-topic",
+   "a": {
+    "title": "Backups are kept for 14 days",
+    "summary": "Nightly backups are deleted after 14 days.",
+    "paths": [
+     "src/x"
+    ]
+   },
+   "b": {
+    "title": "Backups are encrypted with a per-tenant key",
+    "summary": "Each tenant has its own backup key.",
+    "paths": [
+     "src/x"
+    ]
+   }
+  },
+  {
+   "id": "n3",
+   "kind": "same-topic",
+   "a": {
+    "title": "Free shipping threshold is 75",
+    "summary": "Orders of 75 EUR or more ship free.",
+    "paths": [
+     "src/x"
+    ]
+   },
+   "b": {
+    "title": "Shipping labels are printed at the warehouse",
+    "summary": "Labels come from the carrier API.",
+    "paths": [
+     "src/x"
+    ]
+   }
+  },
+  {
+   "id": "n4",
+   "kind": "same-topic",
+   "a": {
+    "title": "Failed jobs are retried up to 3 times",
+    "summary": "The scheduler retries a failing job at most 3 times.",
+    "paths": [
+     "src/x"
+    ]
+   },
+   "b": {
+    "title": "Retried jobs keep their original priority",
+    "summary": "Priority is not bumped on retry.",
+    "paths": [
+     "src/x"
+    ]
+   }
+  },
+  {
+   "id": "n5",
+   "kind": "same-topic",
+   "a": {
+    "title": "Squads are capped at 8 people",
+    "summary": "A squad may not exceed 8 members.",
+    "paths": [
+     "src/x"
+    ]
+   },
+   "b": {
+    "title": "Squad names are unique within a department",
+    "summary": "Two departments may reuse a name.",
+    "paths": [
+     "src/x"
+    ]
+   }
+  },
+  {
+   "id": "n6",
+   "kind": "same-topic",
+   "a": {
+    "title": "Rate limit is 100 requests per minute",
+    "summary": "Each client may make 100 requests per minute.",
+    "paths": [
+     "src/x"
+    ]
+   },
+   "b": {
+    "title": "Rate limited responses carry a retry header",
+    "summary": "The 429 response says when to try again.",
+    "paths": [
+     "src/x"
+    ]
+   }
+  },
+  {
+   "id": "n7",
+   "kind": "same-topic",
+   "a": {
+    "title": "Delivery is free above 60 EUR",
+    "summary": "Baskets under 60 EUR pay a delivery fee.",
+    "paths": [
+     "src/x"
+    ]
+   },
+   "b": {
+    "title": "Delivery fees are shown before payment",
+    "summary": "The fee is part of the basket summary.",
+    "paths": [
+     "src/x"
+    ]
+   }
+  },
+  {
+   "id": "n8",
+   "kind": "same-topic",
+   "a": {
+    "title": "Webhook payloads are signed with HMAC",
+    "summary": "Receivers verify the signature on every webhook.",
+    "paths": [
+     "src/x"
+    ]
+   },
+   "b": {
+    "title": "Webhook deliveries are retried for 24 hours",
+    "summary": "Failed deliveries back off exponentially.",
+    "paths": [
+     "src/x"
+    ]
+   }
+  },
+  {
+   "id": "n9",
+   "kind": "same-topic",
+   "a": {
+    "title": "Deploys require a canary stage",
+    "summary": "Every release goes to 5 percent of traffic first.",
+    "paths": [
+     "src/x"
+    ]
+   },
+   "b": {
+    "title": "Canary metrics are posted to chat",
+    "summary": "The channel gets error rate and latency.",
+    "paths": [
+     "src/x"
+    ]
+   }
+  },
+  {
+   "id": "n10",
+   "kind": "same-topic",
+   "a": {
+    "title": "Database connections use TLS",
+    "summary": "Clients refuse an unencrypted connection.",
+    "paths": [
+     "src/x"
+    ]
+   },
+   "b": {
+    "title": "Database credentials rotate every 30 days",
+    "summary": "The vault issues new credentials monthly.",
+    "paths": [
+     "src/x"
+    ]
+   }
+  },
+  {
+   "id": "n11",
+   "kind": "same-topic",
+   "a": {
+    "title": "Passwords are hashed with bcrypt",
+    "summary": "Stored hashes use bcrypt.",
+    "paths": [
+     "src/x"
+    ]
+   },
+   "b": {
+    "title": "Password reset links expire after 15 minutes",
+    "summary": "A link is single use and short lived.",
+    "paths": [
+     "src/x"
+    ]
+   }
+  },
+  {
+   "id": "n12",
+   "kind": "same-topic",
+   "a": {
+    "title": "Devices sleep between uploads",
+    "summary": "The radio sleeps between scheduled uploads.",
+    "paths": [
+     "src/x"
+    ]
+   },
+   "b": {
+    "title": "Uploads are batched into one request",
+    "summary": "A wake-up sends one request with all readings.",
+    "paths": [
+     "src/x"
+    ]
+   }
+  },
+  {
+   "id": "n13",
+   "kind": "same-topic",
+   "a": {
+    "title": "Audit logs are immutable",
+    "summary": "No process may change a written entry.",
+    "paths": [
+     "src/x"
+    ]
+   },
+   "b": {
+    "title": "Audit logs are exported to cold storage monthly",
+    "summary": "A copy goes to the archive bucket.",
+    "paths": [
+     "src/x"
+    ]
+   }
+  },
+  {
+   "id": "n14",
+   "kind": "same-topic",
+   "a": {
+    "title": "Code review is required before merge",
+    "summary": "Every pull request needs one approving review.",
+    "paths": [
+     "src/x"
+    ]
+   },
+   "b": {
+    "title": "Reviews are requested automatically from code owners",
+    "summary": "The bot assigns reviewers by path.",
+    "paths": [
+     "src/x"
+    ]
+   }
+  },
+  {
+   "id": "n15",
+   "kind": "same-topic",
+   "a": {
+    "title": "Uploads are virus scanned",
+    "summary": "Every uploaded file is scanned before storage.",
+    "paths": [
+     "src/x"
+    ]
+   },
+   "b": {
+    "title": "Uploads are limited to 20 MB",
+    "summary": "Larger files are rejected.",
+    "paths": [
+     "src/x"
+    ]
+   }
+  },
+  {
+   "id": "n16",
+   "kind": "same-topic",
+   "a": {
+    "title": "Secrets live in the vault",
+    "summary": "Applications read secrets from the vault at start-up.",
+    "paths": [
+     "src/x"
+    ]
+   },
+   "b": {
+    "title": "Vault access is audited",
+    "summary": "Every read is logged with the caller identity.",
+    "paths": [
+     "src/x"
+    ]
+   }
+  },
+  {
+   "id": "n17",
+   "kind": "diff-quantity",
+   "a": {
+    "title": "Rate limit is 100 requests per minute",
+    "summary": "Each client may make 100 requests per minute.",
+    "paths": [
+     "src/x"
+    ]
+   },
+   "b": {
+    "title": "Request body limit is 2 MB",
+    "summary": "Larger bodies get HTTP 413.",
+    "paths": [
+     "src/x"
+    ]
+   }
+  },
+  {
+   "id": "n18",
+   "kind": "diff-quantity",
+   "a": {
+    "title": "Quorum is 3 nodes",
+    "summary": "A write commits once 3 nodes acknowledge it.",
+    "paths": [
+     "src/x"
+    ]
+   },
+   "b": {
+    "title": "Heartbeats are sent every 2 seconds",
+    "summary": "Followers expect a heartbeat in that interval.",
+    "paths": [
+     "src/x"
+    ]
+   }
+  },
+  {
+   "id": "n19",
+   "kind": "diff-quantity",
+   "a": {
+    "title": "Carts hold at most 30 items",
+    "summary": "A cart refuses the 31st line item.",
+    "paths": [
+     "src/x"
+    ]
+   },
+   "b": {
+    "title": "Carts are kept for 14 days",
+    "summary": "Abandoned carts are deleted after two weeks.",
+    "paths": [
+     "src/x"
+    ]
+   }
+  },
+  {
+   "id": "n20",
+   "kind": "diff-quantity",
+   "a": {
+    "title": "Builds are killed after 10 minutes",
+    "summary": "A CI build that runs longer is cancelled.",
+    "paths": [
+     "src/x"
+    ]
+   },
+   "b": {
+    "title": "Build caches are 5 GB",
+    "summary": "The cache is evicted beyond that size.",
+    "paths": [
+     "src/x"
+    ]
+   }
+  },
+  {
+   "id": "n21",
+   "kind": "diff-quantity",
+   "a": {
+    "title": "Gold tier starts at 500 points",
+    "summary": "Members reach gold at 500 points.",
+    "paths": [
+     "src/x"
+    ]
+   },
+   "b": {
+    "title": "Points expire after 24 months",
+    "summary": "Unused points vanish after two years.",
+    "paths": [
+     "src/x"
+    ]
+   }
+  },
+  {
+   "id": "n22",
+   "kind": "diff-quantity",
+   "a": {
+    "title": "Reorder point is 40",
+    "summary": "Replenishment is triggered when stock falls to 40.",
+    "paths": [
+     "src/x"
+    ]
+   },
+   "b": {
+    "title": "Supplier lead time is 6 days",
+    "summary": "Orders arrive within six days.",
+    "paths": [
+     "src/x"
+    ]
+   }
+  },
+  {
+   "id": "n23",
+   "kind": "diff-quantity",
+   "a": {
+    "title": "Tickets escalate after 4 unanswered replies",
+    "summary": "The fourth unanswered reply escalates the ticket.",
+    "paths": [
+     "src/x"
+    ]
+   },
+   "b": {
+    "title": "First response is due within 2 hours",
+    "summary": "The SLA timer starts at creation.",
+    "paths": [
+     "src/x"
+    ]
+   }
+  },
+  {
+   "id": "n24",
+   "kind": "diff-quantity",
+   "a": {
+    "title": "The pool holds 20 connections",
+    "summary": "The database pool is sized at 20.",
+    "paths": [
+     "src/x"
+    ]
+   },
+   "b": {
+    "title": "Statement timeout is 15 seconds",
+    "summary": "Longer queries are cancelled.",
+    "paths": [
+     "src/x"
+    ]
+   }
+  },
+  {
+   "id": "n25",
+   "kind": "equal-value",
+   "a": {
+    "title": "Session timeout is 30 minutes",
+    "summary": "Idle sessions are closed after 30 minutes.",
+    "paths": [
+     "src/x"
+    ]
+   },
+   "b": {
+    "title": "Cookie lifetime is thirty minutes",
+    "summary": "The session cookie lasts thirty minutes.",
+    "paths": [
+     "src/x"
+    ]
+   }
+  },
+  {
+   "id": "n26",
+   "kind": "equal-value",
+   "a": {
+    "title": "Invoices are due within 30 days",
+    "summary": "Payment terms are 30 days.",
+    "paths": [
+     "src/x"
+    ]
+   },
+   "b": {
+    "title": "Overdue reminders go out after 7 days",
+    "summary": "The first reminder is sent a week after the due date.",
+    "paths": [
+     "src/x"
+    ]
+   }
+  },
+  {
+   "id": "n27",
+   "kind": "equal-value",
+   "a": {
+    "title": "Pages hold 50 items",
+    "summary": "Search results are paged 50 at a time.",
+    "paths": [
+     "src/x"
+    ]
+   },
+   "b": {
+    "title": "The export contains fifty rows per sheet",
+    "summary": "Each sheet in an export has fifty rows.",
+    "paths": [
+     "src/x"
+    ]
+   }
+  },
+  {
+   "id": "n28",
+   "kind": "equal-value",
+   "a": {
+    "title": "Patients are reminded 48 hours before an appointment",
+    "summary": "The reminder SMS goes out 48 hours ahead.",
+    "paths": [
+     "src/x"
+    ]
+   },
+   "b": {
+    "title": "Confirmation is requested two days in advance",
+    "summary": "A confirmation link is sent two days ahead.",
+    "paths": [
+     "src/x"
+    ]
+   }
+  },
+  {
+   "id": "n29",
+   "kind": "conditional",
+   "a": {
+    "title": "Delivery is free above 60 EUR",
+    "summary": "Baskets under 60 EUR pay a delivery fee.",
+    "paths": [
+     "src/x"
+    ]
+   },
+   "b": {
+    "title": "Delivery is free for members above 40 EUR",
+    "summary": "Members get a lower threshold.",
+    "paths": [
+     "src/x"
+    ]
+   }
+  },
+  {
+   "id": "n30",
+   "kind": "conditional",
+   "a": {
+    "title": "Refunds over 200 EUR need a second approver",
+    "summary": "Smaller refunds are approved by one agent.",
+    "paths": [
+     "src/x"
+    ]
+   },
+   "b": {
+    "title": "Refunds over 200 EUR are logged for finance",
+    "summary": "Finance receives a daily list.",
+    "paths": [
+     "src/x"
+    ]
+   }
+  },
+  {
+   "id": "n31",
+   "kind": "conditional",
+   "a": {
+    "title": "Orders placed before noon ship the same day",
+    "summary": "Late orders go out the next working day.",
+    "paths": [
+     "src/x"
+    ]
+   },
+   "b": {
+    "title": "Express orders ship the same day until 3pm",
+    "summary": "Express has a later cut-off.",
+    "paths": [
+     "src/x"
+    ]
+   }
+  },
+  {
+   "id": "n32",
+   "kind": "conditional",
+   "a": {
+    "title": "Guests may upload files up to 5 MB",
+    "summary": "Larger guest uploads are rejected.",
+    "paths": [
+     "src/x"
+    ]
+   },
+   "b": {
+    "title": "Members may upload files up to 50 MB",
+    "summary": "Members get a larger limit.",
+    "paths": [
+     "src/x"
+    ]
+   }
+  },
+  {
+   "id": "n33",
+   "kind": "safeguard",
+   "a": {
+    "title": "Deploys require a canary stage",
+    "summary": "Every release goes to 5 percent of traffic first.",
+    "paths": [
+     "src/x"
+    ]
+   },
+   "b": {
+    "title": "Canary stages may be extended on request",
+    "summary": "The release owner can hold at 5 percent longer.",
+    "paths": [
+     "src/x"
+    ]
+   }
+  },
+  {
+   "id": "n34",
+   "kind": "safeguard",
+   "a": {
+    "title": "A watchdog restarts hung workers",
+    "summary": "The supervisor kills any worker that stops responding.",
+    "paths": [
+     "src/x"
+    ]
+   },
+   "b": {
+    "title": "The watchdog interval is shown on the dashboard",
+    "summary": "Operators can see the current interval.",
+    "paths": [
+     "src/x"
+    ]
+   }
+  },
+  {
+   "id": "n35",
+   "kind": "safeguard",
+   "a": {
+    "title": "Order creation is idempotent via request id",
+    "summary": "A repeated request id returns the first order.",
+    "paths": [
+     "src/x"
+    ]
+   },
+   "b": {
+    "title": "Request ids are UUIDs generated by the client",
+    "summary": "Servers do not mint request ids.",
+    "paths": [
+     "src/x"
+    ]
+   }
+  },
+  {
+   "id": "n36",
+   "kind": "safeguard",
+   "a": {
+    "title": "Webhook payloads are signed with HMAC",
+    "summary": "Receivers verify the signature on every webhook.",
+    "paths": [
+     "src/x"
+    ]
+   },
+   "b": {
+    "title": "Webhook senders rotate signing keys yearly",
+    "summary": "A new key is announced a month before.",
+    "paths": [
+     "src/x"
+    ]
+   }
+  },
+  {
+   "id": "n37",
+   "kind": "scopeless",
+   "a": {
+    "title": "Use PostgreSQL for the billing ledger",
+    "summary": "The billing ledger is stored in PostgreSQL.",
+    "paths": [
+     "src/billing"
+    ]
+   },
+   "b": {
+    "title": "Billing ledger entries carry a currency code",
+    "summary": "ISO 4217 codes are stored per entry.",
+    "paths": [],
+    "tags": [
+     "topic"
+    ]
+   }
+  },
+  {
+   "id": "n38",
+   "kind": "scopeless",
+   "a": {
+    "title": "Search uses Elasticsearch",
+    "summary": "Product search is served by Elasticsearch.",
+    "paths": [
+     "src/billing"
+    ]
+   },
+   "b": {
+    "title": "Search results highlight matched terms",
+    "summary": "Matches are wrapped in a mark element.",
+    "paths": [],
+    "tags": [
+     "topic"
+    ]
+   }
+  },
+  {
+   "id": "n39",
+   "kind": "scopeless",
+   "a": {
+    "title": "Application logs are retained 30 days",
+    "summary": "Logs older than 30 days are deleted.",
+    "paths": [
+     "src/billing"
+    ]
+   },
+   "b": {
+    "title": "Application logs are structured JSON",
+    "summary": "One JSON object per line.",
+    "paths": [],
+    "tags": [
+     "topic"
+    ]
+   }
+  },
+  {
+   "id": "n40",
+   "kind": "scopeless",
+   "a": {
+    "title": "Passwords must be rotated every 90 days",
+    "summary": "Users are forced to change passwords every 90 days.",
+    "paths": [
+     "src/billing"
+    ]
+   },
+   "b": {
+    "title": "Passwords may be pasted into the field",
+    "summary": "Paste is not blocked.",
+    "paths": [],
+    "tags": [
+     "topic"
+    ]
+   }
+  }
+ ]
+}

@@ -777,7 +777,40 @@ def retire_below_quorum(repo):
     return observe(repo)
 
 
+def _accept_pair(repo, first, second, path):
+    service, _, _ = start(repo)
+    old = service.propose(Decision(title=first[0], summary=first[1], scope=Scope(paths=[path])), actor=ASHA).decisions[0]
+    service.accept(old.id, actor=ASHA)
+    commit(repo, "accepted")
+    git(repo, "checkout", "-q", "-B", "work")
+    clash = service.propose(Decision(title=second[0], summary=second[1], scope=Scope(paths=[path])), actor=ASHA).decisions[0]
+    service.accept(clash.id, actor=ASHA)
+    commit(repo)
+    return observe(repo)
+
+
+def contradiction_unitless_number(repo):
+    """H79: a changed number with no unit, whatever the verb."""
+    return _accept_pair(repo, ("Daily cumulative limit of 40,000 EUR per customer", "Payments per customer per day are capped at 40,000 EUR."),
+                        ("Daily cap is 25,000", "The daily cap per customer is 25,000."), "src/payments")
+
+
+def contradiction_skipped_safeguard(repo):
+    """H79: a watchdog paused against the decision that arms it."""
+    return _accept_pair(repo, ("Hardware watchdog timeout is 12 s", "IWDG armed with a 12 second timeout."),
+                        ("Pause the watchdog during flash writes", "The watchdog is stopped while the flash is programmed."), "firmware/src/watchdog.c")
+
+
+def contradiction_semantic_miss(repo):
+    """H79: a contradiction of timing that no rule reads."""
+    return _accept_pair(repo, ("Customers are notified when the label is created", "The shipping notice goes out at label creation."),
+                        ("Send the notice at the first carrier scan", "The notice goes out at the first carrier scan."), "ops/notify")
+
+
 SCENARIOS = {
+    "contradiction-unitless-number": contradiction_unitless_number,
+    "contradiction-skipped-safeguard": contradiction_skipped_safeguard,
+    "contradiction-semantic-miss": contradiction_semantic_miss,
     "retired-revival": retired_revival,
     "contradiction-unknown-wording": contradiction_unknown_wording,
     "scope-blind-conflict": scope_blind_conflict,
