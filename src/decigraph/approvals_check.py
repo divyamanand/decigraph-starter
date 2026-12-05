@@ -165,7 +165,10 @@ def check_approvals(journal_approvals: Iterable[ApprovalClaim], policy: Decision
             hint = (f" (team owner(s) {', '.join(unresolved)} could not be resolved, so list people in CODEOWNERS or "
                     "give the Action a token that can read the organisation's teams)" if unresolved else "")
             error("approver_not_code_owner", claim,
-                  f"{claim.email} ({login}) approved, but is not a CODEOWNER of {directory}/{hint}")
+                  f"{claim.email} ({login}) approved, but is not a CODEOWNER of {directory}/{hint}. "
+                  f"GitHub shows a current approval by {login}; CODEOWNERS (base branch) lists "
+                  f"{', '.join(owners)} for {directory}/. Fix: ask one of them to approve, or, in a separate "
+                  f"reviewed pull request, add {login} to the CODEOWNERS entry for {directory}/")
             continue
         verified.setdefault(claim.decision_id, set()).add(login.lower())
 

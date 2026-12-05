@@ -16,7 +16,7 @@ One page. Without these, DeciGraph **detects** tampering in a pull request but d
 
 ## 3. Make merging safe
 - [ ] Merge strategy: **rebase** or **merge commit** (or a merge queue with `merge_group:` in the workflow: its run reports `verification_skipped_merge_group` as info, because approvals were verified by each pull request's own `pull_request` run, which must stay the required check; [ci-signing.md](ci-signing.md)). **No squash** for branches that carry decision events: a squash puts several people's events under one author. If you must squash, list one trusted bot under `trusted_committers` (it also needs a good signature when signing is on).
-- [ ] Install the merge driver in every clone: `decigraph doctor --fix` (also run by `decigraph init`). After a merge run `decigraph repair`.
+- [ ] Install the merge driver in every clone: `decigraph doctor --fix` (also run by `decigraph init`; a fresh clone needs it before `doctor --strict` can pass). After a merge run `decigraph repair`.
 - [ ] Approvers: each `path_approvers` rule lists **at least one more person than `required_approvals`** (a third approver for a two-approval rule), so what a member proposes can still gather approvals. `decigraph doctor` warns `quorum_unreachable` for a rule with fewer people than `required_approvals`, and also for a rule with exactly that many people when `allow_self_approval` is false (what one of them proposes can never gather enough approvals).
 - [ ] A **triage rota**: with `required_triage: true` an unresolved candidate conflict blocks the merge; name who triages (a person who proposed neither decision runs `decigraph link A related_to B -m "independent: why"`, or links `conflicts_with` / supersedes).
 
@@ -25,7 +25,7 @@ One page. Without these, DeciGraph **detects** tampering in a pull request but d
 - [ ] Do not list a bot in `approvers` or `identities` unless a person must really delegate to it.
 
 ## 5. Verify it
-- [ ] `decigraph doctor --strict` exits 0 in every clone and in CI; `decigraph review --base main --head HEAD` passes on a real pull request.
+- [ ] `decigraph doctor --strict` exits 0 in CI and in every clone that has run `decigraph doctor --fix` (the merge driver is a per-clone setting that a fresh clone does not have, so a fresh clone fails only that one item, which says so and names the command; plain `decigraph doctor` exits 0 everywhere); `decigraph review --base main --head HEAD` passes on a real pull request.
 - [ ] Try one forged hand edit in a throwaway pull request and see the check fail.
 
 ## What remains undetected (by design)

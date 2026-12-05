@@ -8,6 +8,22 @@ change is defined in [docs/semver-policy.md](docs/semver-policy.md).
 
 ## [Unreleased]
 
+### Added (policy diagnostics)
+- `path_approver_not_listed` (error in review of the config pull request, warning in `doctor` and `validate`): a `path_approvers`
+  entry for someone who is not in `approvers`. `approver_without_identity` (warning; an item in `doctor --strict`): an approver
+  with no `identities` login while `verify_approvals` is on. `policy_narrows_in_flight` (warning): a policy pull request that
+  narrows who may decide while proposals already waiting could no longer be approved; the message lists them.
+- `stuck_proposal` (info): a proposal the base branch already cannot get approved is one line with the retire command, not a new
+  warning on every pull request; a proposal a pull request makes stuck is still a new `quorum_unreachable` warning.
+### Changed
+- `decigraph commit` with an unknown proposer no longer refuses the whole commit: it commits the known people, holds that
+  person's files back and prints the exact fix (`held` in `--json`). With nobody known it still refuses.
+- `doctor --strict` in a fresh clone names the merge driver as the one per-clone item (`strict_per_clone` in `--json`) and says
+  to run `decigraph doctor --fix` once in each clone; the rollout checklist agrees.
+- The GitHub 403 error says what GitHub answered (the permissions it needs) and the workflow permission to set; the
+  `approver_not_code_owner` error says who the CODEOWNERS entry lists and how to fix it. The `policy_weakened` message states
+  the supported route for a weakening (policy-only pull request, CODEOWNER approval, administrator merge).
+
 ### Changed (H60, H63; AC4, AC7)
 - Tightening `allow_self_approval` or `approvers` no longer invalidates decisions accepted earlier: `validate`, `verify` and
   `review` judge an old accept by the committed policy in force when it was recorded (counted as `grandfathered`), like

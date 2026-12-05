@@ -106,3 +106,20 @@ def decision_problems(policy: DecisionPolicy, decisions: list[Decision]) -> list
                 f"{members} (another team member, or an agent acting for someone else), then {members} approve it. Or "
                 + FIX.format(where="the rules involved").replace("Add", "add", 1))))
     return found
+
+
+def eligible(policy: DecisionPolicy, decision: Decision) -> int:
+    """How many people may still approve this decision under "policy": listed in approvers and in every rule that
+    covers its scope, minus the proposer when self-approval is off. (No path rule and no approvers: unlimited.)"""
+    lists = policy.required_lists(decision.scope)
+    pool: set[str] | None = None
+    if policy.approvers:
+        pool = {entry.strip().lower() for entry in policy.approvers}
+    for _, entries in lists:
+        names = {entry.strip().lower() for entry in entries}
+        pool = names if pool is None else pool & names
+    if pool is None:
+        return 10 ** 6
+    if not policy.allow_self_approval:
+        pool.discard(_proposer(decision))
+    return len(pool)

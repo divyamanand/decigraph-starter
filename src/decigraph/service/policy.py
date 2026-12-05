@@ -394,12 +394,34 @@ class DecisionPolicy(StrictModel):
 
     def config_warnings(self) -> list[str]:
         """Settings that are legal but weaken the rules in a way people tend to miss."""
-        found = []
+        return [text for code, text in self.diagnostics() if code == "approvers_empty"]
+
+    def diagnostics(self) -> list[tuple[str, str]]:
+        """(finding code, text) for settings that are legal but will fail at the first approval, or weaken the rules."""
+        found: list[tuple[str, str]] = []
         if not self.approvers and self.required_approvals > 1:
-            found.append(
+            found.append(("approvers_empty",
                 f"approvers is empty but required_approvals is {self.required_approvals}: anyone can approve, so one "
                 "person using two e-mail addresses satisfies the quorum. List the approvers (and set "
-                "verify_approvals with identities).")
+                "verify_approvals with identities)."))
+        listed = {entry.strip().lower() for entry in self.approvers}
+        if listed:
+            for rule in self.path_approvers:
+                outside = sorted({entry.strip().lower() for entry in rule.approvers} - listed)
+                if outside:
+                    found.append(("path_approver_not_listed",
+                        f"the path_approvers rule for {rule.path} lists {', '.join(outside)}, who "
+                        f"{'is' if len(outside) == 1 else 'are'} not in approvers, so "
+                        "they can never approve (a person must be in approvers AND in the rule). Add them to "
+                        "approvers, or remove them from the rule."))
+        if self.verify_approvals:
+            mapped = {key.strip().lower() for key in self.identities}
+            missing = sorted(listed - mapped)
+            if missing:
+                found.append(("approver_without_identity",
+                    f"verify_approvals is on but {', '.join(missing)} {'has' if len(missing) == 1 else 'have'} no GitHub "
+                    "login under identities, so an approval by them can never be verified (it fails as identity_unmapped "
+                    "at the first approval). Add identities: {<e-mail>: <github-login>} in .decisions/config.yaml."))
         return found
 
     def weakened_by(self, new: "DecisionPolicy") -> list[str]:

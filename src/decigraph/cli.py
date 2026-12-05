@@ -236,6 +236,7 @@ def cmd_doctor(args: argparse.Namespace) -> None:
     if strict:
         data["strict"] = True
         data["strict_failures"] = failures
+        data["strict_per_clone"] = doctor_module.per_clone_failures(failures)
     text = doctor_module.to_text(data)
     emit(args, data, text + ("\n\nFixed:\n" + "\n".join(f"  - {item}" for item in fixed) if fixed else ""))
     if failures:
@@ -822,8 +823,7 @@ def cmd_validate(args: argparse.Namespace) -> None:
     conflicts = [item for item in findings if item.code == "accepted_decisions_conflict"]
     overlaps = [item for item in findings if item.code == "accepted_scope_overlap"]
     from decigraph.graph.validation import ValidationIssue
-    config_warnings = [ValidationIssue("approvers_empty", "warning", text)
-                       for text in service.policy().config_warnings()]
+    config_warnings = [ValidationIssue(code, "warning", text) for code, text in service.policy().diagnostics()]
     from decigraph import reachability
     stuck = [ValidationIssue("quorum_unreachable", "warning", text.partition(": ")[2])
              for text in reachability.policy_problems(service.policy())]

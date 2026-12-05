@@ -82,14 +82,13 @@ def test_dry_run_changes_nothing(cli):
     assert "ben@example.com" in out and git(cli.repo, "rev-parse", "HEAD") == before
 
 
-def test_unknown_person_is_refused_and_nothing_is_committed(cli):
+def test_unknown_person_is_held_back_and_the_others_are_committed(cli):
     service, pg = shared_checkout(cli.repo)
     write_event(cli.repo, pg.id, after_hash=hash_of(decision_file(cli.repo, pg)), actor=Actor.human("ceo@x.com", name="The CEO"),
                 action="comment")
     before = git(cli.repo, "rev-parse", "HEAD")
-    err = cli("commit", expect=1)
-    assert "ceo@x.com" in err and "not a known person" in err
-    assert git(cli.repo, "rev-parse", "HEAD") == before
+    out = cli("commit")
+    assert "ceo@x.com" in out and "Held back" in out and git(cli.repo, "rev-parse", "HEAD") != before
 
 
 def test_person_without_an_email_is_refused(cli):
@@ -117,11 +116,11 @@ def test_modified_existing_journal_event_is_refused(cli):
 
 
 def test_helper_does_not_make_a_forgery_pass_review(cli):
-    """A forged event naming an unknown person is refused, so it cannot be laundered into a matching commit."""
+    """A forged event naming an unknown person is held back, so it cannot be laundered into a matching commit."""
     service, pg = shared_checkout(cli.repo)
     write_event(cli.repo, pg.id, after_hash=hash_of(decision_file(cli.repo, pg)),
                 actor=Actor.human("ceo@x.com"), action="comment")
-    cli("commit", expect=1)
+    assert "ceo@x.com" in cli("commit")
     git(cli.repo, "add", "-A")
     git(cli.repo, "commit", "-q", "-m", "by hand")
     report = review.review(cli.repo, "main", "HEAD")
