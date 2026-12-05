@@ -67,3 +67,29 @@ def current_actor(root: str | Path, env: Mapping[str, str] | None = None, *, age
             "Cannot tell who you are. Set your Git identity first: "
             'git config user.email "you@example.com" && git config user.name "Your Name"')
     return Actor.human(email, name=name)
+
+
+def explain_actor(actor: Actor, env: Mapping[str, str] | None = None, *, agent_id: str | None = None) -> str:
+    """Why ``current_actor`` returned this actor, and how to run as a person (``decigraph whoami``)."""
+    env = os.environ if env is None else env
+    explicit = env.get("DECIGRAPH_ACTOR", "").strip()
+    if explicit:
+        return (f"Set by the DECIGRAPH_ACTOR environment variable ({explicit}); unset it to use your Git identity. "
+                "Any process can set it, so only signed commits and `verify_approvals` make it count.")
+    if actor.kind == "agent":
+        names = [name for name, _ in _AGENT_MARKERS if env.get(name)]
+        if agent_id:
+            source = f"--as-agent {agent_id} was given"
+        elif env.get("DECIGRAPH_AGENT", "").strip():
+            source = "DECIGRAPH_AGENT is set in this shell"
+        else:
+            source = f"{names[0] if names else 'an agent variable'} is set in this shell (coding agents set it in the shells they start)"
+        unset = " ".join(f"-u {name}" for name in (names or ["CLAUDECODE"]))
+        return (f"Why agent: {source}, so decigraph treats you as an AI agent acting for "
+                f"{actor.on_behalf_of or 'your Git user'}. An agent can propose and comment; accept, approve, reject "
+                "and deprecate are for people.\n"
+                f"To act as a person, run the command yourself in a normal terminal, or: env {unset} decigraph ...\n"
+                "(In CI or a script, DECIGRAPH_ACTOR=human:<your e-mail> works too, but any process can set it: "
+                "commit authorship, signed commits and `verify_approvals` are what make an approval count.)")
+    return ("Why a person: no agent variable is set, so decigraph uses your Git identity "
+            "(`git config user.email`; change it with git config user.email you@example.com).")

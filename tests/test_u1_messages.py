@@ -25,7 +25,7 @@ def test_status_groups_proposals_by_author_and_caps_each_group(cli):
     shown = [line for line in out.splitlines() if "Agent idea" in line]
     assert len(shown) == 10
     assert "... and 3 more (use `decigraph list --status proposed --by agent:bot1`)" in out
-    assert "... and" not in out.split("agent:bot2")[1]
+    assert "... and" not in out.split("agent:bot2 (1)")[1]
     data = cli.json("status")
     assert len(data["proposed"]) == 15                      # JSON keeps its shape: nothing is capped
     assert data["proposed_by_author"] == {"human:asha@example.com": 1, "agent:bot1": 13, "agent:bot2": 1}

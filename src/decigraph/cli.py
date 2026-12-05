@@ -19,7 +19,7 @@ from decigraph import (__version__, doctor as doctor_module, merge_driver, meta_
 from decigraph import candidates, importer
 from decigraph import verify as verify_module
 from decigraph.diagnose import describe_validation_error
-from decigraph.identity import current_actor
+from decigraph.identity import current_actor, explain_actor
 from decigraph.repositories.errors import RepositoryError
 from decigraph.schema import Alternative, Decision, DecisionQuery, Scope
 from decigraph.service import DecisionService, ServiceError
@@ -265,7 +265,8 @@ def cmd_merge_driver(args: argparse.Namespace) -> None:
 
 def cmd_whoami(args: argparse.Namespace) -> None:
     actor = current_actor(find_root(args.root), agent_id=args.as_agent)
-    emit(args, actor.model_dump(mode="json"), f"{actor.label()}  {actor.display()}")
+    why = explain_actor(actor, agent_id=args.as_agent)
+    emit(args, {**actor.model_dump(mode="json"), "why": why}, f"{actor.label()}  {actor.display()}\n{why}")
 
 
 def cmd_commit(args: argparse.Namespace) -> None:
@@ -536,7 +537,15 @@ def _bulk_sign_off(name: str, done: str, call: Callable, reading=None) -> Callab
 
 
 _UUID_IN_REASON = re.compile(r"dec_[0-9a-f]{32}")
-CONFLICT_CHECK_MAX = 1000     # H62: above this many chosen decisions the conflict look-up is left to `decigraph review`
+_OTHER_DECISION = re.compile(r"'[^']*' \([^)]*\)")
+_LINK_COMMAND = re.compile(r"decigraph link \S+ conflicts_with \S+")
+SKIP_GROUPS_SHOWN = 8
+
+
+def _reason_key(reason: str) -> str:
+    """One key per kind of skip: ids, titles and short ids of the other decision do not split a group."""
+    return _LINK_COMMAND.sub("decigraph link A conflicts_with B", _OTHER_DECISION.sub("<other>", _UUID_IN_REASON.sub("<id>", reason)))
+CONFLICT_CHECK_MAX = 10_000   # above this many chosen decisions the conflict look-up is left to `decigraph review` (about 6 ms each)
 
 
 def _hold_back_conflicts(service, proposals: list, *, include_legacy: bool) -> tuple[list, int]:
@@ -579,7 +588,7 @@ def _report_sign_off(args: argparse.Namespace, result, unchecked: int = 0, servi
     waiting = [d for d in result.decisions if d.status != "accepted"]
     groups: dict[str, list] = {}
     for item in result.skipped:
-        groups.setdefault(_UUID_IN_REASON.sub("<id>", item.reason), []).append(item)
+        groups.setdefault(_reason_key(item.reason), []).append(item)
     data = {"action": result.action, "done": len(result.decisions), "accepted": len(accepted),
             "awaiting_more_approvals": len(waiting), "skipped": len(result.skipped),
             "ids": [d.id for d in result.decisions],
@@ -601,13 +610,19 @@ def _report_sign_off(args: argparse.Namespace, result, unchecked: int = 0, servi
                      f"({len(accepted)} became accepted).")
     if result.skipped:
         lines.append(f"Skipped {len(result.skipped)} (each judged on its own; the rest went through):")
-        for reason, items in sorted(groups.items(), key=lambda pair: -len(pair[1])):
+        ordered = sorted(groups.items(), key=lambda pair: -len(pair[1]))
+        for reason, items in ordered[:SKIP_GROUPS_SHOWN]:
             sample = ", ".join(f"{item.title or item.reference} ({item.reference[:12]})" for item in items[:3])
             lines.append(f"  {len(items)} x {reason}" + (f"\n      e.g. {sample}" if sample else ""))
+        if len(ordered) > SKIP_GROUPS_SHOWN:
+            lines.append(f"  ... and {sum(len(items) for _, items in ordered[SKIP_GROUPS_SHOWN:])} more skipped decisions "
+                         f"in {len(ordered) - SKIP_GROUPS_SHOWN} other groups (`--json` lists every one with its reason)")
     if unchecked:
         data["not_checked_for_conflicts"] = unchecked
-        lines.append(f"Not checked for conflicts: {unchecked} decisions (more than {CONFLICT_CHECK_MAX} in one bulk "
-                     "accept); `decigraph review` lists the candidate conflicts among them.")
+        lines.append(f"Not checked for conflicts: {unchecked} decisions (more than {CONFLICT_CHECK_MAX} chosen at once). "
+                     f"Accept them in batches of at most {CONFLICT_CHECK_MAX} so each batch is checked (for example "
+                     "`decigraph accept --query TEXT` or `decigraph accept --tag TAG` for part of them), or run "
+                     "`decigraph review`, which lists the candidate conflicts among them.")
     covered = []
     if service is not None and accepted:
         entries = candidates.covering_accepted(accepted, _accepted_now(service))
@@ -638,8 +653,72 @@ def _need_reason(args: argparse.Namespace, verb: str) -> str:
     return reason
 
 
-cmd_reject = _single("reject", "Rejected.", lambda s, a, actor: s.reject(a.id, actor=actor, reason=_need_reason(a, "reject"), expected_revision=a.expected_revision))
-cmd_deprecate = _single("deprecate", "Deprecated.", lambda s, a, actor: s.deprecate(a.id, actor=actor, reason=_need_reason(a, "deprecate"), expected_revision=a.expected_revision))
+def _bulk_retire(name: str, done: str, call: Callable, chosen_status: str) -> Callable[[argparse.Namespace], None]:
+    """reject / deprecate: one id as before; several ids, or --query / --tag / --from-import, judge every decision on its own
+    (a rule chooses proposals for reject and accepted decisions for deprecate)."""
+    single = _single(name, done, call)
+
+    def handler(args: argparse.Namespace) -> None:
+        ids = list(args.ids)
+        by_rule = bool(args.query or args.from_import or args.tag)
+        if len(ids) == 1 and not by_rule:
+            args.id = ids[0]
+            return single(args)
+        if not ids and not by_rule:
+            raise CliError(f"Give a decision id (or several), or choose some with --query TEXT, --from-import BATCH or "
+                           f'--tag TAG: decigraph {name} --tag legacy-status:rejected --reason "why"')
+        if args.expected_revision is not None:
+            raise CliError("--expected-revision names one decision's revision; use it with a single id")
+        reason = _need_reason(args, name)
+        service = open_service(args)
+        actor = current_actor(service.repository_root, agent_id=args.as_agent)
+        chosen: list[str] = []
+        if by_rule:
+            wanted = DecisionQuery(statuses={chosen_status}, tags=args.tag or [], limit=1_000_000)
+            if args.from_import:
+                try:
+                    wanted_ids, wanted_titles = importer.batch_references(args.from_import)
+                except (OSError, ValueError) as error:
+                    raise CliError(f"{args.from_import}: cannot read the import batch ({error})") from None
+                titles, known = set(wanted_titles), set(wanted_ids)
+                found = [d for d in service.list(DecisionQuery(statuses={chosen_status}, limit=1_000_000))
+                         if d.id in known or d.title.strip() in titles]
+                if args.query or args.tag:
+                    narrowed = {d.id for d in service.search(args.query, wanted)}
+                    found = [d for d in found if d.id in narrowed]
+            else:
+                found = service.search(args.query, wanted)
+            chosen = [d.id for d in found]
+            if not chosen and not ids:
+                raise CliError(f"No decisions matched the selection; nothing to {name}")
+        _report_retire(args, service.retire_many(name, [*ids, *chosen], actor=actor, reason=reason))
+    handler.__name__ = f"cmd_{name}"
+    return handler
+
+
+def _report_retire(args: argparse.Namespace, result) -> None:
+    groups: dict[str, list] = {}
+    for item in result.skipped:
+        groups.setdefault(_UUID_IN_REASON.sub("<id>", item.reason), []).append(item)
+    data = {"action": result.action, "done": len(result.decisions), "skipped": len(result.skipped),
+            "ids": [d.id for d in result.decisions],
+            "skipped_decisions": [{"id": item.reference, "title": item.title, "reason": item.reason}
+                                  for item in result.skipped]}
+    verb = "Rejected" if result.action == "reject" else "Deprecated"
+    lines = [f"{verb} {len(result.decisions)} decision(s) in one step (one journal event each)."
+             if result.decisions else f"Nothing was {verb.lower()}."]
+    if result.skipped:
+        lines.append(f"Skipped {len(result.skipped)} (each judged on its own; the rest went through):")
+        for reason, items in sorted(groups.items(), key=lambda pair: -len(pair[1])):
+            sample = ", ".join(f"{item.title or item.reference} ({item.reference[:12]})" for item in items[:3])
+            lines.append(f"  {len(items)} x {reason}" + (f"\n      e.g. {sample}" if sample else ""))
+    emit(args, data, "\n".join(lines))
+    if not result.decisions and result.skipped:
+        raise SystemExit(1)
+
+
+cmd_reject = _bulk_retire("reject", "Rejected.", lambda s, a, actor: s.reject(a.id, actor=actor, reason=_need_reason(a, "reject"), expected_revision=a.expected_revision), "proposed")
+cmd_deprecate = _bulk_retire("deprecate", "Deprecated.", lambda s, a, actor: s.deprecate(a.id, actor=actor, reason=_need_reason(a, "deprecate"), expected_revision=a.expected_revision), "accepted")
 cmd_comment = _single("comment", "Comment added.", lambda s, a, actor: s.comment(a.id, actor=actor, text=a.message))
 def cmd_link(args: argparse.Namespace) -> None:
     service = open_service(args)
@@ -652,9 +731,9 @@ def cmd_triage(args: argparse.Namespace) -> None:
     """H41: one journaled bulk waiver of every candidate-conflict pair among the chosen decisions."""
     service = open_service(args)
     actor = current_actor(service.repository_root, agent_id=args.as_agent)
-    chosen = [bool(args.from_import), bool(args.all_pairs_in), bool(args.query)]
+    chosen = [bool(args.from_import), bool(args.all_pairs_in), bool(args.query), bool(args.ids)]
     if sum(chosen) != 1:
-        raise CliError("Choose exactly one of --from-import BATCH, --all-pairs-in FILE or --query TEXT")
+        raise CliError("Choose exactly one of --from-import BATCH, --all-pairs-in FILE, --query TEXT or --ids ID [ID ...]")
     everything = service.list(DecisionQuery(statuses={"proposed", "accepted"}, limit=1_000_000))
     if args.from_import:
         try:
@@ -663,6 +742,8 @@ def cmd_triage(args: argparse.Namespace) -> None:
             raise CliError(f"{args.from_import}: cannot read the import batch ({error})") from None
         wanted, wanted_titles = set(ids), {title for title in titles}
         selected = [d for d in everything if d.id in wanted or d.title.strip() in wanted_titles]
+    elif args.ids:
+        selected = [service.get(reference) for reference in args.ids]
     elif args.all_pairs_in:
         try:
             text = Path(args.all_pairs_in).read_text(encoding="utf-8")
@@ -977,6 +1058,32 @@ def group_by_author(decisions: list[Decision]) -> dict[str, list[Decision]]:
     return dict(sorted(groups.items(), key=lambda item: (item[0].startswith("agent:"), item[0])))
 
 
+def _status_filtered(args: argparse.Namespace) -> bool:
+    return bool(args.tag or args.path or args.legacy or args.no_legacy or args.mine)
+
+
+def _filter_status_list(args: argparse.Namespace, proposed: list[Decision], me) -> list[Decision]:
+    """The proposals that match `status --tag/--path/--legacy/--no-legacy/--mine` (all of them without filters)."""
+    if args.legacy and args.no_legacy:
+        raise CliError("--legacy and --no-legacy exclude each other")
+    if args.mine and me is None:
+        raise CliError("--mine needs to know who you are (set git user.email)")
+    if not _status_filtered(args):
+        return proposed
+    query = DecisionQuery(tags=args.tag or [], path=args.path, limit=1_000_000)
+    kept = []
+    for decision in proposed:
+        if (args.tag or args.path) and not DecisionService._matches_query(decision, query):
+            continue
+        legacy = importer.legacy_status_of(decision) is not None
+        if (args.legacy and not legacy) or (args.no_legacy and legacy):
+            continue
+        if args.mine and not same_author(decision.proposed_by, me.id):
+            continue
+        kept.append(decision)
+    return kept
+
+
 def cmd_status(args: argparse.Namespace) -> None:
     service = open_service(args)
     root = service.repository_root
@@ -988,6 +1095,8 @@ def cmd_status(args: argparse.Namespace) -> None:
     policy = service.policy()
     counts = {status: sum(1 for decision in decisions if decision.status == status) for status in STATUSES}
     proposed = [decision for decision in decisions if decision.status == "proposed"]
+    matched = _filter_status_list(args, proposed, me)
+    proposed = matched[:args.limit] if args.limit else matched
     waiting_for_me = [decision for decision in proposed
                       if me is not None and service.may_approve(decision, me, policy)]
     waiting_ids = {decision.id for decision in waiting_for_me}
@@ -997,19 +1106,27 @@ def cmd_status(args: argparse.Namespace) -> None:
     conflicts = [item for item in MergeAnalyzer().analyze(decisions, edges, overlaps=False).findings
                  if item.code == "accepted_decisions_conflict"]
     problems = [*[item for item in report.issues if item.code != "unconfirmed_agent_decision"], *conflicts]
-    groups = group_by_author(proposed)
+    by_author = {author: len(group) for author, group in group_by_author(matched).items()}
     data = {
         "you": me.label() if me else None,
         "counts": counts,
         "required_approvals": policy.required_approvals,
         "awaiting_your_approval": [serialize.brief(decision) for decision in waiting_for_me],
         "proposed": [serialize.brief(decision) for decision in proposed],
-        "proposed_by_author": {author: len(group) for author, group in groups.items()},
+        "proposed_total": len(matched),
+        "proposed_by_author": by_author,
         "awaiting_human_confirmation": [serialize.brief(decision) for decision in unconfirmed],
         "problems": [serialize.issue(item) for item in problems],
     }
     lines = [f"You are {me.label()}" if me else "You are not identified (set git user.email)",
              "Decisions: " + ", ".join(f"{count} {status}" for status, count in counts.items() if count) or "none"]
+    if matched:
+        lines.append("Proposed by: " + ", ".join(f"{author} {count}" for author, count in by_author.items())
+                     + (f" (filtered: {len(matched)} of {counts['proposed']} proposed)" if _status_filtered(args) else ""))
+    if len(proposed) < len(matched):
+        lines.append(f"Showing {len(proposed)} of {len(matched)} proposed; raise --limit, or narrow with "
+                     "--tag, --path, --mine, --no-legacy.")
+
     def proposal_row(decision: Decision) -> str:
         return f"  {decision_row(serialize.brief(decision))}  ({len(decision.approvals)} of {policy.required_approvals} approvals)"
 
@@ -1284,8 +1401,13 @@ def build_parser() -> argparse.ArgumentParser:
         ("reject", cmd_reject, "Reject a proposed decision"),
         ("deprecate", cmd_deprecate, "Retire a decision that no longer applies"),
     ):
-        sub = add(name, handler, help_text)
-        sub.add_argument("id")
+        chosen_word = "proposed" if name == "reject" else "accepted"
+        sub = add(name, handler, help_text + "; give several ids, or choose them with --query / --from-import / --tag")
+        sub.add_argument("ids", nargs="*", metavar="id", help="decision ids (ADR-7 style ids work if the decision was imported with one)")
+        sub.add_argument("--query", metavar="TEXT", help=f"every {chosen_word} decision matching this search text")
+        sub.add_argument("--from-import", metavar="BATCH", help=f"the {chosen_word} decisions of this import file or folder")
+        sub.add_argument("--tag", action="append", metavar="TAG",
+                         help=f"every {chosen_word} decision with this scope tag (for example legacy-status:rejected)")
         sub.add_argument("--reason", "--note", "-m", help='why (required; --note is the same flag)')
         expected_revision_flag(sub)
     sub = add("confirm", cmd_confirm, "Confirm decisions that an AI agent accepted")
@@ -1323,6 +1445,7 @@ def build_parser() -> argparse.ArgumentParser:
     sub.add_argument("--from-import", metavar="BATCH", help="the import file or folder whose decisions are waived")
     sub.add_argument("--all-pairs-in", metavar="FILE", help="a file of decision ids (one per line, or a JSON list)")
     sub.add_argument("--query", help="every decision matching this search text")
+    sub.add_argument("--ids", nargs="+", metavar="ID", help="these decisions (the cluster a review item names)")
     sub.add_argument("--message", "-m", required=True, help='why the pairs are independent ("independent: ...")')
 
     sub = add("comment", cmd_comment, "Add a remark to a decision's history")
@@ -1378,7 +1501,13 @@ def build_parser() -> argparse.ArgumentParser:
                      help="readiness gate: exit 1 and list each missing item when verify_approvals, require_signed_commits, "
                           "CODEOWNERS for .decisions/ or the merge driver are not in place (see docs/rollout-checklist.md)")
 
-    add("status", cmd_status, "Show what needs attention")
+    sub = add("status", cmd_status, "Show what needs attention")
+    sub.add_argument("--tag", action="append", metavar="TAG", help="only proposals with this scope tag")
+    sub.add_argument("--path", metavar="PATH", help="only proposals whose scope covers (or lies under) this path")
+    sub.add_argument("--legacy", action="store_true", help="only proposals imported with a legacy status")
+    sub.add_argument("--no-legacy", action="store_true", help="hide proposals imported with a legacy status")
+    sub.add_argument("--mine", action="store_true", help="only proposals you made")
+    sub.add_argument("--limit", type=int, metavar="N", help="show at most N proposals (the counts above stay whole)")
 
     for name in ("review", "diff"):
         sub = add(name, cmd_review, "Review decision changes against a base branch" if name == "review"
@@ -1450,7 +1579,15 @@ def _hint_missing_driver(args: argparse.Namespace) -> None:
 
 def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
-    args = parser.parse_args(argv)
+    args, extra = parser.parse_known_args(argv)
+    if extra:
+        given = list(sys.argv[1:] if argv is None else argv)
+        message = "unrecognized arguments: " + " ".join(extra)
+        if "--path" in given and not any(item.startswith("-") for item in extra):
+            before = given[given.index("--path") + 1:][:1]
+            message += (f". `--path` takes one path; repeat the flag for each path "
+                        f"(--path {before[0] if before else 'src/a'} --path {extra[0]})")
+        parser.error(message)
     if not getattr(args, "handler", None):
         parser.print_help()
         return 2
