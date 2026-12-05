@@ -62,6 +62,7 @@ class SkippedDecision:
     reference: str
     title: str
     reason: str
+    partners: tuple[dict, ...] = ()      # the decisions it clashes with: {"id", "short_id", "title", "status"} (a bulk accept's conflict hold)
 
 
 @dataclass(frozen=True)

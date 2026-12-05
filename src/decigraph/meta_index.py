@@ -23,7 +23,7 @@ from types import SimpleNamespace
 
 from decigraph import index_cache
 
-_FORMAT = 1
+_FORMAT = 2
 
 
 @dataclass
@@ -35,11 +35,12 @@ class Row:
     revision: int = 0
     paths: list[str] | None = None
     components: list[str] | None = None
+    summary: str = ""
     bad: bool = False
 
     def as_decision_like(self) -> SimpleNamespace:
-        """Enough of a Decision for the overlap and duplicate checks (which read id, status, title and scope)."""
-        return SimpleNamespace(id=self.id, status=self.status, title=self.title,
+        """Enough of a Decision for the overlap and duplicate checks (which read id, status, title, summary and scope)."""
+        return SimpleNamespace(id=self.id, status=self.status, title=self.title, summary=self.summary,
                                scope=SimpleNamespace(paths=self.paths or [], components=self.components or []))
 
 
@@ -69,13 +70,13 @@ class MetaIndex:
                 if row[0] == "!":
                     self.rows[stem] = Row(row[1], stem, bad=True)
                 else:
-                    self.rows[stem] = Row(row[0], stem, row[1], row[2], row[3], row[4], row[5])
+                    self.rows[stem] = Row(row[0], stem, row[1], row[2], row[3], row[4], row[5], row[6])
         except (OSError, ValueError, AttributeError, KeyError, TypeError, IndexError):
             self.rows = {}
 
     def _save(self) -> None:
         rows = {stem: (["!", row.sig] if row.bad else
-                       [row.sig, row.status, row.title, row.revision, row.paths, row.components])
+                       [row.sig, row.status, row.title, row.revision, row.paths, row.components, row.summary])
                 for stem, row in self.rows.items()}
         try:
             self.file.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -126,7 +127,7 @@ class MetaIndex:
                 self.rows[stem] = Row(sig, stem, bad=True)
                 continue
             self.rows[stem] = Row(sig, stem, str(getattr(decision.status, "value", decision.status)), decision.title, decision.revision,
-                                  list(decision.scope.paths), list(decision.scope.components))
+                                  list(decision.scope.paths), list(decision.scope.components), decision.summary or "")
         if changed:
             self._save()
         return self.rows

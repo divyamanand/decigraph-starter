@@ -100,6 +100,8 @@ Only "heuristic" and "off" exist today, and config.yaml accepts only those two.
 """
 from __future__ import annotations
 
+import heapq
+import math
 import re
 from dataclasses import dataclass
 from functools import lru_cache
@@ -120,7 +122,7 @@ CROSS_PATH_MIN_SHARED = 2
 CROSS_PATH_MAX_PER_DECISION = 5
 _TOPICAL_EXAMINED = 60                # topic neighbours looked at per decision (one shared word each is a wide net)
 _CROSS_PATH_MAX_POSTINGS = 40          # a title word used by more accepted decisions than this is not a topic
-_CROSS_PATH_SIGNALS = ("different ", "opposite choices", "it proposes")   # not polarity or duplicates: too noisy across paths
+_CROSS_PATH_SIGNALS = ("different ", "opposite choices", "it proposes")   # kept for callers; review also carries polarity (H72)
 _WEAK_TITLE_WORDS = frozenset("""service services api apis data model models system systems app application layer module
 component components feature features support handle manage management process processing default global shared common
 internal external public private core base main general new old""".split())
@@ -409,8 +411,9 @@ def _cross_path_findings(new: Decision, topics: _TopicIndex, overlapping: set[st
                 f"`decigraph link {new.short_id} related_to {other.short_id} -m \"independent: why\"` (with "
                 "required_triage on, this pair blocks the merge as triage_required until someone does).", (new.id, other.id)))
         elif count >= CROSS_PATH_MIN_SHARED:
-            reasons = [reason for reason in contradiction.contradiction_reasons(new, other)
-                       if reason.startswith(_CROSS_PATH_SIGNALS)]
+            # Parity with propose (H72): every CONTRADICTION signal propose prints for another scope (polarity included) is carried into
+            # review; a plain repeat across paths stays quiet (tests/test_contradiction_recall.py). So a contradiction that was flagged at propose time cannot go silent at review time because the path differs.
+            reasons = [reason for reason in contradiction.contradiction_reasons(new, other) if not overlap.is_repeat_reason(reason)]
             if not reasons:
                 continue
             seen.add(key)
@@ -458,7 +461,8 @@ def review_findings(policy, before, after, coverage: "dict[str, Covering] | None
     if checker is None or checker is _off_checker or not to_check:
         if coverage is not None and to_check:
             coverage.update(covering_accepted([i for i in to_check if i.status == "accepted"],
-                                              [i for i in after.decisions.values() if i.status == "accepted"]))
+                                              [i for i in after.decisions.values() if i.status == "accepted"],
+                                              retired=after.decisions.values()))
         return []
     triage = bool(getattr(policy, "required_triage", False))
     accepted = [item for item in after.decisions.values() if item.status == "accepted"]
@@ -478,6 +482,8 @@ def review_findings(policy, before, after, coverage: "dict[str, Covering] | None
         found = [_as_triage(item, ignored.get(frozenset(item.decision_ids))) for item in found]
     if checker is heuristic_checker:
         found += retired_findings(to_check, list(after.decisions.values()), linked)
+    if coverage is not None:
+        with_retired(coverage, [i for i in to_check if i.status == "accepted"], after.decisions.values())
     return found
 
 
@@ -606,6 +612,33 @@ def _negated_title(title: str) -> bool:
     return bool(set(contradiction._tokens(contradiction._normalise(title))[:3]) & _LEADING_NEGATIONS)
 
 
+REVIVE_MIN_SHARED_TEXT = 3     # topic words (title + summary) a paraphrase with other title words must share
+REVIVE_SAME_SUMMARY = 0.8      # summaries this alike (and at least two topic words long) are the same decision in other words
+_TRAILING_DOUBLE = re.compile(r"(.)\1$")
+
+
+def _loose(word: str) -> str:
+    """logg/log, lin/line, formatt/format: the stemmer is crude, so fold a doubled last letter and a trailing e."""
+    return _TRAILING_DOUBLE.sub(r"\1", word).rstrip("e") or word
+
+
+@lru_cache(maxsize=65536)
+def _text_words(text: str) -> frozenset[str]:
+    """Topic words of a free text (a summary): stems without filler or generic words, technology names KEPT (JSON is the topic of
+    a logging decision), folded by ``_loose``."""
+    weak = {contradiction.title_stem(w) for w in _WEAK_TITLE_WORDS}
+    return frozenset(_loose(word) for word in contradiction.title_stems(text) if word not in weak and len(word) > 2)
+
+
+@lru_cache(maxsize=65536)
+def _revival_words(title: str, summary: str) -> frozenset[str]:
+    return _text_words(title) | _text_words(summary)
+
+
+def revival_words(decision: Decision) -> frozenset[str]:
+    return _revival_words(decision.title, getattr(decision, "summary", "") or "")
+
+
 def is_revival(new: Decision, earlier: Decision, shared: int | None = None) -> bool:
     """Does ``new`` bring back the retired decision ``earlier``: its title again, or the same topic in other words (an overlapping
     scope, at least two strong title words in common, the same stance, and nothing that contradicts it)."""
@@ -619,49 +652,69 @@ def is_revival(new: Decision, earlier: Decision, shared: int | None = None) -> b
     mine, other = _strong_title_words(new.title), _strong_title_words(earlier.title)
     common = len(mine & other) if shared is None else shared
     smaller = min(len(mine), len(other)) or 1
-    if common < REVIVE_MIN_SHARED or (common / smaller < 0.5 and common < 3):
-        return False
+    corroborated = common >= 3 or common / smaller >= 0.75 or len(revival_words(new) & revival_words(earlier)) >= REVIVE_MIN_SHARED_TEXT
+    if common < REVIVE_MIN_SHARED or (common / smaller < 0.5 and common < 3) or not corroborated:   # two shared words alone are noise (R9 r7)
+        # H73: other title words, same topic: the summary says the same thing, or title + summary share most of their topic words
+        mine_text, other_text = _text_words(getattr(new, "summary", "") or ""), _text_words(getattr(earlier, "summary", "") or "")
+        same_summary = len(mine_text) >= 2 and len(other_text) >= 2 and overlap.jaccard(mine_text, other_text) >= REVIVE_SAME_SUMMARY
+        mine_all, other_all = revival_words(new), revival_words(earlier)
+        together = len(mine_all & other_all)
+        if not (same_summary or (together >= REVIVE_MIN_SHARED_TEXT
+                                 and together / (min(len(mine_all), len(other_all)) or 1) >= 0.6)):
+            return False
     if not (overlap.scope_less(new) or overlap.scope_less(earlier)
             or overlap.scopes_overlap(new.scope.paths, new.scope.components, earlier.scope.paths, earlier.scope.components)):
         return False
     return all(overlap.is_repeat_reason(reason) for reason in contradiction.contradiction_reasons(new, earlier))     # not a contradiction
 
 
+def _retired_postings(old: list[Decision]) -> dict[str, list[Decision]]:
+    postings: dict[str, list[Decision]] = {}
+    for item in old:
+        for word in revival_words(item) | _strong_title_words(item.title):
+            postings.setdefault(word, []).append(item)
+    return postings
+
+
+def revived_decisions(new: Decision, old: list[Decision], postings: dict[str, list[Decision]],
+                      linked: "set[frozenset[str]] | frozenset" = frozenset(), limit: int = REVIVE_PER_DECISION) -> list[Decision]:
+    """The retired decisions ``new`` brings back, most alike first (found through the words index, not by scanning ``old``)."""
+    mine = revival_words(new) | _strong_title_words(new.title)
+    tokens = _title_set(new.title)
+    counts: dict[str, int] = {}
+    found: dict[str, Decision] = {}
+    for word in mine:
+        posting = postings.get(word, ())
+        if len(posting) > _RETIRED_POSTINGS_MAX:
+            continue
+        for item in posting:
+            counts[item.id] = counts.get(item.id, 0) + 1
+            found[item.id] = item
+    for item in old:        # an exact or near-identical title needs no shared strong word (every word may be generic)
+        if item.id not in found and len(old) <= _RETIRED_POSTINGS_MAX and tokens and tokens == _title_set(item.title):
+            counts[item.id], found[item.id] = REVIVE_MIN_SHARED, item
+    result: list[Decision] = []
+    for identifier in sorted(counts, key=lambda i: (-counts[i], i)):
+        earlier = found[identifier]
+        if earlier.id == new.id or frozenset((new.id, earlier.id)) in linked or len(result) >= limit:
+            continue
+        if is_revival(new, earlier):
+            result.append(earlier)
+    return result
+
+
 def retired_findings(to_check: list[Decision], everything: list[Decision],
                      linked: set[frozenset[str]]) -> list[CandidateFinding]:
     """New decisions that revive a RETIRED one (rejected, superseded, deprecated): its title again, or the same topic in
-    other words in an overlapping scope. The retired decision is looked up through its strong title words, so the cost
-    does not grow with the number of retired decisions."""
+    other words (title and summary) in an overlapping scope. The retired decision is looked up through its topic words,
+    so the cost does not grow with the number of retired decisions."""
     old = [item for item in everything if item.status in RETIRED_STATUSES]
     if not old:
         return []
-    postings: dict[str, list[Decision]] = {}
-    for item in old:
-        for word in _strong_title_words(item.title):
-            postings.setdefault(word, []).append(item)
+    postings = _retired_postings(old)
     findings = []
     for new in sorted(to_check, key=lambda item: (item.created_at, item.id)):
-        mine = _strong_title_words(new.title)
-        tokens = _title_set(new.title)
-        counts: dict[str, int] = {}
-        found: dict[str, Decision] = {}
-        for word in mine:
-            posting = postings.get(word, ())
-            if len(posting) > _RETIRED_POSTINGS_MAX:
-                continue
-            for item in posting:
-                counts[item.id] = counts.get(item.id, 0) + 1
-                found[item.id] = item
-        for item in old:        # an exact or near-identical title needs no shared strong word (every word may be generic)
-            if item.id not in found and len(old) <= _RETIRED_POSTINGS_MAX and tokens and tokens == _title_set(item.title):
-                counts[item.id], found[item.id] = REVIVE_MIN_SHARED, item
-        made = 0
-        for identifier in sorted(counts, key=lambda i: (-counts[i], i)):
-            earlier = found[identifier]
-            if earlier.id == new.id or frozenset((new.id, earlier.id)) in linked or made >= REVIVE_PER_DECISION:
-                continue
-            if not is_revival(new, earlier, counts[identifier]):
-                continue
+        for earlier in revived_decisions(new, old, postings, linked):
             how = {"rejected": "was rejected", "superseded": "was superseded", "deprecated": "was deprecated"}[earlier.status]
             findings.append(CandidateFinding(
                 REVIVES_CODE, "warning",
@@ -669,7 +722,6 @@ def retired_findings(to_check: list[Decision], everything: list[Decision],
                 f"Read why (`decigraph show {earlier.short_id}`) before bringing the choice back; if the situation changed, say so "
                 f"in the new decision and link it (`decigraph link {new.short_id} related_to {earlier.short_id} -m \"why now\"`).",
                 (new.id, earlier.id)))
-            made += 1
     return findings
 
 
@@ -688,6 +740,30 @@ class Covering:
     complete: bool = True                             # False when the scan stopped early (total is then "at least")
 
 
+def _rank_by_topic(new: Decision, rows: dict[str, list], cap: int) -> list[list]:
+    """The ``cap`` covering rows that share most of the NEW decision's wording, rare words counting more: in a folder with 36
+    decisions that all say "refund", the one that says "original payment method" is the one that matters. Title and summary
+    words are used (technology names too); a word every row has carries no weight. Rows sharing no word keep the scope order."""
+    mine = revival_words(new)
+    common: dict[str, frozenset[str]] = {}
+    frequency: dict[str, int] = {}
+    for key, row in rows.items():
+        found = revival_words(row[0]) & mine
+        if found:
+            common[key] = found
+            for word in found:
+                frequency[word] = frequency.get(word, 0) + 1
+    size = len(rows) + 1
+    weight = {word: math.log(size / (1 + count)) + 0.5 for word, count in frequency.items()}
+
+    def order(row: list) -> tuple:
+        found = common.get(row[0].id)
+        score = round(sum(weight[word] for word in found), 3) if found else 0.0
+        return (-score, row[3], not row[1].startswith("same scope"), -row[2], row[0].short_id)
+
+    return heapq.nsmallest(cap, rows.values(), key=order)
+
+
 def _cover_entry(new: Decision, scope_hits, topics: "_TopicIndex | None", cap: int, complete: bool = True) -> Covering:
     mine = _strong_title_words(new.title)
     rows: dict[str, list] = {}
@@ -702,12 +778,33 @@ def _cover_entry(new: Decision, scope_hits, topics: "_TopicIndex | None", cap: i
         for other, words, _count in topics.neighbours(new, set(rows), min_shared=1 if overlap.scope_less(new) else CROSS_PATH_MIN_SHARED, limit=cap * 4):
             if other.id != new.id and other.status == "accepted":
                 rows[other.id] = [other, "same topic (" + ", ".join(words[:3]) + ")", len(words), False]
-    ranked = sorted(rows.values(), key=lambda row: (-row[2], row[3], not row[1].startswith("same scope"), row[0].short_id))
-    return Covering(new, tuple((row[0], row[1]) for row in ranked[:cap]), len(ranked), complete)
+    ranked = _rank_by_topic(new, rows, cap)
+    return Covering(new, tuple((row[0], row[1]) for row in ranked), len(rows), complete)
 
 
-def covering_accepted(targets: list[Decision], accepted: list[Decision], cap: int = COVER_CAP) -> dict[str, Covering]:
-    """For each target the other accepted decisions that cover its path, component or topic (one pass over an index)."""
+def retired_rows(new: Decision, old: list[Decision], postings: dict[str, list[Decision]]) -> list[tuple[Decision, str]]:
+    return [(earlier, f"RETIRED, {earlier.status}: the same topic was dropped before; read why with `decigraph show {earlier.short_id}`")
+            for earlier in revived_decisions(new, old, postings)]
+
+
+def with_retired(entries: dict[str, Covering], targets: list[Decision], everything: Iterable[Decision]) -> None:
+    """Put the retired decisions a target revives at the top of its covering list, marked as retired (``entries`` is updated)."""
+    old = [item for item in everything if item.status in RETIRED_STATUSES]
+    if not old:
+        return
+    postings = _retired_postings(old)
+    for new in targets:
+        extra = retired_rows(new, old, postings)
+        if not extra:
+            continue
+        entry = entries.get(new.id) or Covering(new, (), 0, True)
+        entries[new.id] = Covering(new, tuple(extra) + entry.covered_by, entry.total + len(extra), entry.complete)
+
+
+def covering_accepted(targets: list[Decision], accepted: list[Decision], cap: int = COVER_CAP,
+                      retired: Iterable[Decision] = ()) -> dict[str, Covering]:
+    """For each target the other accepted decisions that cover its path, component or topic (one pass over an index), ranked by
+    how much wording they share with the target; with ``retired`` also the rejected/deprecated/superseded decisions it revives."""
     pool = overlap.OverlapIndex(accepted)
     topics = _TopicIndex([item for item in accepted if item.status == "accepted"])
     result: dict[str, Covering] = {}
@@ -725,6 +822,9 @@ def covering_accepted(targets: list[Decision], accepted: list[Decision], cap: in
             if reason:
                 hits.append(overlap.Overlap(other, reason))
         result[new.id] = _cover_entry(new, hits, topics, cap, complete)
+    retired = list(retired)
+    if retired:
+        with_retired(result, targets, retired)
     return result
 
 

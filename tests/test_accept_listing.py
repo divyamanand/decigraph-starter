@@ -49,7 +49,7 @@ def test_accept_lists_the_accepted_decisions_that_cover_the_same_path(repo, caps
     new = add(service, "Session cache entries expire after an hour", accept=False)
     code, out, _ = cli(capsys, "accept", new.id)
     assert code == 0
-    assert "Read these before signing" in out
+    assert "Read these now" in out and "ALREADY recorded" in out
     assert "Sessions live in Memcached" in out and "Cookies are HttpOnly" in out
     assert "Billing exports are nightly" not in out
 
@@ -84,7 +84,7 @@ def test_accept_with_nothing_covering_it_prints_no_list(repo, capsys):
     data = json.loads(out)
     assert data["read_before_signing"] == [] and data["read_before_signing_total"] == 0
     code, out, _ = cli(capsys, "accept", add(service, "Cookies are HttpOnly for web", paths=["src/other"], accept=False).id)
-    assert "Read these before signing" not in out
+    assert "Read these now" not in out
 
 
 def test_the_list_is_capped_and_the_rest_is_counted(repo, capsys):
@@ -121,7 +121,7 @@ def test_bulk_accept_text_names_the_titles(repo, capsys):
     add(service, "Session cache entries expire after an hour", accept=False)
     add(service, "Cookies are HttpOnly", accept=False)
     code, out, _ = cli(capsys, "accept", "--all-ready")
-    assert "Read these before signing" in out and "Sessions live in Memcached" in out
+    assert "Read these now" in out and "ALREADY recorded" in out and "Sessions live in Memcached" in out
 
 
 # ---------------------------------------------------------------- the pull request comment
