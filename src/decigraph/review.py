@@ -1356,7 +1356,11 @@ def _cluster_candidate_findings(items, before: State) -> list[Finding]:
         if root in clusters:
             clustered.setdefault((root, item.code), []).append(item)
     absorbed = {id(item) for group in clustered.values() for item in group}
+    stars = _star_groups([item for item in items if id(item) not in absorbed and item.code in pair_codes
+                          and len(item.decision_ids) == 2], fresh)
+    absorbed |= {id(item) for group in stars.values() for item in group}
     out = [Finding(item.code, item.level, item.message, item.decision_ids) for item in items if id(item) not in absorbed]
+    out.extend(_star_findings(stars, before))
     for (root, code), group in clustered.items():
         ids = sorted({identifier for item in group for identifier in item.decision_ids})
         level = "error" if any(item.level == "error" for item in group) else group[0].level
@@ -1369,6 +1373,40 @@ def _cluster_candidate_findings(items, before: State) -> list[Finding]:
             f"{group[0].message.split(' (')[0][:160]}).{blocks} If they are independent (a templated import, say), a person "
             f"who proposed none of them settles the whole cluster with one command: `{command}`. If they really "
             "conflict, link the pairs `conflicts_with` or supersede one of each pair.", tuple(ids), count=len(group)))
+    return out
+
+
+STAR_MIN_PARTNERS = 3         # one new decision flagged against this many older ones on the same ground is ONE item
+STAR_LISTED_MAX = 8           # partners named in the message; the waive command always carries every id
+
+
+def _star_groups(pairs, fresh) -> dict:
+    """AF5: pair findings of ONE decision new in this change against several older decisions, grouped by that decision."""
+    groups: dict[tuple[str, str], list] = {}
+    for item in pairs:
+        newer = [identifier for identifier in item.decision_ids if fresh(identifier)]
+        if len(newer) == 1:
+            groups.setdefault((newer[0], item.code), []).append(item)
+    return {key: group for key, group in groups.items() if len(group) >= STAR_MIN_PARTNERS}
+
+
+def _star_findings(stars: dict, before: State) -> list[Finding]:
+    """One triage_required (or candidate_conflict) item per new decision with its partners listed and ONE waive command."""
+    out: list[Finding] = []
+    for (root, code), group in stars.items():
+        partners = sorted({identifier for item in group for identifier in item.decision_ids if identifier != root})
+        level = "error" if any(item.level == "error" for item in group) else group[0].level
+        listed = ", ".join(f"{identifier[:12]}" for identifier in partners[:STAR_LISTED_MAX]) + (
+            f" and {len(partners) - STAR_LISTED_MAX} more" if len(partners) > STAR_LISTED_MAX else "")
+        command = f"decigraph triage waive --around {root} --ids {root} {' '.join(partners)} -m \"independent: why\""
+        blocks = " It blocks the merge until it is triaged." if level == "error" else ""
+        out.append(Finding(
+            code, level,
+            f"One decision ({root[:12]}) is flagged against {len(partners)} accepted decisions that cover the same "
+            f"scope ({listed}); the first pair reads: {group[0].message.split(' (')[0][:160]}.{blocks} If they are "
+            f"independent, a person who proposed none of them settles every pair with one command: `{command}`. If "
+            "it really conflicts with some, link those pairs `conflicts_with` or supersede one of each pair.",
+            (root, *partners), count=len(group)))
     return out
 
 

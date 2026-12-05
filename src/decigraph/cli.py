@@ -908,7 +908,7 @@ def cmd_triage(args: argparse.Namespace) -> None:
         selected = [d for d in service.search(args.query, DecisionQuery(statuses={"proposed", "accepted"}, limit=1_000_000))]
     if not selected:
         raise CliError("No decisions matched; nothing to waive")
-    result = service.waive_candidate_pairs([d.id for d in selected], actor=actor, note=args.message)
+    result = service.waive_candidate_pairs([d.id for d in selected], actor=actor, note=args.message, around=args.around)
     count = len(result.edges)
     data = {"waived_pairs": count, "decisions": len(selected), "event": result.event.event_id if result.event else None,
             "warnings": [{"code": w.code, "message": w.message} for w in result.warnings]}
@@ -1653,6 +1653,7 @@ def build_parser() -> argparse.ArgumentParser:
     sub.add_argument("--all-pairs-in", metavar="FILE", help="a file of decision ids (one per line, or a JSON list)")
     sub.add_argument("--query", help="every decision matching this search text")
     sub.add_argument("--ids", nargs="+", metavar="ID", help="these decisions (the cluster a review item names)")
+    sub.add_argument("--around", metavar="ID", help="only the pairs that involve this decision (one new decision against its partners)")
     sub.add_argument("--message", "-m", required=True, help='why the pairs are independent ("independent: ...")')
 
     sub = add("comment", cmd_comment, "Add a remark to a decision's history")

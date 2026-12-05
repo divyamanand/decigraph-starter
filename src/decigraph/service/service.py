@@ -641,7 +641,8 @@ class DecisionService:
     BULK_WAIVER_MARK = "[bulk-waiver n="
     BULK_SIGNOFF_MARK = "[bulk: true n="
 
-    def waive_candidate_pairs(self, decision_ids: Iterable[str], *, actor: Actor, note: str) -> ActionResult:
+    def waive_candidate_pairs(self, decision_ids: Iterable[str], *, actor: Actor, note: str,
+                              around: str | None = None) -> ActionResult:
         """H41: one human, journaled bulk triage waiver for every candidate-conflict pair AMONG ``decision_ids``.
 
         One ``link`` event carries a related_to edge per pair, so each pair counts exactly like a person's own
@@ -660,9 +661,12 @@ class DecisionService:
             accepted = [item.model_copy(update={"status": "accepted"}) for item in decisions]
             pairs: dict[frozenset[str], tuple[Decision, Decision]] = {}
             by_id = {item.id: item for item in decisions}
+            around_id = before.get(around).id if around else None
             for item in candidates.heuristic_checker(decisions, accepted, set()):
                 if item.code == candidates.CONFLICT_CODE and len(item.decision_ids) == 2:
                     left, right = (by_id[i] for i in item.decision_ids)
+                    if around_id is not None and around_id not in (left.id, right.id):
+                        continue              # one new decision against its partners: not the partners among themselves
                     pairs[frozenset((left.id, right.id))] = (left, right)
             existing = {edge.edge_id: edge for edge in before.edges}
             creators: dict | None = None                       # edge id -> its newest journal event, read once and only if needed
