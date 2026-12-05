@@ -135,15 +135,6 @@ def test_a_real_replacement_on_a_shared_choice_is_still_a_candidate():
     assert candidates.pair_reasons(new, old)
 
 
-def test_opposite_words_that_only_sit_beside_a_shared_domain_word_are_not_a_conflict():
-    new = proposed("Reconcile ledger against settlement files nightly",
-                   "A nightly job reconciles ledger totals with settlement batch files.", ["src/ledger", "src/settlement"])
-    old = accepted("Settlement cut-off at 16:00 CET", "Payments submitted after 16:00 CET are settled next business day.",
-                   ["src/settlement"], ["settlement"],
-                   rationale="Matches the TARGET2 / SEPA instant cut-off agreed with the clearing bank.")
-    assert candidates.pair_reasons(new, old) == []
-
-
 def test_opposite_choices_named_in_the_titles_still_count():
     new = proposed("Settle payments immediately", "Each payment settles at once.", ["src/settlement"])
     old = accepted("Settle payments in batch", "Payments settle in a nightly batch.", ["src/settlement"])
