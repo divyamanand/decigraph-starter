@@ -955,17 +955,20 @@ class DecisionService:
         return self.get(reference).id
 
     def accepted_rows(self) -> list:
-        """Every accepted decision with just what the coverage listing reads (id, short_id, status, title, scope).
+        return self.rows_with_status(("accepted",))
+
+    def rows_with_status(self, statuses: tuple[str, ...]) -> list:
+        """Every decision in one of ``statuses`` with just what the coverage listing reads (id, short_id, status, title, summary, scope).
 
         From the metadata index when it is usable (no decision file is parsed), else from the full records. A single
         ``accept`` at 5,000 decisions must stay under the write budget, so it must not load every record."""
         index = meta_index.open_index(self.repository_root, self.decisions.storage_dir)
         rows = index.refresh() if index is not None else {}
         if index is None or index.bad():
-            return self.list(DecisionQuery(statuses={"accepted"}, limit=1_000_000))
+            return self.list(DecisionQuery(statuses=set(statuses), limit=1_000_000))
         found = []
         for row in rows.values():
-            if row.status != "accepted":
+            if row.status not in statuses:
                 continue
             light = row.as_decision_like()
             light.short_id = row.id[:12]

@@ -9,12 +9,15 @@ change is defined in [docs/semver-policy.md](docs/semver-policy.md).
 ## [Unreleased]
 
 ### Added
-- `decigraph accept` prints "Read these before signing": the other accepted decisions that cover the same path, component or topic (five, then a count);
+- `decigraph accept` shows "Read these before you accept" first when a person is at the terminal (answer `y` to record; `--yes`, `--json` or no terminal print it after, under a heading that says the accept is already recorded) with the other accepted decisions that cover the same path, component or topic (five, then a count, ranked by shared wording so the contradicted one is near the top; retired decisions the text revives are listed first, marked `RETIRED`);
   `--json` has `read_before_signing`; a bulk accept lists them per decision. The review comment gains "Read these before approving" for every decision
   accepted in the change (also in `review --format json` as `covering`). None of it depends on the contradiction word lists, and it is also made when `candidate_check` is off.
 - `revives_retired_decision` (warning, replaces `superseded_repeat`): a new decision that brings back a rejected, superseded or deprecated one, by its title or by the
   same topic in other words in an overlapping scope. `propose` says "This revives a retired decision" (`retired_matches` in `--json`).
 ### Changed
+- Review carries the propose-time topic hint across paths: a decision on another path whose text contradicts an accepted decision (two shared topic words, polarity included) is a `cross_path_candidate` warning instead of passing silently. A plain repeat on another path stays quiet.
+- `revives_retired_decision` also finds a paraphrase: title and summary words are compared (an identical summary under a new title, or most topic words shared), and two shared title words alone no longer fire it.
+- A single `decigraph accept` runs the conflict screen a bulk accept runs (refused until linked, or `--include-conflicts`); bulk skip messages name both decisions (no `<other>` placeholder, balanced backticks), `--json` has `partners` per held decision and the text names the first ten.
 - Contradiction recall: the word lists cover technology swaps (thiserror/anyhow, env_logger/tracing, SwiftUI/UIKit, DX12/Vulkan/Metal, AES/3DES ...), skipped or
   disabled safeguards ("skip encryption", "disable MFA", "password only", "retries set to zero", "never rollback"), unlimited and forever as numbers, opt-in versus on by default,
   where state is stored, encryption in transit only, views versus tables and history versus overwrite. Measured on 46 pairs written beforehand: 32 to 35 caught; 21 to 45 of 45 on the reproductions.

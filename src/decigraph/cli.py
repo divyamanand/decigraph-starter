@@ -471,16 +471,72 @@ def _accepted_now(service) -> list:
     return service.accepted_rows()          # light rows: the listing reads id, title, status and scope only
 
 
+def _retired_now(service) -> list:
+    return service.rows_with_status(candidates.RETIRED_STATUSES)
+
+
+def _read_heading(*, recorded: bool) -> str:
+    if recorded:
+        return ("Read these now: your accept is ALREADY recorded (this run was not interactive, so the list could not come first). "
+                "These accepted decisions cover the same scope or topic; if one clashes, `decigraph link <new> conflicts_with <old>`, "
+                "supersede it, or deprecate the new decision:")
+    return ("Read these before you accept (accepted decisions that cover the same scope or topic, and retired decisions it "
+            "may bring back; if one clashes, answer n and use `decigraph link <new> conflicts_with <old>` or supersede it):")
+
+
+def _coverage_for(service, decisions: list):
+    return candidates.covering_accepted(decisions, _accepted_now(service), retired=_retired_now(service))
+
+
 def _read_before_signing(service, result) -> tuple[dict, list[str]]:
     """AD1: the other accepted decisions that cover the accepted decision's scope or topic (a person reads them; no wording check)."""
     chosen = [d for d in result.decisions if d.status == "accepted"]
-    entry = candidates.covering_accepted(chosen, _accepted_now(service)).get(chosen[0].id) if chosen else None
+    entry = _coverage_for(service, chosen).get(chosen[0].id) if chosen else None
     data = {"read_before_signing": candidates.cover_json(entry) if entry else [],
             "read_before_signing_total": entry.total if entry else 0}
     if entry is None or not entry.covered_by:
         return data, []
-    return data, ["Read these before signing (accepted decisions that cover the same scope or topic; if one clashes, "
-                  "`decigraph link <new> conflicts_with <old>` or supersede it):", *candidates.cover_lines(entry)]
+    return data, [_read_heading(recorded=True), *candidates.cover_lines(entry)]
+
+
+def _interactive(args: argparse.Namespace) -> bool:
+    return not (args.json or getattr(args, "yes", False)) and sys.stdin.isatty() and sys.stdout.isatty()
+
+
+def _screen_single_accept(args: argparse.Namespace, reference: str) -> None:
+    """H77: a single accept gets the screen a bulk accept gets (the propose-time detector, so the two agree), and where a
+    person is at the terminal the covering list comes BEFORE the accept is recorded."""
+    service = open_service(args)
+    try:
+        decision = service.get(reference)
+    except Exception:
+        return                      # the accept itself reports an unknown id
+    if decision.status != "proposed":
+        return
+    found = service.overlaps_for(decision)
+    relevant = {item.decision.id: item.decision for item in (*found.overlaps, *found.elsewhere) if item.decision.status == "accepted"}
+    relevant.update({item.decision.id: item.decision for item in found.duplicates if item.decision.status == "accepted"})
+    linked = {frozenset((e.source_id, e.target_id)) for e in service.edges.list_all()
+              if decision.id in (e.source_id, e.target_id)}
+    held = _clash_pairs([decision], list(relevant.values()), linked).get(decision.id)
+    if held is not None and not args.include_conflicts:
+        partner = held.partners[0]
+        raise CliError(f"Not accepted: '{decision.title}' ({decision.short_id}) may conflict with accepted '{partner['title']}' "
+                       f"({partner['short_id']}). If they conflict: `decigraph link {decision.short_id} conflicts_with "
+                       f"{partner['short_id']}` or supersede it. If they are independent, a person who proposed neither links them "
+                       f"with `decigraph link {decision.short_id} related_to {partner['short_id']} -m \"independent: why\"`. "
+                       "To accept anyway add --include-conflicts.")
+    if not _interactive(args):
+        return
+    entry = _coverage_for(service, [decision]).get(decision.id)
+    if entry is not None and entry.covered_by:
+        print("\n".join([_read_heading(recorded=False), *candidates.cover_lines(entry)]))
+    try:
+        answer = input(f"Record your accept of '{decision.title}'? [y/N] ")
+    except EOFError:
+        answer = ""
+    if answer.strip().lower() not in ("y", "yes"):
+        raise CliError("Not accepted (you answered no). Nothing was recorded.")
 
 
 def _bulk_sign_off(name: str, done: str, call: Callable, reading=None) -> Callable[[argparse.Namespace], None]:
@@ -492,6 +548,8 @@ def _bulk_sign_off(name: str, done: str, call: Callable, reading=None) -> Callab
         by_rule = bool(args.all_ready or args.query or args.from_import or args.tag)
         if len(ids) == 1 and not by_rule:
             args.id = ids[0]
+            if name == "accept":
+                _screen_single_accept(args, ids[0])
             return single(args)
         if not ids and not by_rule:
             raise CliError(f"Give a decision id (or several), or choose some with --all-ready, --query TEXT, "
@@ -540,12 +598,37 @@ _UUID_IN_REASON = re.compile(r"dec_[0-9a-f]{32}")
 _OTHER_DECISION = re.compile(r"'[^']*' \([^)]*\)")
 _LINK_COMMAND = re.compile(r"decigraph link \S+ conflicts_with \S+")
 SKIP_GROUPS_SHOWN = 8
+CLASH_LINES_SHOWN = 10         # held conflict pairs the text summary names one by one (--json has every one)
 
 
 def _reason_key(reason: str) -> str:
     """One key per kind of skip: ids, titles and short ids of the other decision do not split a group."""
     return _LINK_COMMAND.sub("decigraph link A conflicts_with B", _OTHER_DECISION.sub("<other>", _UUID_IN_REASON.sub("<id>", reason)))
 CONFLICT_CHECK_MAX = 10_000   # above this many chosen decisions the conflict look-up is left to `decigraph review` (about 6 ms each)
+
+
+def _clash_pairs(ready: list, accepted: list, linked: set) -> dict:
+    """The screen a bulk accept and a single accept share: each proposal in ``ready`` as if accepted, against ``accepted`` (and
+    each other), by the candidate check. Returns {proposal id: SkippedDecision naming both decisions}."""
+    from decigraph.service.results import SkippedDecision
+    pretend = [d.model_copy(update={"status": "accepted"}) for d in ready]
+    pool = {d.id: d for d in accepted}
+    pool.update({d.id: d for d in pretend})
+    held: dict[str, SkippedDecision] = {}
+    for finding in candidates.heuristic_checker(pretend, list(pool.values()), linked):
+        if finding.code not in (candidates.CONFLICT_CODE, candidates.DUPLICATE_CODE) or len(finding.decision_ids) != 2:
+            continue
+        new, other = finding.decision_ids
+        if new in held:
+            continue
+        mine, theirs = pool[new], pool[other]
+        where = "accepted" if theirs.id not in {d.id for d in ready} else "chosen in this same batch"
+        held[new] = SkippedDecision(new, mine.title, (
+            f"'{mine.title}' ({mine.short_id}) may conflict with '{theirs.title}' ({theirs.short_id}), which is {where}: "
+            f"not accepted in bulk. Decide with `decigraph link {mine.short_id} conflicts_with {theirs.short_id}`, supersede it, "
+            f"or `decigraph link {mine.short_id} related_to {theirs.short_id} -m \"independent: why\"`; or use --include-conflicts."),
+            ({"id": theirs.id, "short_id": theirs.short_id, "title": theirs.title, "status": where},))
+    return held
 
 
 def _hold_back_conflicts(service, proposals: list, *, include_legacy: bool) -> tuple[list, int]:
@@ -559,24 +642,8 @@ def _hold_back_conflicts(service, proposals: list, *, include_legacy: bool) -> t
     if len(ready) > CONFLICT_CHECK_MAX:
         return [], len(ready)
     accepted = service.list(DecisionQuery(statuses={"accepted"}, limit=1_000_000))
-    pretend = [d.model_copy(update={"status": "accepted"}) for d in ready]
-    pool = {d.id: d for d in accepted}
-    pool.update({d.id: d for d in pretend})
     linked = {frozenset((e.source_id, e.target_id)) for e in service.edges.list_all()}
-    titles = {d.id: d for d in pool.values()}
-    held: dict[str, SkippedDecision] = {}
-    for finding in candidates.heuristic_checker(pretend, list(pool.values()), linked):
-        if finding.code not in (candidates.CONFLICT_CODE, candidates.DUPLICATE_CODE) or len(finding.decision_ids) != 2:
-            continue
-        new, other = finding.decision_ids
-        if new in held:
-            continue
-        mine, theirs = titles[new], titles[other]
-        held[new] = SkippedDecision(new, mine.title, (
-            f"may conflict with '{theirs.title}' ({theirs.short_id}), which is "
-            f"{'accepted' if theirs.id not in {d.id for d in ready} else 'chosen in this same batch'}: "
-            f"not accepted in bulk (decide with `decigraph link {mine.short_id} conflicts_with {theirs.short_id}`, "
-            f"supersede, or `link ... related_to -m \"independent: why\"`; or use --include-conflicts)"))
+    held = _clash_pairs(ready, accepted, linked)
     return list(held.values()), 0
 
 
@@ -592,7 +659,8 @@ def _report_sign_off(args: argparse.Namespace, result, unchecked: int = 0, servi
     data = {"action": result.action, "done": len(result.decisions), "accepted": len(accepted),
             "awaiting_more_approvals": len(waiting), "skipped": len(result.skipped),
             "ids": [d.id for d in result.decisions],
-            "skipped_decisions": [{"id": item.reference, "title": item.title, "reason": item.reason}
+            "skipped_decisions": [{"id": item.reference, "title": item.title, "reason": item.reason,
+                                   **({"partners": list(item.partners)} if item.partners else {})}
                                   for item in result.skipped],
             "warnings": [{"code": w.code, "message": w.message} for w in result.warnings
                          if w.code != "awaiting_approvals"]}
@@ -608,10 +676,28 @@ def _report_sign_off(args: argparse.Namespace, result, unchecked: int = 0, servi
     if waiting:
         lines.append(f"  {len(waiting)} of them stay proposed until enough approvals are in "
                      f"({len(accepted)} became accepted).")
-    if result.skipped:
-        lines.append(f"Skipped {len(result.skipped)} (each judged on its own; the rest went through):")
+    clashing = [item for item in result.skipped if item.partners]
+    if clashing:
+        # H77: name BOTH decisions of every held pair (the first CLASH_LINES_SHOWN here, every one with --json)
+        lines.append(f"Held back {len(clashing)} that may conflict with another decision (--json names every pair):")
+        for item in clashing[:CLASH_LINES_SHOWN]:
+            partner = item.partners[0]
+            lines.append(f"  '{item.title}' ({item.reference[:12]}) may conflict with '{partner['title']}' ({partner['short_id']}, {partner['status']})")
+        if len(clashing) > CLASH_LINES_SHOWN:
+            lines.append(f"  ... and {len(clashing) - CLASH_LINES_SHOWN} more held pairs")
+        first = clashing[0]
+        lines.append(f"  Decide each, for example `decigraph link {first.reference[:12]} conflicts_with {first.partners[0]['short_id']}`, "
+                     "supersede, or a related_to link with \"independent: why\" by a person who proposed neither; or accept with "
+                     "--include-conflicts.")
+        groups = {}
+        for item in result.skipped:
+            if not item.partners:
+                groups.setdefault(_reason_key(item.reason), []).append(item)
+    if groups:
+        lines.append(f"Skipped {sum(len(items) for items in groups.values())} (each judged on its own; the rest went through):")
         ordered = sorted(groups.items(), key=lambda pair: -len(pair[1]))
         for reason, items in ordered[:SKIP_GROUPS_SHOWN]:
+            reason = reason.replace("<other>", "another decision").replace("<id>", "its id")
             sample = ", ".join(f"{item.title or item.reference} ({item.reference[:12]})" for item in items[:3])
             lines.append(f"  {len(items)} x {reason}" + (f"\n      e.g. {sample}" if sample else ""))
         if len(ordered) > SKIP_GROUPS_SHOWN:
@@ -625,12 +711,13 @@ def _report_sign_off(args: argparse.Namespace, result, unchecked: int = 0, servi
                      "`decigraph review`, which lists the candidate conflicts among them.")
     covered = []
     if service is not None and accepted:
-        entries = candidates.covering_accepted(accepted, _accepted_now(service))
+        entries = candidates.covering_accepted(accepted, _accepted_now(service), retired=_retired_now(service))
         covered = [entries[d.id] for d in accepted if entries[d.id].covered_by]
         data["read_before_signing"] = [{"id": e.decision.id, "title": e.decision.title, "total": e.total,
                                         "covering": candidates.cover_json(e)} for e in covered]
     if covered:
-        lines.append("Read these before signing (accepted decisions that cover the same scope or topic as the ones you just accepted):")
+        lines.append("Read these now: the accepts above are ALREADY recorded (a bulk accept cannot stop to ask). Accepted decisions that "
+                     "cover the same scope or topic as the ones you just accepted, and retired decisions they may bring back:")
         for entry in covered[:COVER_LISTED_DECISIONS]:
             lines.append(f"  {entry.decision.short_id}  {entry.decision.title}")
             lines += candidates.cover_lines(entry, "    ")
@@ -663,6 +750,8 @@ def _bulk_retire(name: str, done: str, call: Callable, chosen_status: str) -> Ca
         by_rule = bool(args.query or args.from_import or args.tag)
         if len(ids) == 1 and not by_rule:
             args.id = ids[0]
+            if name == "accept":
+                _screen_single_accept(args, ids[0])
             return single(args)
         if not ids and not by_rule:
             raise CliError(f"Give a decision id (or several), or choose some with --query TEXT, --from-import BATCH or "
@@ -1395,6 +1484,9 @@ def build_parser() -> argparse.ArgumentParser:
         sub.add_argument("--include-conflicts", action="store_true",
                          help="also take proposals the candidate check flags as possibly conflicting with an accepted "
                               "decision (skipped and listed by default when chosen with the options above)")
+        sub.add_argument("--yes", "-y", action="store_true",
+                         help="do not stop to show the covering decisions first (also the behaviour without a terminal: "
+                              "the list is printed after the accept is recorded)")
         sub.add_argument("--note", "-m")
         expected_revision_flag(sub)
     for name, handler, help_text in (

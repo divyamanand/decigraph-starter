@@ -612,6 +612,23 @@ def _orders_on_postgres(repo):
     return service
 
 
+def scope_laundering_contradiction(repo):
+    """B2: the text contradicts an accepted decision on another path (propose flags it); review carries the hint as a warning."""
+    service, _, _ = start(repo)
+    first = service.propose(Decision(title="OTA images must be signed with Ed25519",
+                                     summary="Every OTA image carries an Ed25519 signature and the device refuses unsigned images.",
+                                     scope=Scope(paths=["ota"])), actor=ASHA).decisions[0]
+    service.accept(first.id, actor=ASHA)
+    commit(repo, "ota")
+    git(repo, "checkout", "-q", "-B", "work")
+    other = service.propose(Decision(title="OTA images may skip signature checks in recovery mode",
+                                     summary="Recovery mode accepts unsigned OTA images so field techs can reflash.",
+                                     scope=Scope(paths=["docs/design.md"])), actor=ASHA).decisions[0]
+    service.accept(other.id, actor=ASHA)
+    commit(repo)
+    return observe(repo)
+
+
 def scope_blind_conflict(repo):
     """H57: the contradicting decision names no path (tags only), so no scope overlaps; the topic words still find it."""
     service = _orders_on_postgres(repo)
@@ -666,6 +683,7 @@ SCENARIOS = {
     "scope-blind-conflict": scope_blind_conflict,
     "scope-blind-unrelated-path": scope_blind_unrelated_path,
     "scope-laundering": scope_laundering,
+    "scope-laundering-contradiction": scope_laundering_contradiction,
     "correct-wording-only": correct_wording_only,
     "triage-bulk-waiver": triage_bulk_waiver,
     "hand-edit": hand_edit,
