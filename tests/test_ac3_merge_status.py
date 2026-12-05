@@ -175,6 +175,10 @@ def test_accept_versus_reject_of_one_proposal_is_still_a_contest_a_person_settle
     git(root, "add", "-A")
     git(root, "commit", "-q", "-m", "resolve")
     monkeypatch.chdir(root)
-    assert [i.action for i in repair.plan(root)] != ["refuse"]
-    assert main(["repair"]) == 0
+    # Keeping the accepted file over a person's rejection is that person's call: repair refuses until an approver
+    # names the decision (the newer timestamp of the accept does not settle it), and then it is recorded.
+    assert ("status_regression", "error") in _codes(root)
+    assert [i.action for i in repair.plan(root)] == ["refuse"]
+    assert [i.action for i in repair.plan(root, keep_over_rejection=(p,))] != ["refuse"]
+    assert main(["repair", "--keep-over-rejection", p]) == 0
     assert ("status_regression", "error") not in _codes(root)

@@ -9,6 +9,8 @@ from __future__ import annotations
 import json
 import re
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
+from typing import Callable
 from pathlib import Path
 
 from decigraph import authorship, candidates, codeowners, correction, gitio, index_cache, journal_witness, layout, meta_files, verify
@@ -712,6 +714,12 @@ def replay_issues(root: str | Path, directory: str, state: State, current: Decis
     empty = State()
     issues: list[verify.Issue] = []
     seen: set[tuple[str, str]] = set()
+    landed: list[set[str]] = []
+
+    def backdated() -> set[str]:
+        if not landed:
+            landed.append(_landed_after_policy(root, directory, state, early, history))
+        return landed[0]
     for policy, exact, events in groups.values():
         source = f"{CONFIG_FILENAME} as committed when the event was written" if exact else \
             f"the current {CONFIG_FILENAME} (no committed config is that old, so earlier rules are unknown)"
@@ -724,10 +732,46 @@ def replay_issues(root: str | Path, directory: str, state: State, current: Decis
                 continue
             seen.add(key)
             level = "error" if exact or SELF_APPROVAL_REASON in finding.message else "warning"
-            if level == "error" and not exact and ids_early(finding, events, early, state):
+            if level == "error" and not exact and ids_early(finding, events, early - backdated(), state):
                 level = "warning"        # H60: no committed config was in force then, so the defaults (self-approval allowed) were
             issues.append(verify.Issue("policy_violation", level, finding.message, finding.decision_ids))
     return issues
+
+
+def _landed_after_policy(root: str | Path, directory: str, state: State, early: set[str],
+                         history: Callable[[datetime], DecisionPolicy | None]) -> set[str]:
+    """Early events (dated before the first committed config) whose journal file reached Git in a commit that is
+    dated AFTER a committed config that forbids self-approval: the event claims a time when no rules were committed,
+    but the rules were committed when it landed, so it is backdated, not merely old. One ``git log`` call."""
+    if not early:
+        return set()
+    wanted = {state.event_paths[event_id].rsplit("/", 1)[-1]: event_id for event_id in early
+              if event_id in state.event_paths}
+    if not wanted:
+        return set()
+    try:
+        top = gitio.run(root, "rev-parse", "--show-prefix").strip()
+        listing = gitio.run(root, "log", "--diff-filter=A", "--format=%x00%aI", "--name-only", "--",
+                            f"{top}{directory.strip('/')}/journal")
+    except gitio.GitError:
+        return set()
+    found: set[str] = set()
+    for block in listing.split("\x00"):
+        lines = [line for line in block.splitlines() if line.strip()]
+        if not lines:
+            continue
+        try:
+            when = datetime.fromisoformat(lines[0].strip())
+        except ValueError:
+            continue
+        in_force = history(when if when.tzinfo else when.replace(tzinfo=timezone.utc))
+        if in_force is None or in_force.allow_self_approval:
+            continue
+        for name in lines[1:]:
+            event_id = wanted.get(name.rsplit("/", 1)[-1])
+            if event_id is not None:
+                found.add(event_id)
+    return found
 
 
 def ids_early(finding: Finding, events: list[JournalEvent], early: set[str], state: State) -> bool:
@@ -1508,12 +1552,15 @@ def _regression_findings(before: State, after: State, titles: dict[str, str]) ->
              for issue in verify.status_regression_issues(after.hashed_events(), after_status, titles,
                                                         hashes=after.decision_hashes)]
     covered = {finding.decision_ids for finding in found}
+    after_events = after.hashed_events()
     for identifier, decision in sorted(after.decisions.items()):
         previous = before.decisions.get(identifier)
         if previous is None or (identifier,) in covered:
             continue
         was, now = before_status[identifier], after_status[identifier]
         if was in verify.TERMINAL_STATUSES and now in verify.LIVE_STATUSES:
+            if was == "rejected" and verify.kept_over_rejection(after_events, identifier):
+                continue            # an approver recorded keeping the file over the rejection (repair --keep-over-rejection)
             found.append(Finding("status_regression", "error",
                                  verify.regression_message(titles.get(identifier, identifier), now, was, None),
                                  (identifier,)))

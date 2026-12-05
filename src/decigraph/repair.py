@@ -27,6 +27,9 @@ from decigraph.service.policy import DecisionPolicy
 from decigraph.service.unit_of_work import UnitOfWork
 
 
+MIN_KEEP_PREFIX = 8        # characters of a decision id that --keep-over-rejection needs ("dec_" alone matched all)
+
+
 @dataclass(frozen=True)
 class RepairItem:
     decision_id: str
@@ -50,7 +53,7 @@ class RepairItem:
 def _guard_rejection(item: RepairItem, group: list[verify.HashedEvent], named: tuple[str, ...]) -> RepairItem:
     """Refuse to keep a proposed/accepted file over a person's rejection unless the repairer named the decision."""
     if (item.kept_status not in verify.LIVE_STATUSES or "rejected" not in item.other_statuses
-            or any(item.decision_id.startswith(name) for name in named if name)):
+            or any(len(name) >= MIN_KEEP_PREFIX and item.decision_id.startswith(name) for name in named if name)):
         return item
     who = next((f"{e.event.actor.display()} ({e.event.event_id})" for e in group
                 if e.event.action == "reject" and e.event.actor.kind == "human"), "a person")
@@ -185,6 +188,12 @@ def describe(item: RepairItem) -> str:
     text = f"relink  '{item.title}' ({item.decision_id[:12]}): {item.reason}{extra}"
     if item.dropped:
         text += "\n" + "\n".join(f"  drops: {line}" for line in item.dropped)
+    if item.kept_status == "proposed" and "accepted" in item.other_statuses:
+        text += ("\n  note: the other branch ACCEPTED this decision. If that branch is (or will be) on the base branch, "
+                 "review will refuse the changed text of an accepted decision even after a new accept. Routes that "
+                 "pass: keep the accepted file (`git checkout --theirs -- <file>` or `--ours`, whichever side holds "
+                 "it) and fix wording with `decigraph correct`, or record the new text as a new proposal with "
+                 "`decigraph supersede`.")
     return text
 
 

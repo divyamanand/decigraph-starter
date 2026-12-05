@@ -461,7 +461,8 @@ def dropped_changes(group: list[HashedEvent], decision_id: str, current_hash: st
                               and (c := decision_change(item.event, decision_id)) is not None
                               and c.after_status != c.before_status and c.after_status is not None), default=None)
     if newest_kept_status is not None:
-        found = [item for item in found if not (item.event.action in STATUS_ACTIONS
+        # a person's rejection is never overruled by a newer sibling accept (that is a contest for a person to settle)
+        found = [item for item in found if not (item.event.action in STATUS_ACTIONS and item.event.action != "reject"
                                                 and item.event.timestamp < newest_kept_status)]
     if settled:
         after = max(settled)
@@ -646,10 +647,11 @@ def dropped_rejection(events: list[HashedEvent], decision_id: str, index: dict[s
 
     ``terminal_event`` leaves a rejection on a sibling branch to ``repair`` (a contest between accept and reject needs
     a person). That is only safe while the file does not match its newest event, because then ``hash_mismatch`` makes
-    someone look. When the file DOES match a branch tip (a merge resolution kept the newer side and ``verify`` is
-    otherwise quiet) the dropped reject is silently reversed, so it is an error unless the journal holds a later
-    decision by a person: an accept, or a ``relink`` that records keeping the file over the rejection (what
-    ``decigraph repair --keep-over-rejection`` writes).
+    someone look. When the file DOES match a branch tip (a merge resolution kept the other side and ``verify`` is
+    otherwise quiet) the dropped reject is silently reversed, so it is an error whichever event is newer: a sibling
+    accept with a later timestamp does not overrule a person's rejection, and neither does whoever resolved the merge.
+    Only a later ``relink`` by a person that records keeping the file over the rejection (what
+    ``decigraph repair --keep-over-rejection`` writes, by an approver) settles it.
     """
     if current_hash is None:
         return None
@@ -672,13 +674,17 @@ def dropped_rejection(events: list[HashedEvent], decision_id: str, index: dict[s
             after = decision_change(later.event, decision_id)
             if after is None:
                 continue
-            if later.event.action == "accept" and after.after_status == "accepted":
-                break
             if later.event.action == RELINK and _KEPT_OVER_REJECTION.search(later.event.note or ""):
-                break
+                break                       # a person (repair needs an approver) recorded keeping the file
         else:
             return item
     return None
+
+
+def kept_over_rejection(events: list[HashedEvent], decision_id: str) -> bool:
+    """Did a person record, with ``decigraph repair --keep-over-rejection``, keeping the file over a rejection?"""
+    return any(item.event.action == RELINK and item.event.actor.kind == "human"
+               and _KEPT_OVER_REJECTION.search(item.event.note or "") for item in events_changing(events, decision_id))
 
 
 def regression_message(title: str, status: str, terminal: str, item: HashedEvent | None) -> str:

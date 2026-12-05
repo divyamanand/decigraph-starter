@@ -33,6 +33,12 @@ change is defined in [docs/semver-policy.md](docs/semver-policy.md).
 - A journal event stored under a second file name (same event id) is `journal_duplicate_event` (error) in `verify` and `review`.
 - pm-guide and the security model say that a `repair` which decides a status needs an approver (a bot or agent is refused) and
   give the merge-queue path. The README status-resurrect claim now runs the merge repro.
+### Fixed (policy history and resurrected rejections)
+- A wording-only `decigraph correct` (the decision stays accepted) no longer moves the grandfathering anchor, so it cannot make `verify`, `validate` and
+  `review` fail `accepted_without_quorum` after `required_approvals` or `approvers` were tightened. A meaning-changing correction still sends the decision back to `proposed`.
+- `verify` and `validate` report a self-approval as an error (not a warning) when its journal file reached Git after a committed config that forbids it, even if the event is dated before the first config.
+- `decigraph commit` puts a new `config.yaml`, `.gitattributes` and `.gitignore` in a first commit ahead of the events; `init` says to commit them first.
+- A person's `reject` dropped by a merge is `status_regression` whichever of the accept and the reject is newer, and a non-approver's merge commit does not settle it; `verify` sees it without a base. `repair --keep-over-rejection <id>` is recorded, and then `review` passes too; the id needs at least 8 characters. `repair` names the routes that pass for an amend-versus-accept race.
 ### Added (policy diagnostics)
 - `path_approver_not_listed` (error in review of the config pull request, warning in `doctor` and `validate`): a `path_approvers`
   entry for someone who is not in `approvers`. `approver_without_identity` (warning; an item in `doctor --strict`): an approver
