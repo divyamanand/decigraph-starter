@@ -276,7 +276,8 @@ def cmd_commit(args: argparse.Namespace) -> None:
     service = open_service(args)
     try:
         data = commit_helper.run(service.repository_root, service.policy(), final_message=args.final_message,
-                                 dry_run=args.dry_run, as_me=args.as_me, paths=args.path)
+                                 dry_run=args.dry_run, as_me=args.as_me, paths=args.path,
+                                 allow_env_actor=args.allow_env_actor)
     except commit_helper.CommitRefused as error:
         raise CliError(str(error)) from None
     emit(args, data, commit_helper.to_text(data))
@@ -907,7 +908,7 @@ def cmd_triage(args: argparse.Namespace) -> None:
         selected = [d for d in service.search(args.query, DecisionQuery(statuses={"proposed", "accepted"}, limit=1_000_000))]
     if not selected:
         raise CliError("No decisions matched; nothing to waive")
-    result = service.waive_candidate_pairs([d.id for d in selected], actor=actor, note=args.message)
+    result = service.waive_candidate_pairs([d.id for d in selected], actor=actor, note=args.message, around=args.around)
     count = len(result.edges)
     data = {"waived_pairs": count, "decisions": len(selected), "event": result.event.event_id if result.event else None,
             "warnings": [{"code": w.code, "message": w.message} for w in result.warnings]}
@@ -1579,6 +1580,8 @@ def build_parser() -> argparse.ArgumentParser:
                           "final commit holds only tracked changes, and untracked files outside .decisions/ are listed and left alone")
     sub.add_argument("--as-me", action="store_true",
                      help="with require_signed_commits + signing_keys: commit events that all belong to you (the current signer)")
+    sub.add_argument("--allow-env-actor", action="store_true",
+                     help="author events marked [env-actor] (recorded via DECIGRAPH_ACTOR inside an agent shell) as the person they name")
     sub.add_argument("--dry-run", action="store_true", help="show the commits that would be made; write nothing")
 
     sub = add("propose", cmd_propose, "Propose a new decision")
@@ -1693,6 +1696,7 @@ def build_parser() -> argparse.ArgumentParser:
     sub.add_argument("--all-pairs-in", metavar="FILE", help="a file of decision ids (one per line, or a JSON list)")
     sub.add_argument("--query", help="every decision matching this search text")
     sub.add_argument("--ids", nargs="+", metavar="ID", help="these decisions (the cluster a review item names)")
+    sub.add_argument("--around", metavar="ID", help="only the pairs that involve this decision (one new decision against its partners)")
     sub.add_argument("--message", "-m", required=True, help='why the pairs are independent ("independent: ...")')
 
     sub = add("comment", cmd_comment, "Add a remark to a decision's history")

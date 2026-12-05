@@ -687,7 +687,8 @@ class DecisionService:
     BULK_WAIVER_MARK = "[bulk-waiver n="
     BULK_SIGNOFF_MARK = "[bulk: true n="
 
-    def waive_candidate_pairs(self, decision_ids: Iterable[str], *, actor: Actor, note: str) -> ActionResult:
+    def waive_candidate_pairs(self, decision_ids: Iterable[str], *, actor: Actor, note: str,
+                              around: str | None = None) -> ActionResult:
         """H41: one human, journaled bulk triage waiver for every candidate-conflict pair AMONG ``decision_ids``.
 
         One ``link`` event carries a related_to edge per pair, so each pair counts exactly like a person's own
@@ -706,9 +707,12 @@ class DecisionService:
             accepted = [item.model_copy(update={"status": "accepted"}) for item in decisions]
             pairs: dict[frozenset[str], tuple[Decision, Decision]] = {}
             by_id = {item.id: item for item in decisions}
+            around_id = before.get(around).id if around else None
             for item in candidates.heuristic_checker(decisions, accepted, set()):
                 if item.code == candidates.CONFLICT_CODE and len(item.decision_ids) == 2:
                     left, right = (by_id[i] for i in item.decision_ids)
+                    if around_id is not None and around_id not in (left.id, right.id):
+                        continue              # one new decision against its partners: not the partners among themselves
                     pairs[frozenset((left.id, right.id))] = (left, right)
             existing = {edge.edge_id: edge for edge in before.edges}
             creators: dict | None = None                       # edge id -> its newest journal event, read once and only if needed
@@ -1167,7 +1171,18 @@ class DecisionService:
                 return False
         return True
 
-    def _begin(self, action: str, actor: Actor, *references: str) -> LazyGraph:
+    @staticmethod
+    def _withdraws_own_proposal(action: str, actor: Actor, decision: Decision) -> bool:
+        """AF5: a person may reject or deprecate a PROPOSAL they made themselves even if they are no longer an approver."""
+        if action not in ("reject", "deprecate") or actor.kind != ActorKind.HUMAN.value or decision.status != "proposed":
+            return False
+        proposer = (decision.proposed_by or "").lower()
+        principal = (decision.proposed_for or "").lower()
+        if not principal and proposer.startswith("human:"):
+            principal = proposer[len("human:"):]
+        return proposer == actor.label() or (bool(principal) and principal == actor.principal())
+
+    def _begin(self, action: str, actor: Actor, *references: str, own_withdrawal: bool = False) -> LazyGraph:
         """Start of every write action: permission check, then the graph as a write needs it.
 
         When the action names decisions that do not exist, "does not exist" is reported
@@ -1180,7 +1195,9 @@ class DecisionService:
             if references:
                 graph = self._open_graph()
                 for reference in references:
-                    graph.get(reference)
+                    found = graph.get(reference)
+                    if own_withdrawal and len(references) == 1 and self._withdraws_own_proposal(action, actor, found):
+                        return graph
             raise
         return self._open_graph()
 
@@ -1512,9 +1529,10 @@ class DecisionService:
         action's own state rules (inside "changes", which raises InvalidAction).
         """
         with self._lock:
-            before = self._begin(action, actor, decision_id)
+            before = self._begin(action, actor, decision_id, own_withdrawal=True)
             current = before.get(decision_id)
-            self._policy.check_scope(action, actor, current.scope)
+            if not self._withdraws_own_proposal(action, actor, current):
+                self._policy.check_scope(action, actor, current.scope)
             if expected_revision is not None and current.revision != expected_revision:
                 raise RevisionConflict(
                     f"Decision {current.short_id} changed since revision {expected_revision} (now {current.revision}); "
@@ -1585,6 +1603,9 @@ class DecisionService:
         "about" names decisions the action concerns without changing them.
         """
         put_decisions, put_edges, remove_edges = list(put_decisions), list(put_edges), list(remove_edges)
+        from decigraph.identity import ENV_ACTOR_MARK, env_actor_override
+        if env_actor_override(actor) and ENV_ACTOR_MARK not in note:
+            note = f"{note} {ENV_ACTOR_MARK}".strip()
         old_edges = {edge.edge_id: edge for edge in before.edges}
         new_edges = {**old_edges, **{edge.edge_id: edge for edge in put_edges}}
         for edge in remove_edges:

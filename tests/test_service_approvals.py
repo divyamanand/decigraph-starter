@@ -60,8 +60,9 @@ def test_agents_cannot_approve_and_cannot_bypass_a_quorum(service):
 def test_approver_list_restricts_who_decides_but_not_who_proposes(service):
     configure(service, "approvers: [Asha@Example.com]\n")
     d = propose(service, actor=BEN)
+    other = propose(service, actor=ASHA, title="Another proposal")
     for call in (lambda: service.accept(d.id, actor=BEN), lambda: service.approve(d.id, actor=BEN),
-                 lambda: service.reject(d.id, actor=BEN, reason="no")):
+                 lambda: service.reject(other.id, actor=BEN, reason="no")):
         with pytest.raises(PolicyViolation, match="not listed under approvers"):
             call()
     service.comment(d.id, actor=BEN, text="please look")

@@ -293,7 +293,7 @@ def _pair_reasons(new: Decision, other: Decision, text: str, duplicate: str | No
     if duplicate is not None:
         reasons.append("the titles are " + ("identical" if duplicate == "exact" else "near duplicates"))
     hits = replacement_hits(text, subject_words(other.title), _decision_text(other))
-    if hits:
+    if hits and not _domain_word_only(new, other, hits):
         reasons.append("its text uses replacement or negation language about " + ", ".join(sorted(hits)))
     # Folder strictly inside folder (api/public in api): different sub-areas, so a different technology
     # choice is not a conflict. Same path, glob, shared component or a file child still are.
@@ -301,6 +301,22 @@ def _pair_reasons(new: Decision, other: Decision, text: str, duplicate: str | No
         reasons.append("both choose something for the same purpose, but different things")
     reasons.extend(contradiction.contradiction_reasons(new, other, categories=not nested))
     return reasons
+
+
+def _domain_word_only(new: Decision, other: Decision, hits: set[str]) -> bool:
+    """H84: the only link is ONE shared domain word that is not a technology choice ("tenant", "settlement").
+
+    "Drop tenant_id index on events" says nothing about "Tenant quotas are enforced per plan": the two titles share
+    one topic word and nothing else, and the word is not a thing one chooses between (Redis, REST). Opposite
+    polarity, numbers and choices are judged by their own signals, never by this one.
+    """
+    if len(hits) != 1:
+        return False
+    word = next(iter(hits))
+    if contradiction.title_stem(word) in contradiction.CHOICE_STEMS or word in contradiction.CHOICE_STEMS:
+        return False
+    shared = _title_set(new.title) & _title_set(other.title)
+    return len(shared) == 1 and (word in shared or contradiction.title_stem(word) in shared)
 
 
 def pair_reasons(new: Decision, other: Decision, nested: bool = False, duplicate: str | None = None) -> list[str]:

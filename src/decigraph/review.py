@@ -574,6 +574,14 @@ def _is_own_proposal(decision: Decision, actor) -> bool:
     return proposer == actor.label() or (bool(principal) and principal == actor.principal())
 
 
+def _withdraws_own_proposal(event: JournalEvent, decision_id: str, decision: Decision | None) -> bool:
+    """A reject or deprecate of a decision that was still a proposal, by the person who proposed it."""
+    if event.action not in ("reject", "deprecate") or event.actor.kind != "human" or decision is None:
+        return False
+    change = verify.decision_change(event, decision_id)
+    return change is not None and change.before_status == "proposed" and _is_own_proposal(decision, event.actor)
+
+
 def _principal(by: str, events: list[JournalEvent]) -> str:
     label = by.lower()
     principal_of = {event.actor.label(): event.actor.principal() for event in events}
@@ -619,6 +627,8 @@ def _policy_violations(policy: DecisionPolicy, events: list[JournalEvent], after
             action = _effective_action(event, decision_id)
             if action is None:
                 continue
+            if _withdraws_own_proposal(event, decision_id, after.decisions.get(decision_id)):
+                continue                  # AF5: anyone may withdraw their own proposal, approver or not
             try:
                 policy.check(action, event.actor)
             except PolicyViolation as error:
@@ -760,6 +770,8 @@ def _path_violations(policy: DecisionPolicy, events: list[JournalEvent], after: 
                     continue
                 action_name = "rescope"
             elif action in _CHECKED_ACTIONS:
+                if _withdraws_own_proposal(event, decision_id, after.decisions.get(decision_id)):
+                    continue
                 action_name = action
                 scope = scope_at(position, event, decision_id)
                 if scope is None:
@@ -1455,7 +1467,11 @@ def _cluster_candidate_findings(items, before: State) -> list[Finding]:
         if root in clusters:
             clustered.setdefault((root, item.code), []).append(item)
     absorbed = {id(item) for group in clustered.values() for item in group}
+    stars = _star_groups([item for item in items if id(item) not in absorbed and item.code in pair_codes
+                          and len(item.decision_ids) == 2], fresh)
+    absorbed |= {id(item) for group in stars.values() for item in group}
     out = [Finding(item.code, item.level, item.message, item.decision_ids) for item in items if id(item) not in absorbed]
+    out.extend(_star_findings(stars, before))
     for (root, code), group in clustered.items():
         ids = sorted({identifier for item in group for identifier in item.decision_ids})
         level = "error" if any(item.level == "error" for item in group) else group[0].level
@@ -1469,6 +1485,67 @@ def _cluster_candidate_findings(items, before: State) -> list[Finding]:
             f"who proposed none of them settles the whole cluster with one command: `{command}`. If they really "
             "conflict, link the pairs `conflicts_with` or supersede one of each pair.", tuple(ids), count=len(group)))
     return out
+
+
+STAR_MIN_PARTNERS = 3         # one new decision flagged against this many older ones on the same ground is ONE item
+STAR_LISTED_MAX = 8           # partners named in the message; the waive command always carries every id
+
+
+def _star_groups(pairs, fresh) -> dict:
+    """AF5: pair findings of ONE decision new in this change against several older decisions, grouped by that decision."""
+    groups: dict[tuple[str, str], list] = {}
+    for item in pairs:
+        newer = [identifier for identifier in item.decision_ids if fresh(identifier)]
+        if len(newer) == 1:
+            groups.setdefault((newer[0], item.code), []).append(item)
+    return {key: group for key, group in groups.items() if len(group) >= STAR_MIN_PARTNERS}
+
+
+def _star_findings(stars: dict, before: State) -> list[Finding]:
+    """One triage_required (or candidate_conflict) item per new decision with its partners listed and ONE waive command."""
+    out: list[Finding] = []
+    for (root, code), group in stars.items():
+        partners = sorted({identifier for item in group for identifier in item.decision_ids if identifier != root})
+        level = "error" if any(item.level == "error" for item in group) else group[0].level
+        listed = ", ".join(f"{identifier[:12]}" for identifier in partners[:STAR_LISTED_MAX]) + (
+            f" and {len(partners) - STAR_LISTED_MAX} more" if len(partners) > STAR_LISTED_MAX else "")
+        command = f"decigraph triage waive --around {root} --ids {root} {' '.join(partners)} -m \"independent: why\""
+        blocks = " It blocks the merge until it is triaged." if level == "error" else ""
+        out.append(Finding(
+            code, level,
+            f"One decision ({root[:12]}) is flagged against {len(partners)} accepted decisions that cover the same "
+            f"scope ({listed}); the first pair reads: {group[0].message.split(' (')[0][:160]}.{blocks} If they are "
+            f"independent, a person who proposed none of them settles every pair with one command: `{command}`. If "
+            "it really conflicts with some, link those pairs `conflicts_with` or supersede one of each pair.",
+            (root, *partners), count=len(group)))
+    return out
+
+
+CROSS_PATH_LISTED_MAX = 50     # a templated import can raise hundreds of these (warning only); past this, one summary
+
+
+def _cap_cross_path(findings: list[Finding]) -> list[Finding]:
+    """AF5: the first CROSS_PATH_LISTED_MAX cross_path_candidate warnings stay as they are, the rest become ONE summary."""
+    kept: list[Finding] = []
+    extra: list[Finding] = []
+    seen = 0
+    for item in findings:
+        if item.code != candidates.CROSS_PATH_CODE:
+            kept.append(item)
+        elif seen < CROSS_PATH_LISTED_MAX:
+            seen += 1
+            kept.append(item)
+        else:
+            extra.append(item)
+    if extra:
+        ids = tuple(dict.fromkeys(identifier for item in extra for identifier in item.decision_ids))
+        kept.append(Finding(
+            candidates.CROSS_PATH_CODE, "warning",
+            f"{len(extra)} more cross_path_candidate pair(s) are not listed (the first {CROSS_PATH_LISTED_MAX} are above): "
+            "decisions in other folders whose titles share topic words and look contradictory. A templated import "
+            "does this. Run `decigraph review --json` for every pair, or `decigraph link A conflicts_with B` for a real one; "
+            "this warning never blocks a merge.", ids, count=len(extra)))
+    return kept
 
 
 def _bulk_waiver_findings(new_events: list[JournalEvent]) -> list[Finding]:
@@ -1581,8 +1658,35 @@ def _bulk_action_findings(new_events: list[JournalEvent]) -> list[Finding]:
     """A bulk accept or approve in this change: one warning per person and action with the number of decisions.
 
     Not a tamper warning: it fails ``--fail-on warnings`` only. It says a batch was decided as one act."""
+    # AF5: a normal quorum (each decision approved or accepted by several different people in this change) is not
+    # one person deciding a batch alone, so those events do not count towards a bulk act.
+    deciders: dict[str, set[str]] = {}
+    for event in new_events:
+        if event.action in ("accept", "approve"):
+            for decision_id in event.decision_ids:
+                deciders.setdefault(decision_id, set()).add(event.actor.principal())
+    alone = [event for event in new_events
+             if event.action not in ("accept", "approve")
+             or any(len(deciders.get(decision_id, ())) < 2 for decision_id in event.decision_ids)]
     return [Finding("bulk_action", "warning", verify.bulk_message(item), count=item.count)
-            for item in verify.bulk_actions(new_events)]
+            for item in verify.bulk_actions(alone)]
+
+
+def _env_actor_findings(new_events: list[JournalEvent]) -> list[Finding]:
+    """Events recorded with DECIGRAPH_ACTOR=human:X while an agent's marker variables were set (a tripwire only)."""
+    from decigraph.identity import ENV_ACTOR_MARK
+    by_person: dict[str, list[JournalEvent]] = {}
+    for event in new_events:
+        if ENV_ACTOR_MARK in event.note:
+            by_person.setdefault(event.actor.id, []).append(event)
+    return [Finding(
+        "actor_env_override", "warning",
+        f"{len(events)} event(s) as {who} ({', '.join(sorted({e.action for e in events}))}) were recorded with "
+        "DECIGRAPH_ACTOR set to that person inside a shell that carried an agent marker (CLAUDECODE or similar): an "
+        "agent may have spoken as them. Ask that person whether they did this. It is a tripwire, not a lock: "
+        "removing the markers hides it.",
+        tuple(dict.fromkeys(d for e in events[:5] for d in e.decision_ids[:1])), count=len(events))
+        for who, events in sorted(by_person.items())]
 
 
 def _quote(text: str, limit: int = 300) -> str:
@@ -1667,10 +1771,15 @@ def _quorum_reach_findings(root: Path, base_commit: str, head: str | None, direc
     already = set(reachability.policy_problems(base_policy))
     found = [Finding("quorum_unreachable", "warning", text.partition(": ")[2], path=path, new=text not in already)
              for text in reachability.policy_problems(head_policy)]
-    base_scopes = {text for _, text in reachability.decision_problems(
-        base_policy, list(after.decisions.values()))}
+    base_problems = reachability.decision_problems(base_policy, list(after.decisions.values()))
+    base_scopes = {text for _, text in base_problems}
+    base_stuck = {decision.id for decision, _ in base_problems}
+    made_stuck = []
     for decision, text in reachability.decision_problems(head_policy, list(after.decisions.values())):
         retire = f"decigraph reject {decision.id} --reason \"cannot reach quorum\""
+        if decision.id not in added and decision.id not in base_stuck:
+            made_stuck.append(decision)          # AF5: one finding for what THIS policy change strands
+            continue
         if text in base_scopes and decision.id not in added:
             # H68: a proposal the base already could not satisfy is one info line, not a new warning on every pull request
             found.append(Finding("stuck_proposal", "info", f"Stuck proposal: {text} To retire it: `{retire}`.",
@@ -1678,6 +1787,25 @@ def _quorum_reach_findings(root: Path, base_commit: str, head: str | None, direc
         else:
             found.append(Finding("quorum_unreachable", "warning", f"{text} If it should not wait for that, retire it: "
                                  f"`{retire}`.", (decision.id,), new=True))
+    stuck_ids = {d.id for d in made_stuck}
+    for decision in after.decisions.values():       # AF5: the approvers list alone (no path rule) can strand a proposal too
+        if (decision.status == "proposed" and decision.id not in added and decision.id not in stuck_ids
+                and reachability.eligible(base_policy, decision) >= base_policy.required_approvals
+                and reachability.eligible(head_policy, decision) < head_policy.required_approvals):
+            made_stuck.append(decision)
+    if made_stuck:
+        names = "; ".join(f"'{d.title}' (proposed by {reachability.proposer_of(d) or 'unknown'})" for d in made_stuck[:5]) + (
+            f" and {len(made_stuck) - 5} more" if len(made_stuck) > 5 else "")
+        found.append(Finding(
+            "policy_makes_unratifiable", "warning",
+            f"This change makes {len(made_stuck)} existing decision(s) impossible to ratify under the new rules "
+            f"({head_policy.required_approvals} approval(s) needed, self-approval "
+            f"{'allowed' if head_policy.allow_self_approval else 'not allowed'}): {names}. Their proposer cannot count "
+            "toward the quorum and nobody else is left to supply it. Fix: add another approver in the same pull "
+            "request (a CODEOWNER approves it), or loosen required_approvals, or retire them first "
+            "(`decigraph reject <id> --reason \"cannot reach quorum\"`); a correction of an accepted decision "
+            "needs a fresh quorum too, so the same people are stuck there.",
+            tuple(d.id for d in made_stuck), path=path))
     found += _narrowing_findings(base_policy, head_policy, after, path, added)
     return found
 
@@ -1998,10 +2126,12 @@ def review(root: str | Path, base: str, head: str | None = None, *, directory: s
     report.findings.extend(_rename_findings(root, base_commit, head, after))
     report.findings.extend(_supersede_scope_findings(report, after))
     coverage: dict[str, candidates.Covering] = {}
-    report.findings.extend(_cluster_candidate_findings(candidates.review_findings(policy, before, after, coverage), before))
+    report.findings.extend(_cap_cross_path(_cluster_candidate_findings(
+        candidates.review_findings(policy, before, after, coverage), before)))
     report.covering = sorted((entry for entry in coverage.values() if entry.covered_by), key=lambda entry: entry.decision.id)
     report.findings.extend(_bulk_waiver_findings(new_events))
     report.findings.extend(_bulk_action_findings(new_events))
+    report.findings.extend(_env_actor_findings(new_events))
 
     validator = GraphValidator()
     before_report = validator.validate(list(before.decisions.values()), list(before.edges.values()))

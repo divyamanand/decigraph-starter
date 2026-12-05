@@ -45,6 +45,22 @@ def detect_agent(env: Mapping[str, str]) -> str | None:
     return None
 
 
+ENV_ACTOR_MARK = "[env-actor]"
+
+
+def env_actor_override(actor: Actor, env: Mapping[str, str] | None = None) -> bool:
+    """True when DECIGRAPH_ACTOR names ``actor`` while an agent marker is present in the environment.
+
+    That is the shape of an agent shell speaking as a person. Stripping the markers defeats it; it is a tripwire.
+    """
+    env = os.environ if env is None else env
+    explicit = env.get("DECIGRAPH_ACTOR", "").strip()
+    if not explicit or detect_agent(env) is None:
+        return False
+    kind, _, identifier = explicit.partition(":")
+    return kind == "human" and bool(identifier) and actor.kind == "human" and actor.id == identifier.lower()
+
+
 def current_actor(root: str | Path, env: Mapping[str, str] | None = None, *, agent_id: str | None = None) -> Actor:
     """The actor for a command run in ``root``.
 

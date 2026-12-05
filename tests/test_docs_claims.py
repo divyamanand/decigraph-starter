@@ -325,6 +325,18 @@ def env_forge_self(repo, monkeypatch):
     return observe(repo)
 
 
+def env_forge_stripped(repo, monkeypatch):
+    """The same forgery with the agent markers stripped from the environment: nothing marks the event."""
+    service, _, proposed = start(repo, config="allow_agent_accept: false\napprovers: [asha@example.com]\n")
+    monkeypatch.setenv("CLAUDECODE", "1")
+    assert main(["accept", proposed.id, "--root", str(repo)]) == 1
+    monkeypatch.delenv("CLAUDECODE")
+    monkeypatch.setenv("DECIGRAPH_ACTOR", "human:asha@example.com")
+    assert main(["accept", proposed.id, "--root", str(repo)]) == 0
+    commit(repo, "accepted by 'Asha'")
+    return observe(repo)
+
+
 def env_forge_other(repo, monkeypatch):
     """DECIGRAPH_ACTOR names another person (an approver) while the Git user is someone else."""
     service, _, proposed = start(repo, config="approvers: [asha@example.com, cara@example.com]\n")
@@ -795,6 +807,7 @@ SCENARIOS = {
     "spoof-author": spoof_author,
     "spoof-author-signed": spoof_author_signed,
     "env-forge-self": env_forge_self,
+    "env-forge-stripped": env_forge_stripped,
     "env-forge-other": env_forge_other,
     "config-weakening": config_weakening,
     "policy-onboarding": policy_onboarding,
