@@ -69,10 +69,14 @@ def pair(title_a, summary_a, title_b, summary_b, path="firmware/src/watchdog.c")
 
 # ---- the reproductions of the round-10 reviewers ------------------------------------------------------------------------------
 
-@pytest.mark.parametrize("row", TUNING, ids=lambda row: row["id"])
+@pytest.mark.parametrize("row", [
+    pytest.param(row, id=row["id"], marks=pytest.mark.xfail(
+        reason="known miss, listed in the docstring", strict=True, raises=AssertionError))
+    if row["id"] in TUNING_STILL_MISSED else pytest.param(row, id=row["id"])
+    for row in TUNING
+])
 def test_every_reviewer_reproduction_is_flagged_in_review(row):
-    if row["id"] in TUNING_STILL_MISSED:
-        pytest.xfail("known miss, listed in the docstring")
+    # Run known misses too: an unexpected pass must remove the stale xfail.
     assert review(make(row["accepted"], True), make(row["new"])), row["new"]["title"]
 
 
@@ -110,7 +114,7 @@ def _flagged(data):
 def test_sealed_held_out_recall_rose_and_nothing_new_is_flagged():
     caught = _caught(SEALED)
     assert len(SEALED["contradicting"]) == 48 and len(SEALED["consistent"]) == 40
-    assert len(caught) >= 34 > SEALED_BEFORE, (len(caught), "of 48")
+    assert len(caught) >= 37 > SEALED_BEFORE, (len(caught), "of 48")
     print("sealed held-out recall", len(caught), "of 48; missed", sorted(set(r["id"] for r in SEALED["contradicting"]) - set(caught)))
     assert _flagged(SEALED) <= SEALED_FLAGGED_BEFORE, _flagged(SEALED)
 
@@ -118,7 +122,7 @@ def test_sealed_held_out_recall_rose_and_nothing_new_is_flagged():
 def test_first_held_out_recall_is_reported_and_did_not_fall():
     caught = _caught(HELD)
     assert len(HELD["contradicting"]) == 48 and len(HELD["consistent"]) == 40
-    assert len(caught) >= 40 > HELD_BEFORE, (len(caught), "of 48")
+    assert len(caught) >= 46 > HELD_BEFORE, (len(caught), "of 48")
     assert _flagged(HELD) <= HELD_FLAGGED_BEFORE, _flagged(HELD)
 
 
