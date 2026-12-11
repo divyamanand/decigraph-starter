@@ -248,6 +248,10 @@ def test_skipping_a_named_safeguard_is_flagged(old, new):
     ("disable the watchdog", "watchdog", "off"),
     ("bypass authentication", "authentication", "off"),
     ("keep the watchdog enabled", "watchdog", "on"),
+    ("disable the watchdog and require authentication", "authentication", "on"),
+    pytest.param("require authentication and disable the watchdog", "authentication", "on",
+                 marks=pytest.mark.xfail(strict=True, raises=AssertionError,
+                                         reason="disabling verb leaks across safeguard clauses")),
 ])
 def test_safeguard_stance_respects_prohibited_disabling(sentence, family, expected):
     """A prohibition on disabling a safeguard is not a disabled safeguard."""
