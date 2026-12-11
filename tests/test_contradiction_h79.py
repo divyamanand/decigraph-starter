@@ -238,6 +238,22 @@ def test_skipping_a_named_safeguard_is_flagged(old, new):
     assert accepted.id in hinted(propose(accepted, proposal))
 
 
+@pytest.mark.parametrize("sentence, family, expected", [
+    pytest.param("never disable the watchdog", "watchdog", "on",
+                 marks=pytest.mark.xfail(strict=True, raises=AssertionError,
+                                         reason="negated disabling verb is interpreted as off")),
+    pytest.param("do not bypass authentication", "authentication", "on",
+                 marks=pytest.mark.xfail(strict=True, raises=AssertionError,
+                                         reason="negated bypass verb is interpreted as off")),
+    ("disable the watchdog", "watchdog", "off"),
+    ("bypass authentication", "authentication", "off"),
+    ("keep the watchdog enabled", "watchdog", "on"),
+])
+def test_safeguard_stance_respects_prohibited_disabling(sentence, family, expected):
+    """A prohibition on disabling a safeguard is not a disabled safeguard."""
+    assert semantic._family_stance([sentence], family) == expected
+
+
 def test_requiring_the_safeguard_the_accepted_decision_requires_is_not_flagged():
     accepted, proposal = pair("Deploys require a canary stage", "Every release goes to 5 percent first.",
                               "Canary stages may be extended on request", "The owner can hold at 5 percent longer.")
