@@ -119,7 +119,7 @@ def person(label: str | None) -> str:
     return f"{identifier} (agent)" if kind == "agent" else identifier or label
 
 
-_LOCAL_READS = frozenset({"cmd_show", "cmd_why", "cmd_status", "cmd_list", "cmd_search"})
+_LOCAL_READS = frozenset({"cmd_impact", "cmd_show", "cmd_why", "cmd_status", "cmd_list", "cmd_search"})
 
 
 def emit(args: argparse.Namespace, data: Any, text: str) -> None:
@@ -1508,6 +1508,37 @@ def cmd_export(args: argparse.Namespace) -> None:
         sys.stdout.write(content)
 
 
+def cmd_impact(args: argparse.Namespace) -> None:
+    service = open_service(args)
+    report = service.impact(args.id, operation=args.operation, replacement_id=args.replacement,
+                            proposed_paths=args.scope_path, proposed_components=args.scope_component,
+                            proposed_dependencies=[] if args.clear_dependencies else args.dependency)
+    data = report.to_json()
+    lines = [f"Impact of {report.operation}: {report.subject_id}"]
+    for key in ("directly_affected", "transitively_affected", "upstream_dependencies",
+                "revalidation_required", "no_identified_impact", "potentially_affected_paths",
+                "potentially_affected_components"):
+        items = data[key]
+        lines.append(f"{key.replace('_', ' ').capitalize()} ({len(items)}):")
+        lines.extend(f"  {item}" for item in items[:20])
+        if len(items) > 20:
+            lines.append("  ... use --json for all entries")
+    for invalidation in report.invalidated_explicit_requirements:
+        lines.append(f"Invalidated dependency: {invalidation['decision_id']} -> {invalidation['missing_target']}")
+    lines.extend(f"Simulation: {issue}" for issue in report.simulation_issues)
+    if args.explain:
+        identifier = service.get(args.explain).id
+        data["explanation"] = {
+            "downstream_before": report.dependency_path(identifier),
+            "upstream_before": report.dependency_path(identifier, upstream=True),
+            "downstream_after": report.dependency_path(identifier, proposed=True),
+            "upstream_after": report.dependency_path(identifier, upstream=True, proposed=True),
+        }
+        lines.extend(f"{key}: {' -> '.join(path) if path else 'no path'}"
+                     for key, path in data["explanation"].items())
+    emit(args, data, "\n".join(lines))
+
+
 def cmd_graph(args: argparse.Namespace) -> None:
     service = open_service(args)
     out = Path(args.out) if args.out else service.base_dir / "graph" / "index" / "graph.html"
@@ -1823,6 +1854,17 @@ def build_parser() -> argparse.ArgumentParser:
     sub.add_argument("format", choices=("madr", "json", "html"))
     sub.add_argument("--out", "-o")
 
+    sub = add("impact", cmd_impact, "Simulate decision impact without changing records")
+    sub.add_argument("id")
+    sub.add_argument("--operation", choices=("change", "remove", "supersede"), default="change")
+    sub.add_argument("--replacement", metavar="ID")
+    sub.add_argument("--scope-path", action="append")
+    sub.add_argument("--scope-component", action="append")
+    deps = sub.add_mutually_exclusive_group()
+    deps.add_argument("--dependency", action="append")
+    deps.add_argument("--clear-dependencies", action="store_true")
+    sub.add_argument("--explain", metavar="ID")
+
     sub = add("graph", cmd_graph, "Open the decision graph in your browser")
     sub.add_argument("--out", "-o")
     sub.add_argument("--no-open", action="store_true")
@@ -1838,7 +1880,7 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-_NO_DRIVER_HINT = frozenset({"cmd_init", "cmd_doctor", "cmd_merge_driver", "cmd_whoami", "cmd_list", "cmd_show", "cmd_log",
+_NO_DRIVER_HINT = frozenset({"cmd_impact", "cmd_init", "cmd_doctor", "cmd_merge_driver", "cmd_whoami", "cmd_list", "cmd_show", "cmd_log",
                              "cmd_who", "cmd_why", "cmd_validate", "cmd_verify", "cmd_status", "cmd_review", "cmd_export",
                              "cmd_graph", "cmd_hook", "cmd_mcp", "cmd_migrate"})
 

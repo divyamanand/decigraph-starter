@@ -13,6 +13,7 @@ from decigraph import gitio, importer, index_cache, meta_index, overlap, path_in
 from decigraph.diagnose import describe_validation_error, unreadable_reason
 from decigraph.integrity import content_hash
 from decigraph.graph.builder import GraphBuilder
+from decigraph.graph.impact import ImpactReport, Operation, analyze_impact
 from decigraph.graph.models import Edge
 from decigraph.graph.relationships import RelationType, relationship_spec
 from decigraph.graph.repository import JSONEdgeRepository, serialize_edge
@@ -918,6 +919,27 @@ class DecisionService:
         except Exception:
             return None
         return found
+
+    def impact(self, decision_id: str, *, operation: Operation = "change", replacement_id: str | None = None,
+               proposed_paths: list[str] | None = None, proposed_components: list[str] | None = None,
+               proposed_dependencies: list[str] | None = None) -> ImpactReport:
+        """Read-only impact simulation; does not authorize or persist changes."""
+        with self._lock:
+            decisions, edges = self._load()
+            subject = self._require(decisions, decision_id)
+            replacement = self._require(decisions, replacement_id).id if replacement_id is not None else None
+            scope = None
+            if proposed_paths is not None or proposed_components is not None:
+                data = subject.scope.model_dump(mode="python")
+                if proposed_paths is not None:
+                    data["paths"] = proposed_paths
+                if proposed_components is not None:
+                    data["components"] = proposed_components
+                scope = Scope.model_validate(data)
+            dependencies = ([self._require(decisions, item).id for item in proposed_dependencies]
+                            if proposed_dependencies is not None else None)
+            return analyze_impact(decisions, edges, subject.id, operation=operation, replacement_id=replacement,
+                                  proposed_scope=scope, proposed_dependencies=dependencies)
 
     def related(self, decision_id: str, *, relation: RelationType | str | None = None,
                 direction: str = "both") -> list[RelatedDecision]:

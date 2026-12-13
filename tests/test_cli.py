@@ -197,3 +197,17 @@ def test_no_command_prints_help_and_version(cli, capsys):
     with pytest.raises(SystemExit):
         main(["--version"])
     assert capsys.readouterr().out.startswith("decigraph ")
+
+
+def test_impact_simulation(cli):
+    cli("init")
+    store = propose(cli, "Database")
+    api = propose(cli, "API")
+    cli("link", api, "depends_on", store)
+    store_id = cli.json("show", store)["decision"]["id"]
+    api_id = cli.json("show", api)["decision"]["id"]
+    result = cli.json("impact", store, "--operation", "remove", "--explain", api)
+    assert result["directly_affected"] == [api_id]
+    assert result["explanation"]["downstream_before"] == [api_id, store_id]
+    assert result["explanation"]["downstream_after"] is None
+    assert cli.json("show", store)["decision"]["id"] == store_id

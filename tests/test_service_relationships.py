@@ -138,3 +138,16 @@ def test_supersede_failure_mid_commit_restores_everything(service, make_decision
         service.supersede(old.id, make_decision("Use PostgreSQL"), actor=human)
     monkeypatch.setattr(m.os, "replace", real)
     assert repo_snapshot(service.repository_root) == before
+
+
+def test_impact_leaves_authoritative_records_unchanged(service, make_decision, human):
+    a, b, c = propose_many(service, make_decision, human, "ABC")
+    service.link(b.id, "depends_on", a.id, actor=human)
+    service.link(c.id, "depends_on", b.id, actor=human)
+    before = repo_snapshot(service.repository_root)
+    result = service.impact(a.id, operation="remove")
+    assert result.directly_affected == [b.id]
+    assert result.transitively_affected == [c.id]
+    assert result.dependency_path(c.id) == [c.id, b.id, a.id]
+    assert result.invalidated_explicit_requirements[0]["decision_id"] == b.id
+    assert repo_snapshot(service.repository_root) == before
