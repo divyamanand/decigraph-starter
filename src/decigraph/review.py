@@ -24,19 +24,11 @@ from decigraph.graph.review_impact import ReviewImpact, review_impact
 from decigraph.graph.models import Edge
 from decigraph.graph.validation import GraphValidator
 from decigraph.repositories.markdown import parse_markdown
+from decigraph.review_policy import FAIL_LEVELS
 from decigraph.schema import Decision
 from decigraph.service.errors import InvalidConfig, PolicyViolation
 from decigraph.service.journal import JournalEvent
 from decigraph.service.policy import CONFIG_FILENAME, RETIRE_VOTE, DecisionPolicy, union_scope
-
-FAIL_LEVELS = {
-    "never": (),
-    "errors": ("error",),
-    "conflicts": ("error", "conflict"),
-    "warnings": ("error", "conflict", "warning"),
-    # Every error and every new conflict, plus only the warnings listed in TAMPER_CODE_DOCS (see below).
-    "tamper": ("error", "conflict"),
-}
 
 # The one place that defines which warnings `--fail-on tamper` treats as tampering. Anything not listed
 # here (notably an agent-accepted decision nobody has confirmed yet) stays a plain warning.

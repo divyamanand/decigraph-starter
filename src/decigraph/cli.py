@@ -15,12 +15,13 @@ from typing import Any, Callable
 from pydantic import ValidationError
 
 from decigraph import (__version__, doctor as doctor_module, merge_driver, meta_files, export, gitio, overlap, quorum as quorum_module,
-                       review as review_module, serialize, trace)
-from decigraph import candidates, importer
+                       serialize, trace)
+from decigraph import importer
 from decigraph import verify as verify_module
 from decigraph.diagnose import describe_validation_error
 from decigraph.identity import current_actor, explain_actor
 from decigraph.repositories.errors import RepositoryError
+from decigraph.review_policy import FAIL_LEVELS
 from decigraph.schema import Alternative, Decision, DecisionQuery, Scope
 from decigraph.service import DecisionService, ServiceError
 from decigraph.service.policy import CONFIG_FILENAME
@@ -483,6 +484,7 @@ def _accepted_now(service) -> list:
 
 
 def _retired_now(service) -> list:
+    from decigraph import candidates
     rows = service.rows_with_status(candidates.RETIRED_STATUSES)
     skip = service.non_merit_rejections(row.id for row in rows if row.status == "rejected")    # a duplicate/withdrawn reject is no retired choice
     return [row for row in rows if row.id not in skip]
@@ -498,11 +500,13 @@ def _read_heading(*, recorded: bool) -> str:
 
 
 def _coverage_for(service, decisions: list):
+    from decigraph import candidates
     return candidates.covering_accepted(decisions, _accepted_now(service), retired=_retired_now(service))
 
 
 def _read_before_signing(service, result) -> tuple[dict, list[str]]:
     """AD1: the other accepted decisions that cover the accepted decision's scope or topic (a person reads them; no wording check)."""
+    from decigraph import candidates
     chosen = [d for d in result.decisions if d.status == "accepted"]
     entry = _coverage_for(service, chosen).get(chosen[0].id) if chosen else None
     data = {"read_before_signing": candidates.cover_json(entry) if entry else [],
@@ -519,6 +523,7 @@ def _interactive(args: argparse.Namespace) -> bool:
 def _screen_single_accept(args: argparse.Namespace, reference: str) -> None:
     """H77: a single accept gets the screen a bulk accept gets (the propose-time detector, so the two agree), and where a
     person is at the terminal the covering list comes BEFORE the accept is recorded."""
+    from decigraph import candidates
     service = open_service(args)
     try:
         decision = service.get_light(reference)
@@ -623,6 +628,7 @@ CONFLICT_CHECK_MAX = 10_000   # above this many chosen decisions the conflict lo
 def _clash_pairs(ready: list, accepted: list, linked: set) -> dict:
     """The screen a bulk accept and a single accept share: each proposal in ``ready`` as if accepted, against ``accepted`` (and
     each other), by the candidate check. Returns {proposal id: SkippedDecision naming both decisions}."""
+    from decigraph import candidates
     from decigraph.service.results import SkippedDecision
     pretend = [d.model_copy(update={"status": "accepted"}) for d in ready]
     pool = {d.id: d for d in accepted}
@@ -647,7 +653,7 @@ def _clash_pairs(ready: list, accepted: list, linked: set) -> dict:
 def _hold_back_conflicts(service, proposals: list, *, include_legacy: bool) -> tuple[list, int]:
     """H62: chosen proposals that the candidate check flags against an accepted decision (or each other), so a bulk
     accept does not sign off contradictions silently. Returns (skipped entries, number of decisions not checked)."""
-    from decigraph import candidates, importer
+    from decigraph import importer
     from decigraph.service.results import SkippedDecision
     ready = [d for d in proposals if include_legacy or importer.legacy_skip_reason(d) is None]
     if not ready:
@@ -664,6 +670,7 @@ COVER_LISTED_DECISIONS = 8      # decisions whose covering decisions the text su
 
 
 def _report_sign_off(args: argparse.Namespace, result, unchecked: int = 0, service=None) -> None:
+    from decigraph import candidates
     accepted = [d for d in result.decisions if d.status == "accepted"]
     waiting = [d for d in result.decisions if d.status != "accepted"]
     groups: dict[str, list] = {}
@@ -1125,6 +1132,7 @@ def capped_lines(entries: list[tuple[str, str]], cap: int = ISSUE_CAP) -> list[s
 
 
 def cmd_validate(args: argparse.Namespace) -> None:
+    from decigraph import review as review_module
     service = open_service(args)
     report = service.validate(check_files=True)
     from decigraph.graph.merge import MergeAnalyzer
@@ -1176,6 +1184,7 @@ def cmd_validate(args: argparse.Namespace) -> None:
 
 
 def cmd_verify(args: argparse.Namespace) -> None:
+    from decigraph import review as review_module
     root = find_root(args.root)
     if not (root / DIRECTORY).is_dir():
         raise CliError(f"No decisions in {root} yet. Run: decigraph init")
@@ -1187,6 +1196,7 @@ def cmd_verify(args: argparse.Namespace) -> None:
 
 
 def cmd_repair(args: argparse.Namespace) -> None:
+    from decigraph import review as review_module
     from decigraph import repair as repair_module
     from decigraph.service.policy import DecisionPolicy
     root = find_root(args.root)
@@ -1377,6 +1387,7 @@ def running_in_ci() -> bool:
 
 
 def cmd_review(args: argparse.Namespace) -> None:
+    from decigraph import review as review_module
     root = find_root(args.root)
     if not gitio.is_repository(root):
         raise CliError(f"{root} is not a Git repository")
@@ -1427,6 +1438,7 @@ def cmd_audit(args: argparse.Namespace) -> None:
 
 
 def cmd_anchor(args: argparse.Namespace) -> None:
+    from decigraph import review as review_module
     from decigraph import anchor as anchor_module
     root = find_root(args.root)
     if not (root / DIRECTORY).is_dir():
@@ -1835,7 +1847,7 @@ def build_parser() -> argparse.ArgumentParser:
         if name == "review":
             sub.add_argument("--head", help="commit to review (default: the working tree)")
             sub.add_argument("--format", choices=("markdown", "github", "json"), default="markdown")
-            sub.add_argument("--fail-on", choices=tuple(review_module.FAIL_LEVELS), default="conflicts")
+            sub.add_argument("--fail-on", choices=tuple(FAIL_LEVELS), default="conflicts")
             sub.add_argument("--markdown-out", metavar="FILE", help="also write the Markdown report here")
             sub.add_argument("--show-existing", action="store_true",
                              help="list problems that were already on the base in full (default: folded away)")
