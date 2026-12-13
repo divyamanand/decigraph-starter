@@ -35,7 +35,7 @@ jobs:
           uv --version
           uv lock
           uv lock --check
-          git diff -- uv.lock > ../resolver.diff
+          git diff -- uv.lock | tee ../resolver.diff
           uv sync --locked --extra dev
           .venv/bin/python -c 'import sys, networkx; print(sys.version, networkx.__version__)'
       - name: Full regression suite

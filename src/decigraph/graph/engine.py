@@ -52,3 +52,34 @@ def cyclic_components(graph: nx.DiGraph):
         edges = nx.find_cycle(subgraph, source=members[0])
         witness = tuple(source for source, _ in edges) + (edges[0][0],)
         yield members, pairs, witness
+
+
+def record_projections(nodes, edges):
+    """Per-relation projections of canonical edge records, with edge IDs as attributes."""
+    from decigraph.graph.relationships import relationship_spec
+
+    node_ids = sorted(set(nodes))
+    graphs = {}
+    for edge in sorted(edges, key=lambda item: item.edge_id):
+        relation = edge.relation
+        if relation not in graphs:
+            graph = nx.DiGraph() if relationship_spec(relation).directionality == "directed" else nx.Graph()
+            graph.add_nodes_from(node_ids)
+            graphs[relation] = graph
+        graphs[relation].add_edge(edge.source_id, edge.target_id, record=edge)
+    return graphs
+
+
+def incident_records(projections, node, *, relation=None):
+    """Yield each canonical incident record once, including undirected edges."""
+    for kind, graph in projections.items():
+        if (relation is not None and kind != relation) or node not in graph:
+            continue
+        rows = graph.edges(node, data="record")
+        if graph.is_directed():
+            rows = list(rows) + list(graph.in_edges(node, data="record"))
+        seen = set()
+        for _, _, edge in rows:
+            if edge.edge_id not in seen:
+                seen.add(edge.edge_id)
+                yield edge

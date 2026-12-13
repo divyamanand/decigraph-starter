@@ -13,6 +13,7 @@ from decigraph import gitio, importer, index_cache, meta_index, overlap, path_in
 from decigraph.diagnose import describe_validation_error, unreadable_reason
 from decigraph.integrity import content_hash
 from decigraph.graph.builder import GraphBuilder
+from decigraph.graph.engine import incident_records, record_projections
 from decigraph.graph.impact import ImpactReport, Operation, analyze_impact
 from decigraph.graph.models import Edge
 from decigraph.graph.relationships import RelationType, relationship_spec
@@ -951,9 +952,8 @@ class DecisionService:
         decision_id = self._require(decisions, decision_id).id
         by_id = {decision.id: decision for decision in decisions}
         found: list[RelatedDecision] = []
-        for edge in edges:
-            if decision_id not in (edge.source_id, edge.target_id) or (wanted and edge.relation != wanted):
-                continue
+        projections = record_projections(by_id, (edge for edge in edges if wanted is None or edge.relation == wanted))
+        for edge in incident_records(projections, decision_id, relation=wanted):
             other = by_id.get(edge.target_id if edge.source_id == decision_id else edge.source_id)
             if other is None:
                 continue  # dangling edge: reported by validate(), not shown as a neighbour

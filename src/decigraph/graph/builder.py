@@ -5,13 +5,14 @@ import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
 from decigraph.graph.models import Edge, GraphAdjacency, GraphIndex
-from decigraph.graph.relationships import relationship_spec
+from decigraph.graph.engine import record_projections
 from decigraph.repositories.base import DecisionRepository
 from decigraph.graph.repository import EdgeRepository
 
 class GraphBuilder:
     def __init__(self, repository_root: str | Path, decision_repository: DecisionRepository, edge_repository: EdgeRepository, *, directory_name: str = ".decisions") -> None:
         self.repository_root = Path(repository_root).expanduser().resolve()
+        self.directory_name = directory_name
         self.decision_repository = decision_repository
         self.edge_repository = edge_repository
         self.index_path = self.repository_root / directory_name / "graph" / "index" / "graph.json"
@@ -31,20 +32,19 @@ class GraphBuilder:
                    "revision": d.revision} for d in decisions}, edges, write)
 
     def _assemble(self, rows: dict[str, dict], edges: list[Edge], write: bool) -> GraphIndex:
-        node_map = {identifier: {"path": f".decisions/decisions/{identifier}.md", **facts}
+        node_map = {identifier: {"path": f"{self.directory_name}/decisions/{identifier}.md", **facts}
                     for identifier, facts in sorted(rows.items())}
         edge_map = {e.edge_id: e.model_dump(mode="json") | {"directionality": e.directionality, "reverse_query": e.reverse_query} for e in edges}
         outgoing: dict[str, list[str]] = {identifier: [] for identifier in node_map}
         incoming: dict[str, list[str]] = {identifier: [] for identifier in node_map}
         by_relation: dict[str, list[str]] = {}
-        for edge in edges:
-            spec = relationship_spec(edge.relation)
-            by_relation.setdefault(edge.relation.value, []).append(edge.edge_id)
-            outgoing.setdefault(edge.source_id, []).append(edge.edge_id)
-            incoming.setdefault(edge.target_id, []).append(edge.edge_id)
-            if spec.directionality == "undirected":
-                outgoing.setdefault(edge.target_id, []).append(edge.edge_id)
-                incoming.setdefault(edge.source_id, []).append(edge.edge_id)
+        for relation, graph in record_projections(node_map, edges).items():
+            by_relation[relation.value] = [edge.edge_id for _, _, edge in graph.edges(data="record")]
+            for identifier in graph:
+                out_edges = graph.out_edges(identifier, data="record") if graph.is_directed() else graph.edges(identifier, data="record")
+                in_edges = graph.in_edges(identifier, data="record") if graph.is_directed() else graph.edges(identifier, data="record")
+                outgoing.setdefault(identifier, []).extend(edge.edge_id for _, _, edge in out_edges)
+                incoming.setdefault(identifier, []).extend(edge.edge_id for _, _, edge in in_edges)
         sort_lists = lambda mapping: {key: sorted(value) for key, value in sorted(mapping.items())}
         index = GraphIndex(
             nodes=node_map,

@@ -359,8 +359,9 @@ def build_notes(target: Path) -> None:
         alternatives=[Alternative(name="Last write wins", rejected_reason="Silently loses text")],
         scope=Scope(paths=["src/sync"], tags=["sync"])), actor=Actor.agent("claude-code", on_behalf_of="chen@shop.example")).decisions[0]
     service.link(crdt.id, "depends_on", offline.id, actor=CHEN)
-    service.approve(crdt.id, actor=CHEN, note="Worth it; the bug reports keep coming")
     repo.commit(CHEN, "Propose CRDT merging")
+    service.approve(crdt.id, actor=BEN, note="Worth it; the bug reports keep coming")
+    repo.commit(BEN, "Approve CRDT merging")
 
 
 def main() -> None:

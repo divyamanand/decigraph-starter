@@ -133,3 +133,20 @@ def test_existing_cycle_cannot_hide_an_independent_cycle(make_decision):
     assert len(after.errors) == 2
     assert len(after.new_errors_since(before)) == 1
     assert set(after.new_errors_since(before)[0].decision_ids) == {c.id, d.id}
+
+
+def test_builder_keeps_multiple_relationships_and_isolated_nodes(tmp_path, make_decision):
+    decisions, edges = setup_graph(tmp_path)
+    a, b, isolated = [decisions.create(make_decision(f"Decision {x}")) for x in "ABC"]
+    dependency = edges.create(Edge.create(a.id, "depends_on", b.id))
+    related = edges.create(Edge.create(a.id, "related_to", b.id))
+    builder = GraphBuilder(tmp_path, decisions, edges)
+    first = builder.build(write=False)
+    assert first.adjacency.outgoing[a.id] == sorted([dependency.edge_id, related.edge_id])
+    assert first.adjacency.incoming[a.id] == [related.edge_id]
+    assert first.adjacency.outgoing[b.id] == [related.edge_id]
+    assert first.adjacency.incoming[b.id] == sorted([dependency.edge_id, related.edge_id])
+    assert first.adjacency.outgoing[isolated.id] == first.adjacency.incoming[isolated.id] == []
+    rows = {d.id: {"title": d.title, "status": d.status, "revision": d.revision} for d in (isolated, b, a)}
+    second = builder.build(write=False, rows=rows, edges=[related, dependency])
+    assert first.adjacency == second.adjacency
