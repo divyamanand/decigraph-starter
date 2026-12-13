@@ -160,13 +160,18 @@ export async function activate(context: vscode.ExtensionContext): Promise<Api> {
   // ------------------------------------------------------------------ graph panel
   let panel: vscode.WebviewPanel | undefined;
   let pendingSelection: string | undefined;
+  let graphImpact: string | undefined;
+  let graphRequest = 0;
   const graphMessages: unknown[] = [];
 
   async function sendGraphData(): Promise<void> {
     if (!panel) { return; }
+    const request = ++graphRequest;
+    const current = panel;
     try {
-      const payload = await cli.run<unknown>(['export', 'json']);
-      await panel.webview.postMessage({ type: 'data', payload });
+      const payload = await cli.run<unknown>(['export', 'json', ...(graphImpact ? ['--impact', graphImpact] : [])]);
+      if (request !== graphRequest || current !== panel) { return; }
+      await current.webview.postMessage({ type: 'data', payload });
       if (pendingSelection) { await panel.webview.postMessage({ type: 'select', id: pendingSelection }); pendingSelection = undefined; }
     } catch (error) { report(error, true); }
   }
@@ -186,10 +191,14 @@ export async function activate(context: vscode.ExtensionContext): Promise<Api> {
       .replace('<meta charset="utf-8">', '<meta charset="utf-8">\n<meta http-equiv="Content-Security-Policy" content="' + policy + '">')
       .split('<script>').join('<script nonce="' + nonce + '">');
     panel.webview.html = page;
-    panel.onDidDispose(() => { panel = undefined; }, undefined, context.subscriptions);
+    panel.onDidDispose(() => { panel = undefined; graphImpact = undefined; graphRequest++; }, undefined, context.subscriptions);
     panel.webview.onDidReceiveMessage((message: { type?: string; id?: string; path?: string; action?: string }) => {
       graphMessages.push(message);
       if (message.type === 'ready') { void sendGraphData(); }
+      if (message.type === 'impact' && message.id && /^dec_[0-9a-f]{32}$/.test(message.id)) {
+        graphImpact = message.id; void sendGraphData();
+      }
+      if (message.type === 'clearImpact') { graphImpact = undefined; void sendGraphData(); }
       if (message.type === 'openDecision' && message.id) { void vscode.commands.executeCommand('decigraph.openRecord', message.id); }
       if (message.type === 'openPath' && message.path && root) { void openPath(message.path); }
       if (message.type === 'action' && message.id && ['accept', 'reject', 'confirm'].includes(message.action ?? '')) {

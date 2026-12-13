@@ -54,3 +54,14 @@ def test_html_export_embeds_the_data_safely(tmp_path):
     html = export.to_html(service)
     assert "/*__DECIGRAPH_DATA__*/null" not in html and "Use PostgreSQL for orders" in html
     assert "</script><script>alert(1)" not in html
+
+
+def test_graph_impact_export_has_same_core_witness(tmp_path):
+    service, old, new = build(tmp_path)
+    dependent = service.propose(Decision(title="Consumer", summary="Uses the database"), actor=ASHA).decisions[0]
+    service.link(dependent.id, "depends_on", new.id, actor=ASHA)
+    result = export.graph_payload(service, impact_id=new.id)
+    assert result["impact"] == service.impact(new.id).to_json()
+    assert result["impact"]["dependency_next_hop"][dependent.id] == new.id
+    assert "impact" not in export.graph_payload(service)
+    assert "Decision impact" in export.to_html(service, result)

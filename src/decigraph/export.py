@@ -10,6 +10,7 @@ from typing import Any
 
 from decigraph import serialize
 from decigraph.graph.merge import MergeAnalyzer
+from decigraph.graph.impact import analyze_impact
 from decigraph.graph.relationships import relationship_spec
 from decigraph.schema import Decision
 from decigraph.service.results import RelatedDecision
@@ -19,7 +20,7 @@ _SLUG = re.compile(r"[^a-z0-9]+")
 _DATA_SLOT = "/*__DECIGRAPH_DATA__*/null"
 
 
-def graph_payload(service: DecisionService) -> dict[str, Any]:
+def graph_payload(service: DecisionService, *, impact_id: str | None = None) -> dict[str, Any]:
     """Everything a viewer needs: decisions, links, people, history and open problems."""
     decisions, edges = service._load()
     events = service.journal.list_all()
@@ -40,7 +41,12 @@ def graph_payload(service: DecisionService) -> dict[str, Any]:
         node["people"] = [serialize.participant(person) for person in service.people(by_decision[decision.id], names)]
         node["history"] = [serialize.event(event) for event in by_decision[decision.id]]
         nodes.append(node)
+    impact = None
+    if impact_id is not None:
+        subject = service._require(decisions, impact_id)
+        impact = analyze_impact(decisions, edges, subject.id).to_json()
     return {
+        **({"impact": impact} if impact is not None else {}),
         "generated_at": datetime.now(timezone.utc).isoformat(),
         "repository": service.repository_root.name,
         "nodes": nodes,

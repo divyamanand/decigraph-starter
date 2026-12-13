@@ -121,3 +121,17 @@ test('an empty repository explains what to do', async ({ page }) => {
   await expect(page.locator('#panel')).toContainText('Nothing recorded yet');
   expect(problems).toEqual([]);
 });
+
+
+test('impact overlay shows engine-derived affected decisions and dependency witness', async ({ page }) => {
+  const errors = await open(page, 'impact');
+  const panel = page.locator('#panel');
+  await expect(panel).toContainText('Decision impact');
+  await expect(page.locator('.node.impact-subject')).toHaveCount(1);
+  await expect(page.locator('.node.impact-affected')).not.toHaveCount(0);
+  await panel.getByRole('button', { name: /Payments are idempotent by request key/ }).last().click();
+  await expect(panel).toContainText('Dependency witness:');
+  await panel.getByRole('button', { name: 'Clear impact overlay' }).click();
+  await expect(page.locator('.node.impact-affected')).toHaveCount(0);
+  expect(errors).toEqual([]);
+});

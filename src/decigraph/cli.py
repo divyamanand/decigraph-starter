@@ -1495,11 +1495,14 @@ def _journal_committed(root: Path, ref: str | None) -> bool:
 def cmd_export(args: argparse.Namespace) -> None:
     service = open_service(args)
     if args.format == "madr":
+        if args.impact is not None:
+            raise CliError("--impact is supported only for JSON and HTML graph exports")
         written = export.export_madr(service, args.out or "docs/decisions")
         emit(args, {"files": [str(path) for path in written]}, f"Wrote {len(written)} MADR files to {args.out or 'docs/decisions'}")
         return
-    content = (json.dumps(export.graph_payload(service), ensure_ascii=False, indent=2) + "\n"
-               if args.format == "json" else export.to_html(service))
+    payload = export.graph_payload(service, impact_id=args.impact)
+    content = (json.dumps(payload, ensure_ascii=False, indent=2) + "\n"
+               if args.format == "json" else export.to_html(service, payload))
     if args.out:
         Path(args.out).parent.mkdir(parents=True, exist_ok=True)
         Path(args.out).write_text(content, encoding="utf-8", newline="\n")
@@ -1549,7 +1552,7 @@ def cmd_graph(args: argparse.Namespace) -> None:
     service = open_service(args)
     out = Path(args.out) if args.out else service.base_dir / "graph" / "index" / "graph.html"
     out.parent.mkdir(parents=True, exist_ok=True)
-    out.write_text(export.to_html(service), encoding="utf-8", newline="\n")
+    out.write_text(export.to_html(service, export.graph_payload(service, impact_id=args.impact)), encoding="utf-8", newline="\n")
     if not args.no_open:
         webbrowser.open(out.resolve().as_uri())
     emit(args, {"file": str(out)}, f"Wrote {out}")
@@ -1859,6 +1862,7 @@ def build_parser() -> argparse.ArgumentParser:
     sub = add("export", cmd_export, "Export decisions as MADR files, JSON or a standalone HTML graph")
     sub.add_argument("format", choices=("madr", "json", "html"))
     sub.add_argument("--out", "-o")
+    sub.add_argument("--impact", metavar="ID", help="include an impact overlay for a decision")
 
     sub = add("impact", cmd_impact, "Simulate decision impact without changing records")
     sub.add_argument("id")
@@ -1872,6 +1876,7 @@ def build_parser() -> argparse.ArgumentParser:
     sub.add_argument("--explain", metavar="ID")
 
     sub = add("graph", cmd_graph, "Open the decision graph in your browser")
+    sub.add_argument("--impact", metavar="ID", help="highlight decisions affected by a change")
     sub.add_argument("--out", "-o")
     sub.add_argument("--no-open", action="store_true")
 

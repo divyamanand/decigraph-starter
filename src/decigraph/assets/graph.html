@@ -52,6 +52,9 @@ svg.panning { cursor: grabbing; }
 .node .meta { fill: var(--text-secondary); font-size: 11px; }
 .node .icon { font-size: 13px; font-weight: 700; }
 .node.selected rect { stroke-width: 3.5; }
+.node.impact-affected rect { stroke: var(--focus); stroke-width: 4; }
+.node.impact-review rect { stroke-width: 3; stroke-dasharray: 5 3; }
+.node.impact-subject rect { stroke: var(--focus); stroke-width: 5; }
 .node.dim, .edge.dim { opacity: .14; }
 .node.retired { opacity: .7; }
 .edge path { fill: none; stroke: var(--text-muted); stroke-width: 1.6; }
@@ -131,7 +134,7 @@ tbody tr:hover { background: var(--surface-2); }
   };
   var RELATION = { depends_on: "depends on", supersedes: "supersedes", conflicts_with: "conflicts with", related_to: "related to" };
   var W = 210, H = 50, SVGNS = "http://www.w3.org/2000/svg";
-  var data, nodes, edges, byId, state = { selected: null, query: "", hidden: {}, view: "graph", k: 1, x: 0, y: 0 };
+  var data, nodes, edges, byId, impacted = new Set(), revalidate = new Set(), state = { selected: null, query: "", hidden: {}, view: "graph", k: 1, x: 0, y: 0 };
   var $ = function (id) { return document.getElementById(id); };
 
   function el(tag, attrs, children) {
@@ -156,6 +159,10 @@ tbody tr:hover { background: var(--surface-2); }
 
   function load(payload) {
     data = payload || { nodes: [], edges: [], issues: [] };
+    var impact = data.impact;
+    impacted = new Set(impact ? (impact.directly_affected || []).concat(impact.transitively_affected || []) : []);
+    revalidate = new Set(impact ? impact.revalidation_required || [] : []);
+    if (impact) state.selected = impact.subject_id;
     var previous = {};
     (nodes || []).forEach(function (n) { previous[n.id] = n; });
     nodes = data.nodes.map(function (d, index) {
@@ -263,7 +270,7 @@ tbody tr:hover { background: var(--surface-2); }
     });
     nodes.forEach(function (n) {
       var d = n.d, look = STATUS[d.status] || STATUS.proposed;
-      var group = svg("g", { "class": "node" + (look.retired ? " retired" : "") + (matches(n) ? "" : " dim") + (state.selected === n.id ? " selected" : ""),
+      var group = svg("g", { "class": "node" + (look.retired ? " retired" : "") + (matches(n) ? "" : " dim") + (state.selected === n.id ? " selected" : "") + (data.impact && data.impact.subject_id === n.id ? " impact-subject" : impacted.has(n.id) ? " impact-affected" : revalidate.has(n.id) ? " impact-review" : ""),
         transform: "translate(" + (n.x - W / 2) + "," + (n.y - H / 2) + ")", tabindex: "0", role: "button", "data-id": n.id,
         "aria-label": d.title + ", " + look.label + (d.needs_human_confirmation ? ", accepted by an agent and not confirmed" : "") });
       var rect = svg("rect", { width: W, height: H, rx: 8, stroke: look.color });
@@ -329,6 +336,29 @@ tbody tr:hover { background: var(--surface-2); }
   function section(panel, title, content) { if (content) { panel.appendChild(el("h3", { text: title })); panel.appendChild(content); } }
   function list(items, cls) { return items.length ? el("ul", cls ? { "class": cls } : {}, items) : null; }
 
+  function renderImpact(panel, selected) {
+    var impact = data.impact;
+    if (!impact) return;
+    var subject = byId[impact.subject_id];
+    section(panel, "Decision impact", el("p", { text: "Change to " + (subject ? subject.d.title : impact.subject_id) + ": " + (impact.directly_affected || []).length + " direct, " + (impact.transitively_affected || []).length + " transitive, " + revalidate.size + " requiring revalidation. Review candidates, not proven contradictions." }));
+    var items = Array.from(new Set([].concat(impact.directly_affected || [], impact.transitively_affected || [], impact.revalidation_required || [])));
+    var links = items.slice(0, 50).map(function (id) {
+      return el("li", {}, [el("button", { "class": "linkish", text: (byId[id] ? byId[id].d.title : id) + (revalidate.has(id) ? " — revalidate" : ""), onclick: function () { select(id); } })]);
+    });
+    if (items.length > 50) links.push(el("li", { text: String(items.length - 50) + " more; export JSON for all." }));
+    if (links.length) panel.appendChild(list(links));
+    var hops = impact.dependency_next_hop || {};
+    if (selected && Object.prototype.hasOwnProperty.call(hops, selected)) {
+      var path = [selected];
+      while (Object.prototype.hasOwnProperty.call(hops, path[path.length - 1]) && path.length < 30) path.push(hops[path[path.length - 1]]);
+      panel.appendChild(el("p", { text: "Dependency witness: " + path.map(function (id) { return byId[id] ? byId[id].d.title : id; }).join(" → ") + (path[path.length - 1] !== impact.subject_id ? " …" : "") }));
+    }
+    panel.appendChild(el("button", { text: "Clear impact overlay", onclick: function () {
+      if (vscode) post({ type: "clearImpact" });
+      else { delete data.impact; impacted.clear(); revalidate.clear(); render(); renderPanel(); }
+    } }));
+  }
+
   function renderPanel() {
     var panel = $("panel"); panel.textContent = "";
     var n = state.selected && byId[state.selected];
@@ -339,6 +369,7 @@ tbody tr:hover { background: var(--surface-2); }
       panel.appendChild(el("p", { "class": "muted", text: Object.keys(STATUS).filter(function (s) { return counts[s]; }).map(function (s) { return counts[s] + " " + s; }).join(", ") || "Nothing recorded yet." }));
       panel.appendChild(el("p", { "class": "muted", text: "Select a decision to see why it was made, who was involved and what it governs." }));
       renderIssues(panel, data.issues || []);
+      renderImpact(panel, null);
       return;
     }
     var d = n.d, look = STATUS[d.status] || STATUS.proposed, scope = d.scope || {};
@@ -370,6 +401,8 @@ tbody tr:hover { background: var(--surface-2); }
       return el("li", {}, [label + ": ", el("button", { "class": "linkish", text: other.d.title, onclick: function () { select(other.id); } })]);
     });
     section(panel, "Related", list(links));
+    if (vscode) panel.appendChild(el("button", { text: "Analyze decision impact", onclick: function () { post({ type: "impact", id: d.id }); } }));
+    renderImpact(panel, d.id);
     var people = (d.people || []).map(function (p) { return el("li", { text: (p.name || p.id) + (p.kind === "agent" ? " (agent)" : "") + " — " + p.roles.join(", ") }); });
     if (d.status === "proposed" && (d.approvals || []).length) people.push(el("li", { "class": "muted", text: d.approvals.length + " approval(s) so far" }));
     section(panel, "People", list(people));
