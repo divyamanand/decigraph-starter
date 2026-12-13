@@ -116,3 +116,53 @@ The 4f6c9563 optimization defers importing NetworkX until an actual graph operat
 SCC differential tests enumerate simple cycles in test-only random graphs, including newly cyclic bridges, chords and separate SCCs. Lifecycle tests cover blocked transitions and candidate rewires. Snapshot tests prevent invented paths across base/head. The browser graph-viewer job passed after the demo approval fixture correction. VS Code integration run 49147998362 job 151188087305 exposed three stale assertions: the sponsoring user is deliberately excluded from the awaiting-your-approval queue; wrong group indexes then select incorrect decisions for confirmation/rejection. Commit 430937c4 corrects the assertions and selects by group label without weakening governance. Re-run required. Independent adversarial reviewer agents were not available; these tests and self-review are not an independent sign-off.
 
 Remaining acceptance blockers: final-head regression, scale and VS Code matrix results; journal hash-chain walker disposition (retained rather than silently changing integrity semantics); independent review if supported. No Z3 or other future phases, no merge, and no Phase 1 completion approval.
+
+
+## Continuation 2 — journal migration, portability and CLI performance
+
+This section supersedes the earlier deferred-journal disposition and intermediate CI status.
+
+### Journal topology and integrity boundary
+
+Commit 35f5c4f4 removes the custom predecessor and merge-ancestry walks in verify.py. The new graph/journal.py module is a derived projection, separate from decision relationships:
+- ChainTopology projects event indices to their resolved predecessor indices. It preserves the existing first-occurrence hash resolution for check_chain and uses SCC membership for cycle detection. If every predecessor index is strictly earlier, acyclicity follows directly and no NetworkX graph is materialized. Clock-skew ancestry queries use NetworkX when necessary.
+- HashLineage uses the verifier's exact last-occurrence hash mapping and visits the supplied starting record before following predecessors. It stops at missing links or cycles, including a previously unbounded hashless fork-tip traversal.
+- Kept merge ancestry is a NetworkX reachability query over event identities, including the existing resolved merge-note parents. Duplicate event identities are not trusted as ancestry evidence; the existing independent duplicate-event integrity finding still applies.
+- The content hashes, hash-to-record mapping, merge proof rules, clock skew, approval and signer policy, terminal status rules, and conflict severity are not delegated to NetworkX. The existing merge-proof fixed-point is intentionally retained because its inputs must all be independently justified, not merely reachable.
+
+Validation: 25 new journal-specific tests passed. A real-checkout run of journal, chain, integrity and merge-repair tests returned 66 passed and one skip (octopus merge strategy). Two additional existing merge/status suites passed 9 tests each. A local differential harness loaded verify.py from 6c0dc5af and compared six operations (check_chain, check_merges, terminal_event, dropped_rejection, dropped_changes with recorded false/true) on 1,000 seeded randomized histories containing missing, cyclic and duplicate hash links; 6,000 exact comparisons matched. The deliberate duplicate-event-identity fail-closed rule and hashless-cycle termination are tested separately. This is differential testing and self-review, not independent agent review.
+
+### Verification after the first continuation
+
+On 6c0dc5af the locked regression job [49149201224](https://github.com/divyamanand/decigraph-starter/actions/runs/49149201224) passed 2,369 tests, nine skipped, six expected failures and six deselected. Linux Python 3.11/3.12/3.13, macOS 3.12, browser (8/8) and VS Code integration (9/9) succeeded in [49149206001](https://github.com/divyamanand/decigraph-starter/actions/runs/49149206001). Windows did not finish: 19 merge-driver fixture failures, two /tmp fixture errors, and a KeyboardInterrupt after 463 passing tests. The e06f3212 commit quotes the Python executable for Git's POSIX shell and normalizes separators, uses a platform-available GPG temporary directory, and removes a redundant path-index fingerprint scan when the records are already loaded. Six local merge-driver/trace tests passed. Windows retest remains required; this is not a claim of Windows success.
+
+### Original 5,000-decision benchmarks
+
+Run [49149201224](https://github.com/divyamanand/decigraph-starter/actions/runs/49149201224) compared c8220208 with 6c0dc5af. The baseline passed both tests; the candidate passed the write test and missed the why latency threshold by 0.0082 seconds (1.0082 vs 1.000). No threshold was changed.
+
+Run [49158786565](https://github.com/divyamanand/decigraph-starter/actions/runs/49158786565), scale job 151222660670, compared c8220208 with 35f5c4f4 on the same runner and locked runtime. Both passed both original scale tests; the parent verification workflow was later cancelled by a new push, but the scale job had completed successfully. Warm CLI seconds:
+
+| Operation | Original | Candidate |
+| --- | ---: | ---: |
+| validate | 3.671 | 3.750 |
+| verify | 2.557 | 2.529 |
+| review | 4.543 | 4.507 |
+| status | 1.141 | 1.119 |
+| list | 0.771 | 0.697 |
+| search | 0.757 | 0.839 |
+| why | 0.700 | 0.697 |
+| hook | 0.393 | 0.395 |
+| first write (cold indexes) | 0.608 | 0.685 |
+| propose | 0.617 | 0.691 |
+| comment | 0.455 | 0.532 |
+| accept | 0.875 | 0.997 |
+
+The 35f5c4f4 Ubuntu 3.13 matrix job passed 2,394 tests, nine skipped, six expected failures, six deselected; Ubuntu 3.11 and 3.12, graph-viewer and VS Code jobs also succeeded in [49158792786](https://github.com/divyamanand/decigraph-starter/actions/runs/49158792786). No claim of stable performance parity: write and search overhead remain in this paired run.
+
+Profiling a real 5,000-decision local repository identified eager CLI imports of the review/candidate/contradiction modules on unrelated commands. Commit c4df64a5 moves those imports to the handlers that need them and shares the unchanged fail-on level mapping through review_policy.py. A fresh-process regression test asserts that why imports neither the review/candidates engine nor NetworkX. The targeted 5,000-decision why experiment used the same repository, alternating invocation order, separate warmed parse caches, seven timed samples per revision after warmup. Baseline median 1.6815s, candidate 1.5425s (8.3% lower), byte-identical JSON output. Both exceeded the absolute 1s target on this host. These are targeted local measurements, not an end-to-end CI pass.
+
+The latest combined local focused suite at c4df64a5 passed 157 tests in 8.93s (graph, impact, lifecycle, service relationships, review, export, CLI, trace, journal, fail-on levels and tier table). All changed journal and CLI/test files were compared against their remote Git blob hashes. Actual locked CI for c4df64a5 started at [49159332550](https://github.com/divyamanand/decigraph-starter/actions/runs/49159332550); resolver succeeded, regression and scale were in progress at this checkpoint. This documentation-only commit does not change code or test thresholds.
+
+### Acceptance gate
+
+The remaining generic journal graph walks have been migrated. Domain-specific integrity and governance algorithms remain separate. Latest full regression and scale verification, a complete Windows matrix verdict, and independent adversarial review (if available) remain acceptance gates. No merge, no Z3, no subsequent phase. Direct network DNS in the local container remains unavailable, but full Git bundles and CI are operational.
