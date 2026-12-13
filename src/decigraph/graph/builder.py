@@ -38,7 +38,7 @@ class GraphBuilder:
         outgoing: dict[str, list[str]] = {identifier: [] for identifier in node_map}
         incoming: dict[str, list[str]] = {identifier: [] for identifier in node_map}
         by_relation: dict[str, list[str]] = {}
-        for relation, graph in record_projections(node_map, edges).items():
+        for relation, graph in record_projections((), edges).items():
             by_relation[relation.value] = [edge.edge_id for _, _, edge in graph.edges(data="record")]
             for identifier in graph:
                 out_edges = graph.out_edges(identifier, data="record") if graph.is_directed() else graph.edges(identifier, data="record")

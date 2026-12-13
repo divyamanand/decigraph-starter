@@ -83,3 +83,20 @@ def incident_records(projections, node, *, relation=None):
             if edge.edge_id not in seen:
                 seen.add(edge.edge_id)
                 yield edge
+
+
+def connected_groups(graph: nx.Graph) -> list[tuple[str, ...]]:
+    """Stable connected components; weak components for an explicitly directed graph."""
+    groups = nx.weakly_connected_components(graph) if graph.is_directed() else nx.connected_components(graph)
+    return sorted(tuple(sorted(group)) for group in groups)
+
+
+def dependency_order(graph: nx.DiGraph, subject: str) -> list[str] | None:
+    """Dependency-first order of the subject's upstream subgraph, or None for a cycle."""
+    if subject not in graph:
+        return []
+    subgraph = graph.subgraph(nx.descendants(graph, subject) | {subject})
+    try:
+        return list(nx.lexicographical_topological_sort(subgraph.reverse(copy=False)))
+    except nx.NetworkXUnfeasible:
+        return None

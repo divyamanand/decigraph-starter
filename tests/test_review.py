@@ -185,3 +185,38 @@ def test_pr_review_reports_impact_of_retired_dependency(project):
     assert report.impact.unavailable_dependencies[0]["target_status"] == "superseded"
     assert "Decision impact" in review.to_markdown(report)
     assert rest.id in review.to_json(report)["impact"]["dependent_revalidation"]
+
+
+def test_pr_review_detects_new_cycle_despite_existing_cycle(project):
+    from decigraph import Edge
+    repo, service, pg, rest = project
+    git(repo, "checkout", "-q", "main")
+    a = accepted(service, "First independent choice")
+    b = accepted(service, "Second independent choice")
+    for source, target in ((pg, rest), (rest, pg)):
+        service.edges.create(Edge.create(source.id, "depends_on", target.id))
+    commit(repo, "Existing invalid cycle")
+    git(repo, "checkout", "-q", "-b", "new-cycle")
+    for source, target in ((a, b), (b, a)):
+        service.edges.create(Edge.create(source.id, "depends_on", target.id))
+    report = review.review(repo, "main")
+    cycles = [finding for finding in report.findings if finding.code == "depends_on_cycle"]
+    assert len(cycles) == 2
+    assert {frozenset(finding.decision_ids) for finding in cycles if finding.new} == {frozenset((a.id, b.id))}
+    assert report.failed("errors")
+
+
+def test_pr_review_detects_new_cycle_edge_within_existing_component(project):
+    from decigraph import Edge
+    repo, service, pg, rest = project
+    git(repo, "checkout", "-q", "main")
+    third = accepted(service, "Third choice")
+    for source, target in ((pg, rest), (rest, third), (third, pg)):
+        service.edges.create(Edge.create(source.id, "depends_on", target.id))
+    commit(repo, "Existing cyclic component")
+    git(repo, "checkout", "-q", "-b", "new-chord")
+    service.edges.create(Edge.create(pg.id, "depends_on", third.id))
+    report = review.review(repo, "main")
+    cycles = [finding for finding in report.findings if finding.code == "depends_on_cycle"]
+    assert len(cycles) == 1 and cycles[0].new
+    assert "newly cyclic edges" in cycles[0].message

@@ -120,3 +120,13 @@ def test_valid_supersession_projects_status_and_dependency_revalidation():
     assert report.revalidation_required == ['consumer', 'indirect', 'new']
     assert report.simulation_blockers == []
     assert records[0].status == 'accepted' and records[1].status == 'proposed'
+
+
+def test_dependency_order_is_prerequisite_first_and_cycle_is_reported():
+    records = [decision(n) for n in 'abcd']
+    edges = [edge('a','b'), edge('a','c'), edge('b','d'), edge('c','d')]
+    report = analyze_impact(records, edges, 'a')
+    assert report.dependency_order_before == ['d','b','c','a']
+    assert report.dependency_order_after == ['d','b','c','a']
+    cyclic = analyze_impact(records, [*edges, edge('d','a')], 'a')
+    assert cyclic.dependency_order_before is None

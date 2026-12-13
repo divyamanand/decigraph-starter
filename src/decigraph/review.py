@@ -19,6 +19,7 @@ from decigraph.integrity import content_hash
 from decigraph.diagnose import has_conflict_markers, unreadable_reason
 from decigraph import paths as scope_paths
 from decigraph.graph.merge import MergeAnalyzer
+from decigraph.graph.engine import relationship_projection, connected_groups
 from decigraph.graph.review_impact import ReviewImpact, review_impact
 from decigraph.graph.models import Edge
 from decigraph.graph.validation import GraphValidator
@@ -1439,33 +1440,21 @@ def _cluster_candidate_findings(items, before: State) -> list[Finding]:
         return old is None or old.status != "accepted"
 
     pair_codes = (candidates.CONFLICT_CODE, candidates.TRIAGE_CODE)
-    parent: dict[str, str] = {}
-
-    def find(node: str) -> str:
-        while parent[node] != node:
-            parent[node] = parent[parent[node]]
-            node = parent[node]
-        return node
-
     pairs = [item for item in items if item.code in pair_codes and len(item.decision_ids) == 2
              and all(fresh(identifier) for identifier in item.decision_ids)]
-    for item in pairs:
-        for identifier in item.decision_ids:
-            parent.setdefault(identifier, identifier)
-        parent[find(item.decision_ids[0])] = find(item.decision_ids[1])
-    members: dict[str, set[str]] = {}
-    for identifier in parent:
-        members.setdefault(find(identifier), set()).add(identifier)
+    graph = relationship_projection((), (tuple(item.decision_ids) for item in pairs), directed=False)
+    groups = connected_groups(graph)
+    root_for = {identifier: group[0] for group in groups for identifier in group}
     pair_count: dict[str, int] = {}
     for item in pairs:
-        root = find(item.decision_ids[0])
+        root = root_for[item.decision_ids[0]]
         pair_count[root] = pair_count.get(root, 0) + 1
     # a tree of pairs (one new decision against several) is not a template flood: needs at least as many pairs as decisions
-    clusters = {root: ids for root, ids in members.items()
-                if len(ids) >= CLUSTER_MIN_DECISIONS and pair_count.get(root, 0) >= len(ids)}
+    clusters = {group[0] for group in groups
+                if len(group) >= CLUSTER_MIN_DECISIONS and pair_count.get(group[0], 0) >= len(group)}
     clustered: dict[tuple[str, str], list] = {}
     for item in pairs:
-        root = find(item.decision_ids[0])
+        root = root_for[item.decision_ids[0]]
         if root in clusters:
             clustered.setdefault((root, item.code), []).append(item)
     absorbed = {id(item) for group in clustered.values() for item in group}

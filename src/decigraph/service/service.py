@@ -952,7 +952,7 @@ class DecisionService:
         decision_id = self._require(decisions, decision_id).id
         by_id = {decision.id: decision for decision in decisions}
         found: list[RelatedDecision] = []
-        projections = record_projections(by_id, (edge for edge in edges if wanted is None or edge.relation == wanted))
+        projections = record_projections((), (edge for edge in edges if wanted is None or edge.relation == wanted))
         for edge in incident_records(projections, decision_id, relation=wanted):
             other = by_id.get(edge.target_id if edge.source_id == decision_id else edge.source_id)
             if other is None:

@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING, Literal
 
 import networkx as nx
 
-from decigraph.graph.engine import closing_cycle_path, relationship_projection
+from decigraph.graph.engine import closing_cycle_path, dependency_order, relationship_projection
 from decigraph.graph.lifecycle import SupersessionPlan, plan_supersession
 from decigraph.paths import may_overlap
 
@@ -46,6 +46,8 @@ class ImpactReport:
     proposed_status_changes: dict[str, str | None]
     supersession: SupersessionPlan | None
     simulation_blockers: list[str]
+    dependency_order_before: list[str] | None
+    dependency_order_after: list[str] | None
 
     def to_json(self) -> dict:
         return asdict(self)
@@ -202,6 +204,8 @@ def analyze_impact(decisions: Iterable[Decision], edges: Iterable[Edge], subject
         proposed_status_changes=proposed_status_changes,
         supersession=plan,
         simulation_blockers=blockers,
+        dependency_order_before=dependency_order(graph, subject_id),
+        dependency_order_after=dependency_order(proposed, subject_id),
         statuses={identifier: getattr(by_id[identifier].status, "value", by_id[identifier].status)
                   for identifier in sorted(identified)},
     )

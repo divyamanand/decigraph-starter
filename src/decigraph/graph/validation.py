@@ -94,8 +94,9 @@ class GraphValidator:
             if not spec.must_be_acyclic:
                 continue
             by_pair = {(edge.source_id, edge.target_id): edge.edge_id for edge in edges if edge.relation == relation}
-            graph = relationship_projection(decision_by_id if known_ids is None else known_ids,
-                                            by_pair, directed=True)
+            if not by_pair:
+                continue
+            graph = relationship_projection((), by_pair, directed=True)
             for members, pairs, witness in cyclic_components(graph):
                 report.issues.append(ValidationIssue(
                     code=f"{relation.value}_cycle",
