@@ -7,12 +7,17 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 
-import networkx as nx
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    import networkx as nx
 
 
 def relationship_projection(
     nodes: Iterable[str], pairs: Iterable[tuple[str, str]], *, directed: bool
 ) -> nx.Graph:
+    import networkx as nx
+
     graph = nx.DiGraph() if directed else nx.Graph()
     graph.add_nodes_from(sorted(set(nodes)))
     graph.add_edges_from(sorted(pairs))
@@ -21,6 +26,8 @@ def relationship_projection(
 
 def cycle_path(graph: nx.DiGraph) -> list[str] | None:
     """Return one deterministic, closed directed cycle witness, if present."""
+    import networkx as nx
+
     try:
         edges = nx.find_cycle(graph)
     except nx.NetworkXNoCycle:
@@ -33,6 +40,8 @@ def cycle_path(graph: nx.DiGraph) -> list[str] | None:
 
 def closing_cycle_path(graph: nx.DiGraph, source: str, target: str) -> list[str] | None:
     """Would adding source -> target close a cycle? Never mutate the graph."""
+    import networkx as nx
+
     if source == target:
         return [source, source]
     try:
@@ -44,6 +53,8 @@ def closing_cycle_path(graph: nx.DiGraph, source: str, target: str) -> list[str]
 
 def cyclic_components(graph: nx.DiGraph):
     """One deterministic witness and all cyclic edges per SCC, without enumerating simple cycles."""
+    import networkx as nx
+
     components = sorted(tuple(sorted(c)) for c in nx.strongly_connected_components(graph)
                         if len(c) > 1 or graph.has_edge(next(iter(c)), next(iter(c))))
     for members in components:
@@ -58,9 +69,14 @@ def record_projections(nodes, edges):
     """Per-relation projections of canonical edge records, with edge IDs as attributes."""
     from decigraph.graph.relationships import relationship_spec
 
+    ordered = sorted(edges, key=lambda item: item.edge_id)
+    if not ordered:
+        return {}
+    import networkx as nx
+
     node_ids = sorted(set(nodes))
     graphs = {}
-    for edge in sorted(edges, key=lambda item: item.edge_id):
+    for edge in ordered:
         relation = edge.relation
         if relation not in graphs:
             graph = nx.DiGraph() if relationship_spec(relation).directionality == "directed" else nx.Graph()
@@ -87,12 +103,16 @@ def incident_records(projections, node, *, relation=None):
 
 def connected_groups(graph: nx.Graph) -> list[tuple[str, ...]]:
     """Stable connected components; weak components for an explicitly directed graph."""
+    import networkx as nx
+
     groups = nx.weakly_connected_components(graph) if graph.is_directed() else nx.connected_components(graph)
     return sorted(tuple(sorted(group)) for group in groups)
 
 
 def dependency_order(graph: nx.DiGraph, subject: str) -> list[str] | None:
     """Dependency-first order of the subject's upstream subgraph, or None for a cycle."""
+    import networkx as nx
+
     if subject not in graph:
         return []
     subgraph = graph.subgraph(nx.descendants(graph, subject) | {subject})

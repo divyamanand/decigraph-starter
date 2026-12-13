@@ -1442,8 +1442,8 @@ def _cluster_candidate_findings(items, before: State) -> list[Finding]:
     pair_codes = (candidates.CONFLICT_CODE, candidates.TRIAGE_CODE)
     pairs = [item for item in items if item.code in pair_codes and len(item.decision_ids) == 2
              and all(fresh(identifier) for identifier in item.decision_ids)]
-    graph = relationship_projection((), (tuple(item.decision_ids) for item in pairs), directed=False)
-    groups = connected_groups(graph)
+    groups = (connected_groups(relationship_projection((), (tuple(item.decision_ids) for item in pairs), directed=False))
+              if pairs else [])
     root_for = {identifier: group[0] for group in groups for identifier in group}
     pair_count: dict[str, int] = {}
     for item in pairs:

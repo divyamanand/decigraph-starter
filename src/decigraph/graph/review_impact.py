@@ -5,8 +5,6 @@ from dataclasses import asdict, dataclass
 from collections.abc import Mapping
 from typing import TYPE_CHECKING
 
-import networkx as nx
-
 from decigraph.graph.engine import relationship_projection
 
 if TYPE_CHECKING:
@@ -47,9 +45,14 @@ def _forest(records: Mapping[str, Decision], edges: Mapping[str, Edge], roots: s
     if not sources:
         return {}
     # Only actual decision records participate; dangling edges are diagnosed by validation.
-    graph = relationship_projection(records, ((e.target_id, e.source_id) for e in edges.values()
-                                    if e.relation == "depends_on" and e.source_id in records and e.target_id in records),
-                                    directed=True)
+    pairs = [(e.target_id, e.source_id) for e in edges.values()
+             if e.relation == "depends_on" and e.source_id in records and e.target_id in records]
+    if not pairs:
+        return dict.fromkeys(sorted(sources))
+    import networkx as nx
+
+    graph = relationship_projection((), pairs, directed=True)
+    graph.add_nodes_from(sorted(sources))
     sentinel = object()
     graph.add_edges_from((sentinel, source) for source in sorted(sources))
     return dict(sorted((node, None if parent is sentinel else parent)

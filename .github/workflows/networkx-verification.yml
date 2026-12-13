@@ -32,14 +32,14 @@ jobs:
           uv lock
           uv lock --check
           sha256sum uv.lock
-          git diff -- uv.lock | tee "$RUNNER_TEMP/resolver.diff"
+          mkdir -p "$RUNNER_TEMP/resolved"
+          cp uv.lock "$RUNNER_TEMP/resolved/uv.lock"
+          git diff -- uv.lock | tee "$RUNNER_TEMP/resolved/resolver.diff"
       - name: Upload resolver output
         uses: actions/upload-artifact@v4
         with:
           name: phase1-resolver
-          path: |
-            uv.lock
-            ${{ runner.temp }}/resolver.diff
+          path: ${{ runner.temp }}/resolved/
       - name: Full checkout bundle for offline verification
         run: git bundle create "$RUNNER_TEMP/phase1.bundle" --all
       - uses: actions/upload-artifact@v4

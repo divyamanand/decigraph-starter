@@ -3,7 +3,10 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-import networkx as nx
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    import networkx as nx
 
 
 @dataclass(frozen=True)
@@ -21,6 +24,8 @@ class SupersessionPlan:
 def plan_supersession(subject: str, replacement: str, statuses: dict[str, str],
                       dependencies: nx.DiGraph, supersession: nx.DiGraph) -> SupersessionPlan:
     """Project a lifecycle transition conditional on governance; never auto-rewire dependencies."""
+    import networkx as nx
+
     blockers = []
     notes = ["Supersession retains historical records and existing dependency edges; migration requires review."]
     if statuses[subject] != "accepted":

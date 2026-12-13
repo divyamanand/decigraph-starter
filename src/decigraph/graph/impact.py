@@ -5,13 +5,12 @@ from collections.abc import Iterable
 from dataclasses import dataclass, asdict
 from typing import TYPE_CHECKING, Literal
 
-import networkx as nx
-
 from decigraph.graph.engine import closing_cycle_path, dependency_order, relationship_projection
 from decigraph.graph.lifecycle import SupersessionPlan, plan_supersession
 from decigraph.paths import may_overlap
 
 if TYPE_CHECKING:
+    import networkx as nx
     from decigraph.graph.models import Edge
     from decigraph.schema import Decision, Scope
 
@@ -72,6 +71,8 @@ class ImpactReport:
 def _witnesses(graph: nx.DiGraph, subject: str, *, reverse: bool = False) -> dict[str, str]:
     if subject not in graph:
         return {}
+    import networkx as nx
+
     view = graph.reverse(copy=False) if reverse else graph
     return dict(sorted(nx.bfs_predecessors(view, subject, sort_neighbors=sorted)))
 
