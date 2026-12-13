@@ -1,6 +1,7 @@
 """Structural and cycle validation for DeciGraph relationship graphs."""
 from __future__ import annotations
 from dataclasses import dataclass, field
+from decigraph.graph.engine import closing_cycle_path, cycle_path, relationship_projection
 from decigraph.graph.models import Edge
 from decigraph.graph.relationships import RELATIONSHIP_REGISTRY, RelationType, relationship_spec
 from decigraph.schema import Decision
@@ -96,67 +97,20 @@ class GraphValidator:
 
     @staticmethod
     def _find_directed_cycle(decisions: list[Decision], edges: list[Edge], relation: RelationType) -> list[str] | None:
-        adjacency: dict[str, list[str]] = {decision.id: [] for decision in decisions}
-        for edge in edges:
-            if edge.relation == relation:
-                adjacency.setdefault(edge.source_id, []).append(edge.target_id)
-        for values in adjacency.values():
-            values.sort()
-
-        # Iterative DFS avoids recursion-depth failures on large repositories.
-        state: dict[str, int] = {}  # 0/unseen, 1/active, 2/finished
-        parent: dict[str, str] = {}
-        for start in sorted(adjacency):
-            if state.get(start, 0):
-                continue
-            state[start] = 1
-            stack: list[tuple[str, int]] = [(start, 0)]
-            while stack:
-                node, index = stack[-1]
-                neighbors = adjacency.get(node, [])
-                if index >= len(neighbors):
-                    state[node] = 2
-                    stack.pop()
-                    continue
-                neighbor = neighbors[index]
-                stack[-1] = (node, index + 1)
-                neighbor_state = state.get(neighbor, 0)
-                if neighbor_state == 0:
-                    parent[neighbor] = node
-                    state[neighbor] = 1
-                    stack.append((neighbor, 0))
-                elif neighbor_state == 1:
-                    # Reconstruct active ancestor -> ... -> node -> ancestor.
-                    reverse_path = [node]
-                    while reverse_path[-1] != neighbor:
-                        reverse_path.append(parent[reverse_path[-1]])
-                    path = list(reversed(reverse_path))
-                    path.append(neighbor)
-                    return path
-        return None
+        graph = relationship_projection(
+            (decision.id for decision in decisions),
+            ((edge.source_id, edge.target_id) for edge in edges if edge.relation == relation),
+            directed=True,
+        )
+        return cycle_path(graph)
 
     def would_create_cycle(self, existing_edges: list[Edge], candidate: Edge) -> list[str] | None:
         """Return the resulting cycle path if candidate would create one."""
-        spec = relationship_spec(candidate.relation)
-        if not spec.must_be_acyclic:
+        if not relationship_spec(candidate.relation).must_be_acyclic:
             return None
-        # Adding source -> target closes a cycle exactly when target reaches source.
-        adjacency: dict[str, list[str]] = {}
-        for edge in existing_edges:
-            if edge.relation == candidate.relation:
-                adjacency.setdefault(edge.source_id, []).append(edge.target_id)
-        stack = [(candidate.target_id, [candidate.target_id])]
-        visited: set[str] = set()
-        while stack:
-            node, path = stack.pop()
-            if node == candidate.source_id:
-                return [candidate.source_id] + path
-            if node in visited:
-                continue
-            visited.add(node)
-            for neighbor in sorted(adjacency.get(node, []), reverse=True):
-                if neighbor not in visited:
-                    stack.append((neighbor, path + [neighbor]))
-        if candidate.source_id == candidate.target_id:
-            return [candidate.source_id, candidate.source_id]
-        return None
+        graph = relationship_projection(
+            (candidate.source_id, candidate.target_id),
+            ((edge.source_id, edge.target_id) for edge in existing_edges if edge.relation == candidate.relation),
+            directed=True,
+        )
+        return closing_cycle_path(graph, candidate.source_id, candidate.target_id)
