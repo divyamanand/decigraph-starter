@@ -41,7 +41,7 @@ def full(decision: Decision) -> dict[str, Any]:
 def issue(item: ValidationIssue) -> dict[str, Any]:
     return {"code": item.code, "severity": item.severity, "message": item.message,
             "decision_ids": list(item.decision_ids), "edge_id": item.edge_id,
-            "cycle_path": list(item.cycle_path)}
+            "cycle_path": list(item.cycle_path), **({"cycle_edge_ids": list(item.cycle_edge_ids)} if item.cycle_edge_ids else {})}
 
 
 def event(item: JournalEvent) -> dict[str, Any]:

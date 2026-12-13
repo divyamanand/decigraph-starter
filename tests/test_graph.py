@@ -108,3 +108,28 @@ def test_unconfirmed_agent_decision_is_a_warning(make_decision):
     assert [i.code for i in report.warnings] == ["unconfirmed_agent_decision"]
     confirmed = Decision.model_validate({**base, "approval": {"mode": "agent", "confirmed_by": "human:divyam", "confirmed_at": now}})
     assert GraphValidator().validate([confirmed], []).warnings == []
+
+
+def test_new_cycle_inside_existing_component_is_detected(make_decision):
+    a, b, c = [make_decision(f"Decision {x}") for x in "ABC"]
+    edges = [Edge.create(a.id, "depends_on", b.id), Edge.create(b.id, "depends_on", c.id),
+             Edge.create(c.id, "depends_on", a.id)]
+    validator = GraphValidator()
+    before = validator.validate([a, b, c], edges)
+    chord = Edge.create(a.id, "depends_on", c.id)
+    after = validator.validate([a, b, c], [*edges, chord])
+    assert len(after.new_errors_since(before)) == 1
+    assert chord.edge_id in after.errors[0].cycle_edge_ids
+    assert before.new_errors_since(after) == []
+
+
+def test_existing_cycle_cannot_hide_an_independent_cycle(make_decision):
+    a, b, c, d = [make_decision(f"Decision {x}") for x in "ABCD"]
+    first = [Edge.create(a.id, "depends_on", b.id), Edge.create(b.id, "depends_on", a.id)]
+    second = [Edge.create(c.id, "depends_on", d.id), Edge.create(d.id, "depends_on", c.id)]
+    validator = GraphValidator()
+    before = validator.validate([a, b, c, d], first)
+    after = validator.validate([a, b, c, d], [*first, *second])
+    assert len(after.errors) == 2
+    assert len(after.new_errors_since(before)) == 1
+    assert set(after.new_errors_since(before)[0].decision_ids) == {c.id, d.id}

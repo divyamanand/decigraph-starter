@@ -1676,8 +1676,7 @@ class DecisionService:
         before_report = self._validator.validate(list(old_decisions.values()), before.edges, known_ids=before.ids)
         after_report = self._validator.validate(list(new_decisions.values()), list(new_edges.values()),
                                                 known_ids=before.ids | set(new_decisions))
-        known_errors = {_issue_key(issue) for issue in before_report.errors}
-        new_errors = [issue for issue in after_report.errors if _issue_key(issue) not in known_errors]
+        new_errors = after_report.new_errors_since(before_report)
         if new_errors:
             raise GraphRuleViolation(
                 f"{action} refused: " + "; ".join(issue.message for issue in new_errors), new_errors)

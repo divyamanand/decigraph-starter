@@ -1,7 +1,7 @@
 """Structural and cycle validation for DeciGraph relationship graphs."""
 from __future__ import annotations
 from dataclasses import dataclass, field
-from decigraph.graph.engine import closing_cycle_path, cycle_path, relationship_projection
+from decigraph.graph.engine import closing_cycle_path, cyclic_components, relationship_projection
 from decigraph.graph.models import Edge
 from decigraph.graph.relationships import RELATIONSHIP_REGISTRY, RelationType, relationship_spec
 from decigraph.schema import Decision
@@ -14,6 +14,7 @@ class ValidationIssue:
     decision_ids: tuple[str, ...] = ()
     edge_id: str | None = None
     cycle_path: tuple[str, ...] = ()
+    cycle_edge_ids: tuple[str, ...] = ()
 
 @dataclass
 class ValidationReport:
@@ -30,6 +31,17 @@ class ValidationReport:
     @property
     def is_valid(self) -> bool:
         return not self.errors
+
+    def new_errors_since(self, previous: ValidationReport) -> list[ValidationIssue]:
+        """Compare cyclic edge identities, not the choice of witness or component membership."""
+        old_cyclic_edges = {(issue.code, edge_id) for issue in previous.errors for edge_id in issue.cycle_edge_ids}
+        old_other_errors = {(issue.code, issue.decision_ids, issue.edge_id)
+                            for issue in previous.errors if not issue.cycle_edge_ids}
+        return [issue for issue in self.errors
+                if (any((issue.code, edge_id) not in old_cyclic_edges for edge_id in issue.cycle_edge_ids)
+                    if issue.cycle_edge_ids
+                    else (issue.code, issue.decision_ids, issue.edge_id) not in old_other_errors)]
+
 
 class GraphValidator:
     """Validate references, canonical IDs, lifecycle consistency and DAG rules."""
@@ -81,28 +93,22 @@ class GraphValidator:
         for relation, spec in RELATIONSHIP_REGISTRY.items():
             if not spec.must_be_acyclic:
                 continue
-            cycle = self._find_directed_cycle(decisions, edges, relation)
-            if cycle:
+            by_pair = {(edge.source_id, edge.target_id): edge.edge_id for edge in edges if edge.relation == relation}
+            graph = relationship_projection(decision_by_id if known_ids is None else known_ids,
+                                            by_pair, directed=True)
+            for members, pairs, witness in cyclic_components(graph):
                 report.issues.append(ValidationIssue(
                     code=f"{relation.value}_cycle",
                     severity="error",
                     message=f"A cycle exists in the {relation.value} relationship graph",
-                    decision_ids=tuple(cycle[:-1]),
-                    cycle_path=tuple(cycle),
+                    decision_ids=members,
+                    cycle_path=witness,
+                    cycle_edge_ids=tuple(sorted(by_pair[pair] for pair in pairs)),
                 ))
 
         # Keep deterministic output for tests and CI logs.
         report.issues.sort(key=lambda item: (item.severity, item.code, item.edge_id or "", item.decision_ids))
         return report
-
-    @staticmethod
-    def _find_directed_cycle(decisions: list[Decision], edges: list[Edge], relation: RelationType) -> list[str] | None:
-        graph = relationship_projection(
-            (decision.id for decision in decisions),
-            ((edge.source_id, edge.target_id) for edge in edges if edge.relation == relation),
-            directed=True,
-        )
-        return cycle_path(graph)
 
     def would_create_cycle(self, existing_edges: list[Edge], candidate: Edge) -> list[str] | None:
         """Return the resulting cycle path if candidate would create one."""

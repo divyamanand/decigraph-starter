@@ -40,3 +40,15 @@ def closing_cycle_path(graph: nx.DiGraph, source: str, target: str) -> list[str]
     except (nx.NetworkXNoPath, nx.NodeNotFound):
         return None
     return [source, *path]
+
+
+def cyclic_components(graph: nx.DiGraph):
+    """One deterministic witness and all cyclic edges per SCC, without enumerating simple cycles."""
+    components = sorted(tuple(sorted(c)) for c in nx.strongly_connected_components(graph)
+                        if len(c) > 1 or graph.has_edge(next(iter(c)), next(iter(c))))
+    for members in components:
+        subgraph = graph.subgraph(members)
+        pairs = tuple(sorted(subgraph.edges))
+        edges = nx.find_cycle(subgraph, source=members[0])
+        witness = tuple(source for source, _ in edges) + (edges[0][0],)
+        yield members, pairs, witness

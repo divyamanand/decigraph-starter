@@ -2140,14 +2140,26 @@ def review(root: str | Path, base: str, head: str | None = None, *, directory: s
                                                       overlaps=False if many else touched)
     if many:       # H62: thousands of changed decisions: summarise overlap per component instead of listing every pair
         report.findings.extend(_overlap_summaries(after.decisions, touched))
-    known = {(issue.code, issue.decision_ids, issue.edge_id) for issue in before_report.issues}
+    new_errors = set(after_analysis.validation.new_errors_since(before_report))
+    old_cycle_edges = {edge_id for issue in before_report.errors for edge_id in issue.cycle_edge_ids}
     for issue in after_analysis.validation.errors:
         message = issue.message
         if issue.cycle_path:
             message += ": " + " -> ".join(
                 f"'{report.titles.get(identifier, identifier)}'" for identifier in issue.cycle_path)
+        if issue.cycle_edge_ids:
+            introduced = sorted(set(issue.cycle_edge_ids) - old_cycle_edges)
+            if introduced:
+                descriptions = []
+                for edge_id in introduced[:10]:
+                    edge = after.edges[edge_id]
+                    descriptions.append(f"'{report.titles.get(edge.source_id, edge.source_id)}' -> "
+                                        f"'{report.titles.get(edge.target_id, edge.target_id)}'")
+                message += "; newly cyclic edges: " + ", ".join(descriptions)
+                if len(introduced) > 10:
+                    message += f" (+{len(introduced) - 10} more)"
         report.findings.append(Finding(issue.code, "error", message, issue.decision_ids,
-                                       new=(issue.code, issue.decision_ids, issue.edge_id) not in known))
+                                       new=issue in new_errors))
     for issue in after_analysis.validation.warnings:
         if issue.code == "unconfirmed_agent_decision" and set(issue.decision_ids) & touched:
             title = report.titles.get(issue.decision_ids[0], issue.decision_ids[0])
