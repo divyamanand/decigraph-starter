@@ -15,6 +15,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 
 from decigraph.service.journal import JournalEvent, RecordChange
+from decigraph.graph.journal import ChainTopology, HashLineage, kept_event_ids
 
 
 SETTLED_TEXT = ("`decigraph repair` already recorded this merge as settled (journaled merge events); the note "
@@ -93,19 +94,6 @@ def check_record(events: list[HashedEvent], decision_id: str, current_hash: str 
     return "ok" if expected == current_hash else "mismatch"
 
 
-def _reaches(group: list[HashedEvent], position: dict[str, int], start: int, goal: int) -> bool:
-    """Does following prev_hash from event ``goal`` lead back to event ``start``? (A cycle; hashes make it near impossible.)"""
-    seen: set[int] = set()
-    here = goal
-    while here is not None and here not in seen:
-        if here == start:
-            return True
-        seen.add(here)
-        prev = group[here].event.prev_hash
-        here = position.get(prev) if prev else None
-    return False
-
-
 DEFAULT_SKEW = timedelta(minutes=5)
 
 
@@ -150,6 +138,7 @@ def check_chain(base_events: list[HashedEvent], new_events: list[HashedEvent],
         if not any(item.event.event_id in new_ids for item in group):
             continue
         position = {item.file_hash: index for index, item in reversed(list(enumerate(group)))}
+        topology = ChainTopology(group, position)
         first_with_prev: dict[str, int] = {}
         for index, item in enumerate(group):
             prev, name = item.event.prev_hash, item.event.event_id
@@ -161,14 +150,15 @@ def check_chain(base_events: list[HashedEvent], new_events: list[HashedEvent],
             if not prev:
                 if index == 0:
                     continue
-                if all(item.event.timestamp - earlier.event.timestamp <= skew and _reaches(group, position, index, before)
+                reaching = topology.earlier_reaching(index)
+                if all(item.event.timestamp - earlier.event.timestamp <= skew and before in reaching
                        for before, earlier in enumerate(group[:index])):
                     issues.append(_skew_issue(name, item, primary))
                     continue
                 detail = "it claims to be the first event of this decision, but earlier events exist"
             elif prev not in position:
                 detail = "its prev_hash does not name any event of this decision"
-            elif position[prev] == index or _reaches(group, position, index, position[prev]):
+            elif index in topology.cyclic_nodes:
                 detail = "its prev_hash leads back to itself (a cyclic link)"
             elif position[prev] > index and not group[position[prev]].legacy:
                 if group[position[prev]].event.timestamp - item.event.timestamp <= skew:
@@ -271,6 +261,7 @@ def check_merges(events: list[HashedEvent], only: set[str] | None = None) -> lis
         if not merges:
             continue
         by_hash = {item.file_hash: item for item in group}
+        lineage = HashLineage(by_hash)
         written = {c.after_hash for item in group if item.event.action != MERGE
                    and (c := decision_change(item.event, primary)) is not None and c.after_hash}
         # A later merge may name the file an earlier merge produced (merging a third branch into two merged ones),
@@ -281,7 +272,8 @@ def check_merges(events: list[HashedEvent], only: set[str] | None = None) -> lis
             for item in group:
                 if item.event.action != MERGE or item.event.event_id in verdict:
                     continue
-                parent_write = _hashed_ancestor(by_hash, by_hash.get(item.event.prev_hash or ""), primary)
+                parent_change = _nearest_write(lineage, by_hash.get(item.event.prev_hash or ""), primary)
+                parent_write = parent_change.after_hash if parent_change is not None else None
                 claimed = item.event.note.removeprefix("merged by the git merge driver: ").split(" + ")
                 if (item.event.note == merge_note(claimed) and len(set(claimed)) >= 2
                         and parent_write is not None and parent_write in claimed and set(claimed) <= written):
@@ -303,15 +295,12 @@ def check_merges(events: list[HashedEvent], only: set[str] | None = None) -> lis
     return issues
 
 
-def _hashed_ancestor(by_hash: dict[str, HashedEvent], item: HashedEvent | None, decision_id: str) -> str | None:
-    """The file hash this event leaves the decision in: its own, or (comment and other hashless events) the nearest earlier one."""
-    seen: set[str] = set()
-    while item is not None and item.file_hash not in seen:
-        seen.add(item.file_hash)
-        change = decision_change(item.event, decision_id)
+def _nearest_write(lineage: HashLineage, item: HashedEvent | None, decision_id: str) -> RecordChange | None:
+    """Find the nearest actual record write; hashless events inherit their predecessor."""
+    for ancestor in lineage.from_record(item):
+        change = decision_change(ancestor.event, decision_id)
         if change is not None and change.after_hash:
-            return change.after_hash
-        item = by_hash.get(item.event.prev_hash or "")
+            return change
     return None
 
 
@@ -330,17 +319,14 @@ def fork_tips(group: list[HashedEvent], decision_id: str) -> dict[str, Tip]:
     ordinary = [item for item in group if item.event.action != RELINK]
     followed = {item.event.prev_hash for item in ordinary if item.event.prev_hash}
     by_hash = {item.file_hash: item for item in ordinary}
+    lineage = HashLineage(by_hash)
     tips: dict[str, Tip] = {}
     for item in ordinary:
         if item.file_hash in followed:
             continue
-        target = item
-        while target is not None:
-            change = decision_change(target.event, decision_id)
-            if change is not None and change.after_hash:
-                tips.setdefault(change.after_hash, Tip(change.after_status, item.file_hash))
-                break
-            target = by_hash.get(target.event.prev_hash or "")
+        change = _nearest_write(lineage, item, decision_id)
+        if change is not None and change.after_hash:
+            tips.setdefault(change.after_hash, Tip(change.after_status, item.file_hash))
     return tips
 
 
@@ -441,19 +427,7 @@ def dropped_changes(group: list[HashedEvent], decision_id: str, current_hash: st
         kept = [item for hash_ in merge_parents for item in by_file.get(hash_, [])]
     if not kept:
         return []
-    keep: set[str] = set()
-    todo = list(kept)
-    while todo:
-        item = todo.pop()
-        if item.event.event_id in keep:
-            continue
-        keep.add(item.event.event_id)
-        parent = by_hash.get(item.event.prev_hash or "")
-        if parent is not None:
-            todo.append(parent)
-        if item.event.action == MERGE:
-            for hash_ in item.event.note.removeprefix("merged by the git merge driver: ").split(" + "):
-                todo.extend(by_file.get(hash_, []))
+    keep = kept_event_ids(group, kept, by_hash, by_file, MERGE)
     settled = [item.event.timestamp for item in group if item.event.action in (RELINK, MERGE)]
     relinked = max((item.event.timestamp for item in group if item.event.action == RELINK), default=None)
     found = [item for item in group if item.event.event_id not in keep and item.event.action in CONTENT_ACTIONS
@@ -678,7 +652,7 @@ def terminal_event(events: list[HashedEvent], decision_id: str, index: dict[str,
     decision for good, whichever branch it was on.
     """
     writers = index.get(decision_id, []) if index is not None else events_changing(events, decision_id)
-    by_hash = {item.file_hash: item for item in writers}
+    lineage = HashLineage({item.file_hash: item for item in writers})
     tips = [item for item in writers
             if current_hash and (decision_change(item.event, decision_id) or RecordChange(
                 record_id="", kind="decision", change="updated")).after_hash == current_hash]
@@ -688,21 +662,10 @@ def terminal_event(events: list[HashedEvent], decision_id: str, index: dict[str,
             continue
         if change.after_status == "rejected" and change.before_status in (None, "proposed") and current_hash is not None:
             if tips and (any(tip.event.action in (RELINK, MERGE) for tip in tips)
-                         or not any(_descends(by_hash, tip, item.file_hash) for tip in tips)):
+                         or not any(lineage.reaches(tip, item.file_hash) for tip in tips)):
                 continue                      # a sibling branch (or a person's relink): the accept-versus-reject contest
         return item, change.after_status
     return None
-
-
-def _descends(by_hash: dict[str, HashedEvent], start: HashedEvent, goal: str) -> bool:
-    seen: set[str] = set()
-    item: HashedEvent | None = start
-    while item is not None and item.file_hash not in seen:
-        if item.file_hash == goal:
-            return True
-        seen.add(item.file_hash)
-        item = by_hash.get(item.event.prev_hash or "")
-    return False
 
 
 _KEPT_OVER_REJECTION = re.compile(r"kept \w+ over [^;]*\brejected\b")
@@ -727,13 +690,13 @@ def dropped_rejection(events: list[HashedEvent], decision_id: str, index: dict[s
         record_id="", kind="decision", change="updated")).after_hash == current_hash]
     if not tips:
         return None                         # the file matches no event: hash_mismatch already reports it
-    by_hash = {item.file_hash: item for item in writers}
+    lineage = HashLineage({item.file_hash: item for item in writers})
     for item in writers:
         change = decision_change(item.event, decision_id)
         if (change is None or change.after_status != "rejected" or change.before_status not in (None, "proposed")
                 or item.event.actor.kind != "human"):
             continue
-        if any(_descends(by_hash, tip, item.file_hash) for tip in tips):
+        if any(lineage.reaches(tip, item.file_hash) for tip in tips):
             continue                        # the file's own history leads through the rejection
         for later in writers:
             if later.event.timestamp <= item.event.timestamp or later.event.actor.kind != "human":

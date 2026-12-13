@@ -1,0 +1,106 @@
+"""Differential and adversarial tests for derived journal topology."""
+from datetime import datetime, timedelta, timezone
+import random
+
+import pytest
+
+from decigraph import verify
+from decigraph.graph.journal import ChainTopology, HashLineage, kept_event_ids
+from decigraph.service import Actor
+from decigraph.service.journal import JournalEvent, RecordChange
+
+
+DECISION = "dec_a"
+ACTOR = Actor.human("person@example.com")
+
+
+def hash_of(number):
+    return f"sha256:{number:064x}"
+
+
+def record(index, prev=None, *, file_hash=None, write=None, action="comment", note=""):
+    event = JournalEvent(event_id=f"evt_{index:032x}",
+                         timestamp=datetime(2026, 1, 1, tzinfo=timezone.utc) + timedelta(seconds=index),
+                         actor=ACTOR, action=action, decision_ids=[DECISION],
+                         prev_hash=hash_of(prev) if prev is not None else None, note=note,
+                         changes=[] if write is None else [RecordChange(
+                             record_id=DECISION, kind="decision", change="updated", after_hash=hash_of(write))])
+    return verify.HashedEvent(event, hash_of(index if file_hash is None else file_hash))
+
+
+def legacy_lineage(by_hash, start):
+    seen = set()
+    result = []
+    while start is not None and start.file_hash not in seen:
+        seen.add(start.file_hash)
+        result.append(start)
+        start = by_hash.get(start.event.prev_hash or "")
+    return result
+
+
+@pytest.mark.parametrize("seed", range(20))
+def test_random_malformed_chains_match_legacy_reachability(seed):
+    rng = random.Random(seed)
+    group = [record(i, rng.choice([None, *range(13)]), file_hash=rng.randrange(10)) for i in range(12)]
+    # check_chain resolves a repeated file hash to the earliest occurrence.
+    position = {item.file_hash: i for i, item in reversed(list(enumerate(group)))}
+    topology = ChainTopology(group, position)
+    for source in range(len(group)):
+        seen = set()
+        node = source
+        while node is not None and node not in seen:
+            seen.add(node)
+            node = position.get(group[node].event.prev_hash)
+        assert (source in topology.cyclic_nodes) == (node == source)
+        assert {target for target in range(len(group)) if target != source and source in topology.earlier_reaching(target)} == seen - {source}
+    # Other verifier operations resolve repeated file hashes to the last occurrence.
+    by_hash = {item.file_hash: item for item in group}
+    lineage = HashLineage(by_hash)
+    for item in group:
+        expected = legacy_lineage(by_hash, item)
+        assert list(lineage.from_record(item)) == expected
+        for target in group:
+            assert lineage.reaches(item, target.file_hash) == any(x.file_hash == target.file_hash for x in expected)
+
+
+def test_forward_links_are_not_automatically_cycles():
+    group = [record(0, 1), record(1), record(2, 1)]
+    topology = ChainTopology(group, {item.file_hash: i for i, item in enumerate(group)})
+    assert topology.earlier_reaching(1) == {0, 2}
+    assert topology.cyclic_nodes == set()
+    assert [issue.code for issue in verify.check_chain([], group)] == ["event_clock_skew", "event_clock_skew", "chain_forked"]
+
+
+def test_fork_tip_with_hashless_cycle_terminates():
+    a, b, c = record(0, 1), record(1, 0), record(2, 0)
+    assert verify.fork_tips([a, b, c], DECISION) == {}
+    assert sum(issue.code == "chain_broken" for issue in verify.check_chain([], [a, b, c])) == 2
+
+
+def test_merge_ancestry_follows_both_resolved_versions_and_not_other_writes():
+    base = record(0, write=100, action="propose")
+    a = record(1, 0, write=101, action="amend")
+    b = record(2, 0, write=102, action="amend")
+    unrelated = record(3, 0, write=103, action="amend")
+    merged = record(4, 1, write=104, action="merge", note=verify.merge_note([hash_of(101), hash_of(102)]))
+    group = [base, a, b, unrelated, merged]
+    by_hash = {item.file_hash: item for item in group}
+    by_file = {hash_of(i + 100): [item] for i, item in enumerate(group)}
+    assert kept_event_ids(group, [merged], by_hash, by_file, "merge") == {item.event.event_id for item in [base, a, b, merged]}
+    assert verify.dropped_changes(group, DECISION, hash_of(104)) == [unrelated]
+    assert verify.check_merges(group) == []
+
+
+def test_duplicate_event_id_cannot_be_used_as_ancestry_evidence():
+    a, b = record(0, write=100), record(1, 0, write=101)
+    forged = verify.HashedEvent(b.event.model_copy(update={"event_id": a.event.event_id}), b.file_hash)
+    assert kept_event_ids([a, forged], [forged], {a.file_hash: a, forged.file_hash: forged}, {}, "merge") == set()
+
+
+def test_ordered_chain_skips_networkx_projection():
+    group = [record(i, i - 1 if i else None) for i in range(2000)]
+    topology = ChainTopology(group, {item.file_hash: i for i, item in enumerate(group)})
+    assert not topology.cyclic_nodes
+    assert not topology.earlier_reaching(1999)
+    assert "graph" not in topology.__dict__
+    assert verify.check_chain([], group) == []
