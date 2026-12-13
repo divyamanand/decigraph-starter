@@ -71,3 +71,48 @@ This continuation ran 36 isolated tests in 0.74s (Python 3.13.5 / NetworkX 3.6.1
 Direct GitHub/PyPI DNS access from the local execution container remains blocked; offline uv resolution also failed due to missing registry cache. The actual GitHub Actions full checkouts and resolver succeeded on intermediate revisions (e.g. run 49147991940, job 151188067546, Resolve dependencies with uv), including `uv lock --check` and locked install. The resolved file is not yet committed. The verification workflow now separates resolver/lock artifact, full regression, and same-runner baseline/candidate end-to-end scale evidence. It also exports a Git bundle for offline checkout. Results must be recorded against the exact tested commit, not inferred from earlier runs. Intermediate decision review checks passed, but those are not the full governance suite. Earlier viewer/VS Code jobs failed in demo setup due to forbidden sponsor self-approval (logs: run 49147508774); the fixture correction must be verified in CI.
 
 Phase 1 remains draft and is not release-ready. No end-to-end benchmark numbers or full test verdict are available at this checkpoint. No future-phase functionality was introduced.
+
+## Verified continuation evidence (2026-12-13)
+
+This section supersedes the earlier verification-status notes. The local direct GitHub/PyPI DNS restriction persists, but GitHub Actions exported a full Git bundle (run 49148460779, artifact 16690557654). A complete checkout at 062f20c and baseline worktree at c8220208 were reconstructed locally. The resolver artifact 16690677515 was downloaded and compared with the committed lock: the actual uv 0.10.0 resolver succeeded, the diff was empty, and SHA-256 of the identical uv.lock was 99659c43beb37e4d4714f9850dde37a3e9c49336f8beda2471389f970c35c92f. Locked dependency installation succeeded in CI. No additional lock edit was necessary.
+
+### Full Python regression runs
+
+| Tested commit | Run | Passed | Skipped | Deselected | Expected failures | Unexpected failures |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| 33c54252 | 49147379943 | 2350 | 9 | 6 | 6 | 0 |
+| 4adb7f54 | 49147503475 | 2358 | 9 | 6 | 6 | 0 |
+| e3a8b0a4 | 49147762168 | 2359 | 9 | 6 | 6 | 0 |
+| 12784b17 | 49147871501 | 2365 | 9 | 6 | 6 | 0 |
+| 07b22bc1 | 49147991940 | 2366 | 9 | 6 | 6 | 0 |
+
+These runs include governance, integrity, security, CLI and MCP tests; scale tests are selected separately. At 07b22bc1 the Ubuntu Python 3.11/3.12/3.13 jobs and graph-viewer job also succeeded (run 49147998362). Local focused repository tests: 108 passed in 9.10s on the lazy-import code at 4f6c9563 (the six edited file blob hashes were compared with the remote commit). Command: python -m pytest -q tests/test_networkx_engine.py tests/test_impact_engine.py tests/test_impact_lifecycle.py tests/test_review_impact.py tests/test_graph.py tests/test_service_relationships.py tests/test_review.py tests/test_export.py tests/test_cli.py. Local Python 3.13.5, NetworkX 3.6.1; FastMCP not installed locally, so no claim of a local full suite.
+
+### Original end-to-end 5,000-decision benchmark
+
+Same-runner, sequential baseline c8220208 vs candidate 12784b17, locked runtime, unmodified tests/test_scale.py, run 49147871501 job 151187680582. Both revisions passed both scale tests. Measurements are seconds, one paired run (not medians):
+
+| Operation | Baseline | Candidate |
+| --- | ---: | ---: |
+| validate | 4.062 | 4.237 |
+| verify | 2.669 | 2.870 |
+| review | 4.861 | 5.409 |
+| status | 1.457 | 1.563 |
+| list | 0.780 | 1.001 |
+| search | 0.768 | 0.950 |
+| why | 0.778 | 0.961 |
+| hook | 0.430 | 0.488 |
+| first write (cold indexes) | 0.623 | 0.871 |
+| propose | 0.642 | 0.916 |
+| comment | 0.449 | 0.685 |
+| accept | 0.922 | 1.260 |
+
+Other runners show actual failures: 33c54252 and 07b22bc1 both exceeded read budgets on the baseline, and the candidate exceeded those plus the accept budget. At 4adb7f54 and e3a8b0a4 the baseline passed but the candidate missed the why budget (1.212s and 1.108s respectively). In the 07b22bc1 run baseline/candidate: status 2.271/2.489, why 1.315/1.519, accept 1.421/1.686. Baseline also failed both scale tests in the local container (status 3.294s, why 2.481s, accept 2.539s). Do not weaken the original budgets or interpret host variation as proof of parity.
+
+The 4f6c9563 optimization defers importing NetworkX until an actual graph operation, skips empty projections, and avoids constructing all isolated records for review propagation. Local check confirmed importing decigraph.cli does not import networkx. Full post-optimization benchmark remains pending; CI run 49148766765 resolved and installed the lock and started regression and scale jobs. The revised workflow fixes the split-job resolver artifact path (the prior 062f20c workflow failed because the archive layout did not match the consumer path).
+
+### Adversarial and integration disposition
+
+SCC differential tests enumerate simple cycles in test-only random graphs, including newly cyclic bridges, chords and separate SCCs. Lifecycle tests cover blocked transitions and candidate rewires. Snapshot tests prevent invented paths across base/head. The browser graph-viewer job passed after the demo approval fixture correction. VS Code integration run 49147998362 job 151188087305 exposed three stale assertions: the sponsoring user is deliberately excluded from the awaiting-your-approval queue; wrong group indexes then select incorrect decisions for confirmation/rejection. Commit 430937c4 corrects the assertions and selects by group label without weakening governance. Re-run required. Independent adversarial reviewer agents were not available; these tests and self-review are not an independent sign-off.
+
+Remaining acceptance blockers: final-head regression, scale and VS Code matrix results; journal hash-chain walker disposition (retained rather than silently changing integrity semantics); independent review if supported. No Z3 or other future phases, no merge, and no Phase 1 completion approval.
