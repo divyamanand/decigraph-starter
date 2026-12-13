@@ -86,7 +86,7 @@ def test_signature_time_is_read_from_the_gpg_status_line():
 
 @pytest.fixture
 def signed_world(git_repo, monkeypatch):
-    home = Path(tempfile.mkdtemp(prefix="dg-ae4-", dir="/tmp"))
+    home = Path(tempfile.mkdtemp(prefix="dg-ae4-", dir="/tmp" if Path("/tmp").is_dir() else None))
 
     def run(*args):
         return subprocess.run(["gpg", "--homedir", str(home), "--batch", "--yes", *args], check=True,

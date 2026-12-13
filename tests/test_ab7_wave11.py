@@ -16,7 +16,7 @@ from decigraph.cli import main
 from decigraph.service import Actor
 from decigraph.service.errors import InvalidAction
 from decigraph.service.policy import DecisionPolicy
-from conftest import git
+from conftest import git, merge_driver_command
 
 ROOT = Path(__file__).resolve().parent.parent
 SRC = str(ROOT / "src")
@@ -140,7 +140,7 @@ def _two_branches(git_repo, monkeypatch, cfg, work_one, work_two):
     monkeypatch.setenv("PYTHONPATH", SRC)
     monkeypatch.chdir(git_repo)
     assert main(["init"]) == 0
-    git(git_repo, "config", "merge.decigraph.driver", f"{sys.executable} -m decigraph merge-driver %O %A %B %P")
+    git(git_repo, "config", "merge.decigraph.driver", merge_driver_command())
     config(git_repo, cfg)
     ticks = count()
     start = datetime(2026, 11, 18, 10, 0, tzinfo=timezone.utc)
@@ -284,7 +284,7 @@ def test_chain_forked_is_shown_once_per_decision_and_says_how_to_settle_it(git_r
     monkeypatch.setenv("PYTHONPATH", SRC)
     monkeypatch.chdir(git_repo)
     assert main(["init"]) == 0
-    git(git_repo, "config", "merge.decigraph.driver", f"{sys.executable} -m decigraph merge-driver %O %A %B %P")
+    git(git_repo, "config", "merge.decigraph.driver", merge_driver_command())
     clock = datetime(2026, 11, 18, 10, 0, tzinfo=timezone.utc)
     p = DecisionService(git_repo, clock=lambda: clock).propose(
         Decision(title="Use Redis for caching", summary="S"), actor=ASHA).decisions[0]

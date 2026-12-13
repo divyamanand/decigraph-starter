@@ -883,7 +883,8 @@ class DecisionService:
         found = self._applicable_fast(path) if wanted == {"accepted"} and decisions is None else None
         if found is None:
             own_load = decisions is None
-            tree = path_index.fingerprint(self.decisions.storage_dir)     # before reading, so a change meanwhile shows
+            tree = (path_index.fingerprint(self.decisions.storage_dir)
+                    if own_load and wanted == {"accepted"} else None)
             if own_load:
                 decisions, _ = self._load()
             found = []

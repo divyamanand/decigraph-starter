@@ -89,8 +89,8 @@ def _kill_agent(home):
 @pytest.fixture
 def gpg_world(git_repo, monkeypatch):
     """Asha's key signs her commit; a second, empty keyring plays the stock CI runner."""
-    author_home = Path(tempfile.mkdtemp(prefix="dg-a-", dir="/tmp"))
-    runner_home = Path(tempfile.mkdtemp(prefix="dg-r-", dir="/tmp"))
+    author_home = Path(tempfile.mkdtemp(prefix="dg-a-", dir="/tmp" if Path("/tmp").is_dir() else None))
+    runner_home = Path(tempfile.mkdtemp(prefix="dg-r-", dir="/tmp" if Path("/tmp").is_dir() else None))
     _gpg(author_home, "--passphrase", "", "--quick-generate-key", "Asha Rao <asha@example.com>",
          "ed25519", "sign", "never")
     listing = _gpg(author_home, "--list-keys", "--with-colons").stdout
@@ -151,7 +151,7 @@ def test_the_import_script_makes_a_signed_commit_pass_review(gpg_world, capsys):
 @needs_gpg
 def test_the_script_reads_keys_from_the_base_branch_not_the_pull_request(gpg_world):
     repo, fingerprint, home = gpg_world
-    mallory = Path(tempfile.mkdtemp(prefix="dg-m-", dir="/tmp"))
+    mallory = Path(tempfile.mkdtemp(prefix="dg-m-", dir="/tmp" if Path("/tmp").is_dir() else None))
     try:
         _gpg(mallory, "--passphrase", "", "--quick-generate-key", "Mallory <m@evil.test>", "ed25519", "sign", "never")
         (repo / ".decisions" / "keys" / "mallory.asc").write_text(

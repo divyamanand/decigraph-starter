@@ -55,6 +55,14 @@ def service(tmp_path):
 
 # --- Git-backed fixtures ---------------------------------------------------------
 import subprocess
+import shlex
+import sys
+
+
+def merge_driver_command(executable=None):
+    """Git runs custom merge drivers through its POSIX shell, including Git for Windows."""
+    python = (executable or sys.executable).replace("\\", "/")
+    return f"{shlex.quote(python)} -m decigraph merge-driver %O %A %B %P"
 
 
 def git(root, *args, author=None):
