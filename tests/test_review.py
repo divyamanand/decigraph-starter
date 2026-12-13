@@ -169,3 +169,19 @@ def test_agent_cannot_unlink_conflict_so_removal_never_vanishes_silently(project
     assert set(removed[0].decision_ids) == {mongo.id, pg.id}
     assert "accepted_decisions_conflict" not in codes(report) and report.failed("warnings")
     assert not report.failed("conflicts")
+
+
+def test_pr_review_reports_impact_of_retired_dependency(project):
+    repo, service, pg, rest = project
+    git(repo, "checkout", "-q", "main")
+    service.link(rest.id, "depends_on", pg.id, actor=ASHA)
+    commit(repo, "Record dependency")
+    git(repo, "checkout", "-q", "-b", "impact")
+    replacement = accepted(service, "Replacement database", paths=["src/db"])
+    service.supersede(pg.id, replacement.id, actor=ASHA)
+    report = review.review(repo, "main")
+    assert rest.id in report.impact.dependent_revalidation
+    assert report.impact.path(rest.id, after=True) == [rest.id, pg.id]
+    assert report.impact.unavailable_dependencies[0]["target_status"] == "superseded"
+    assert "Decision impact" in review.to_markdown(report)
+    assert rest.id in review.to_json(report)["impact"]["dependent_revalidation"]

@@ -19,6 +19,7 @@ from decigraph.integrity import content_hash
 from decigraph.diagnose import has_conflict_markers, unreadable_reason
 from decigraph import paths as scope_paths
 from decigraph.graph.merge import MergeAnalyzer
+from decigraph.graph.review_impact import ReviewImpact, review_impact
 from decigraph.graph.models import Edge
 from decigraph.graph.validation import GraphValidator
 from decigraph.repositories.markdown import parse_markdown
@@ -125,6 +126,7 @@ class ReviewReport:
     merge_base: str | None = None
     # For every decision accepted in this change: the other accepted decisions covering its scope or topic (a person reads them).
     covering: list[candidates.Covering] = field(default_factory=list)
+    impact: ReviewImpact | None = None
 
     def count(self, level: str, *, new_only: bool = True) -> int:
         return sum(1 for finding in self.findings if finding.level == level and (finding.new or not new_only))
@@ -2109,6 +2111,7 @@ def review(root: str | Path, base: str, head: str | None = None, *, directory: s
                 + ". Deprecate or supersede decisions instead so their history is kept.",
                 (identifier,), shown))
     report.touched = set(touched)
+    report.impact = review_impact(before.decisions, before.edges, after.decisions, after.edges)
     report.edges_added = [edge for identifier, edge in after.edges.items() if identifier not in before.edges]
     report.edges_removed = [edge for identifier, edge in before.edges.items() if identifier not in after.edges]
     changed_edges = {identifier for identifier in after.edges
@@ -2308,6 +2311,28 @@ def to_markdown(report: ReviewReport, *, fail_on: str = "conflicts", max_files: 
                           f"{code}: {count}" for code, count in sorted(totals.items(), key=lambda pair: (-pair[1], pair[0])))]
         lines.append("")
 
+    impact = report.impact
+    if impact and (impact.dependent_revalidation or impact.conflict_revalidation or impact.unavailable_dependencies):
+        lines += ["### Decision impact (review candidates, not proven contradictions)", "",
+                  f"{len(impact.dependent_revalidation)} dependent decision(s) and "
+                  f"{len(impact.conflict_revalidation)} conflict endpoint(s) require revalidation.", ""]
+        for identifier in impact.dependent_revalidation[:row_cap]:
+            path = impact.path(identifier, after=True) or impact.path(identifier, after=False)
+            witness = " -> ".join(_name(report, item) for item in path[:8]) if path else "changed dependency"
+            if path and len(path) > 8:
+                witness += f" ... ({len(path)} decisions)"
+            lines.append(f"- {_cell(_name(report, identifier))}: {_cell(witness)}")
+        if len(impact.dependent_revalidation) > row_cap:
+            lines.append(f"... {len(impact.dependent_revalidation) - row_cap} more; use --format json.")
+        for identifier in impact.conflict_revalidation[:row_cap]:
+            lines.append(f"- Conflict relationship changed: {_cell(_name(report, identifier))}")
+        for item in impact.unavailable_dependencies[:row_cap]:
+            lines.append(f"- Revalidate explicit dependency: {_cell(_name(report, item['decision_id']))} -> "
+                         f"{_cell(_name(report, item['target_id']))} ({_cell(item['target_status'])})")
+        if impact.potentially_affected_paths:
+            lines.append("- Potential code scopes: " + _cell(", ".join(impact.potentially_affected_paths[:row_cap])))
+        lines.append("")
+
     if report.corrections:
         lines += ["### Corrected text (old and new)", ""]
         for view in report.corrections[:row_cap]:
@@ -2435,6 +2460,7 @@ def to_json(report: ReviewReport, *, fail_on: str = "conflicts") -> dict:
         "base": report.base,
         "head": report.head,
         "shallow_history": report.shallow,
+        "impact": report.impact.to_json() if report.impact else None,
         "failed": report.failed(fail_on),
         "counts": {level: report.count(level) for level in ("error", "conflict", "warning", "info")},
         "findings": [{"code": f.code, "level": f.level, "message": f.message, "decision_ids": list(f.decision_ids),
