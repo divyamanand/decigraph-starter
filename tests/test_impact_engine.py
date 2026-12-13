@@ -107,3 +107,16 @@ def test_long_chain_has_linear_explanation_storage():
     assert len(report.dependency_next_hop) == size-1
     assert report.dependency_path(ids[0]) == ids
     assert len(report.revalidation_required) == size-1
+
+
+def test_valid_supersession_projects_status_and_dependency_revalidation():
+    records = [decision('old'), decision('new', status='proposed'), decision('consumer'), decision('indirect')]
+    edges = [edge('consumer', 'old'), edge('indirect', 'consumer')]
+    report = analyze_impact(records, edges, 'old', operation='supersede', replacement_id='new')
+    assert report.proposed_status_changes == {'old': 'superseded', 'new': 'accepted'}
+    assert report.supersession.approval_required
+    assert report.supersession.relationship == {'source_id': 'new', 'relation': 'supersedes', 'target_id': 'old'}
+    assert report.supersession.dependency_revalidations[0]['decision_id'] == 'consumer'
+    assert report.revalidation_required == ['consumer', 'indirect', 'new']
+    assert report.simulation_blockers == []
+    assert records[0].status == 'accepted' and records[1].status == 'proposed'

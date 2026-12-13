@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING, Literal
 import networkx as nx
 
 from decigraph.graph.engine import closing_cycle_path, relationship_projection
+from decigraph.graph.lifecycle import SupersessionPlan, plan_supersession
 from decigraph.paths import may_overlap
 
 if TYPE_CHECKING:
@@ -42,6 +43,9 @@ class ImpactReport:
     potentially_affected_components: list[str]
     simulation_issues: list[str]
     statuses: dict[str, str]
+    proposed_status_changes: dict[str, str | None]
+    supersession: SupersessionPlan | None
+    simulation_blockers: list[str]
 
     def to_json(self) -> dict:
         return asdict(self)
@@ -112,18 +116,23 @@ def analyze_impact(decisions: Iterable[Decision], edges: Iterable[Edge], subject
     upstream = _witnesses(graph, subject_id)
     proposed = graph.copy()
     issues = []
+    blockers = []
+    plan = None
+    proposed_status_changes: dict[str, str | None] = {}
     if operation == "remove":
         proposed.remove_node(subject_id)
+        proposed_status_changes[subject_id] = None
         issues.append("Removal is a hypothetical deletion, not authorization to remove a decision record.")
     elif operation == "supersede":
         supersession = relationship_projection(by_id, ((e.source_id, e.target_id)
                                              for e in relations.get("supersedes", [])), directed=True)
-        cycle = closing_cycle_path(supersession, replacement_id, subject_id)
-        if cycle:
-            issues.append("Supersession would create a cycle: " + " -> ".join(cycle))
-        if by_id[subject_id].status != "accepted" or by_id[replacement_id].status != "accepted":
-            issues.append("Actual supersession requires an accepted subject and an accepted replacement (or approved new decision).")
-        issues.append("Supersession does not automatically redirect existing dependency edges.")
+        plan = plan_supersession(subject_id, replacement_id,
+                                 {identifier: record.status for identifier, record in by_id.items()},
+                                 graph, supersession)
+        proposed_status_changes.update(plan.status_changes)
+        blockers.extend(plan.blockers)
+        issues.extend(plan.blockers)
+        issues.extend(plan.notes)
     elif proposed_dependencies is not None:
         wanted = set(proposed_dependencies)
         if subject_id in wanted or not wanted <= by_id.keys():
@@ -133,7 +142,9 @@ def analyze_impact(decisions: Iterable[Decision], edges: Iterable[Edge], subject
         for target in sorted(wanted - prior):
             cycle = closing_cycle_path(proposed, subject_id, target)
             if cycle:
-                issues.append("Proposed dependency would create a cycle: " + " -> ".join(cycle))
+                message = "Proposed dependency would create a cycle: " + " -> ".join(cycle)
+                blockers.append(message)
+                issues.append(message)
             proposed.add_edge(subject_id, target)
 
     next_downstream = _witnesses(proposed, subject_id, reverse=True)
@@ -160,15 +171,20 @@ def analyze_impact(decisions: Iterable[Decision], edges: Iterable[Edge], subject
     scope_candidates = {identifier for identifier, record in by_id.items() if identifier != subject_id
                         and record.status in ACTIVE and any(_overlap(scope, record.scope) for scope in scopes)}
     revalidation = affected | set(context["conflicts_with"]) | scope_candidates
+    replacement_context = set()
     if replacement_id:
         revalidation.add(replacement_id)
-    revalidation = {identifier for identifier in revalidation if by_id[identifier].status in ACTIVE}
+    if plan:
+        replacement_context.update(plan.replacement_upstream)
+        replacement_context.update(plan.replacement_downstream)
+        revalidation.update(plan.replacement_downstream)
+    revalidation = {identifier for identifier in revalidation if identifier != subject_id and by_id[identifier].status in ACTIVE}
     invalidated = [{"decision_id": edge.source_id, "edge_id": edge.edge_id,
                     "requirement": "depends_on", "missing_target": subject_id}
                    for edge in dependency_edges if operation == "remove" and edge.target_id == subject_id
                    and edge.source_id != subject_id and by_id[edge.source_id].status in ACTIVE]
     invalidated.sort(key=lambda item: (item["decision_id"], item["edge_id"]))
-    identified = affected | set(upstream) | set(next_upstream) | set().union(*context.values()) | scope_candidates | {subject_id}
+    identified = affected | set(upstream) | set(next_upstream) | set().union(*context.values()) | scope_candidates | replacement_context | revalidation | {subject_id}
     impact_scopes = scopes + [by_id[identifier].scope for identifier in affected | revalidation]
     return ImpactReport(
         subject_id=subject_id, operation=operation, replacement_id=replacement_id,
@@ -183,6 +199,9 @@ def analyze_impact(decisions: Iterable[Decision], edges: Iterable[Edge], subject
         potentially_affected_paths=sorted({p for scope in impact_scopes for p in scope.paths}),
         potentially_affected_components=sorted({c for scope in impact_scopes for c in scope.components}),
         simulation_issues=issues,
+        proposed_status_changes=proposed_status_changes,
+        supersession=plan,
+        simulation_blockers=blockers,
         statuses={identifier: getattr(by_id[identifier].status, "value", by_id[identifier].status)
                   for identifier in sorted(identified)},
     )

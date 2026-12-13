@@ -1525,6 +1525,12 @@ def cmd_impact(args: argparse.Namespace) -> None:
             lines.append("  ... use --json for all entries")
     for invalidation in report.invalidated_explicit_requirements:
         lines.append(f"Invalidated dependency: {invalidation['decision_id']} -> {invalidation['missing_target']}")
+    for identifier, status in report.proposed_status_changes.items():
+        lines.append(f"Hypothetical lifecycle: {identifier} -> {status or 'removed'}")
+    if report.supersession:
+        for item in report.supersession.dependency_revalidations[:20]:
+            lines.append(f"Revalidate {item['decision_id']} dependency on {item['old_target']}"
+                         + (" (rewiring to replacement would create a cycle)" if item['rewire_would_cycle'] else ""))
     lines.extend(f"Simulation: {issue}" for issue in report.simulation_issues)
     if args.explain:
         identifier = service.get(args.explain).id
