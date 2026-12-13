@@ -1,0 +1,77 @@
+name: Phase 1 verification
+
+on:
+  push:
+    branches: ["feat/networkx-graph-engine"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: candidate
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: c8220208af057fa4218d3c2dce4acf9be910216e
+          path: baseline
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Resolve dependencies with uv
+        working-directory: candidate
+        run: |
+          set -euo pipefail
+          python -m pip install uv==0.10.0
+          uv --version
+          uv lock
+          uv lock --check
+          git diff -- uv.lock > ../resolver.diff
+          uv sync --locked --extra dev
+          .venv/bin/python -c 'import sys, networkx; print(sys.version, networkx.__version__)'
+      - name: Full regression suite
+        working-directory: candidate
+        run: |
+          set -o pipefail
+          .venv/bin/python -m pytest -q --junitxml=../candidate-full.xml 2>&1 | tee ../candidate-full.log
+      - name: Compare baseline and candidate end-to-end scale
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: |
+          set -uo pipefail
+          if [ ! -x candidate/.venv/bin/python ]; then exit 1; fi
+          root="$PWD"
+          export PYTHONPATH="$root/candidate/scripts"
+          status=0
+          for checkout in baseline candidate; do
+            (
+              cd "$root/$checkout"
+              "$root/candidate/.venv/bin/python" -m pytest -p scale_evidence -m scale -s -q tests/test_scale.py \
+                --junitxml="$root/$checkout-scale.xml"
+            ) 2>&1 | tee "$root/$checkout-scale.log" || status=1
+          done
+          exit "$status"
+      - name: Evidence artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: phase1-verification
+          path: |
+            candidate/uv.lock
+            resolver.diff
+            candidate-full.xml
+            candidate-full.log
+            baseline-scale.xml
+            baseline-scale.log
+            candidate-scale.xml
+            candidate-scale.log
+          if-no-files-found: warn
