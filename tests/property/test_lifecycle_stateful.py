@@ -1,4 +1,6 @@
 """Restricted quorum model: no production policy helpers are used by the oracle."""
+import hashlib
+import json
 from datetime import timedelta
 from itertools import count
 from pathlib import Path
@@ -18,7 +20,7 @@ class QuorumLifecycle(RuleBasedStateMachine):
         self.root = Path(self.tmp.name)
         ticks = count()
         self.svc = DecisionService(self.root, clock=lambda: T0 + timedelta(seconds=next(ticks)))
-        self.svc.base_dir.mkdir()
+        self.svc.base_dir.mkdir(exist_ok=True)
         (self.svc.base_dir / "config.yaml").write_text(
             "required_approvals: 2\nallow_self_approval: false\n", encoding="utf-8")
         self.actors = {name: Actor.human(name+"@example.com") for name in ("author","ben","chen")}
@@ -83,7 +85,11 @@ class QuorumLifecycle(RuleBasedStateMachine):
         d = self.svc.get(self.id)
         assert (d.status, d.summary, d.revision) == (self.status, self.summary, self.rev)
         assert {s.by for s in d.approvals} == {"human:"+n+"@example.com" for n in self.signers}
-        assert all(s.content_hash == d.text_digest() for s in d.approvals)
+        payload = {"title": "Initial proposal", "summary": self.summary, "context": "",
+                   "rationale": "", "alternatives": [], "consequences": []}
+        expected_digest = "sha256:" + hashlib.sha256(json.dumps(
+            payload, sort_keys=True, ensure_ascii=False, separators=(",", ":")).encode()).hexdigest()
+        assert all(s.content_hash == expected_digest for s in d.approvals)
         assert len(self.svc.history(self.id)) == len(self.actions)
 
     def teardown(self):
