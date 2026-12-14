@@ -1,6 +1,56 @@
 # Phase 1.1 remediation and final verification
 
-The measured checkpoint below failed the supplementary budget on both revisions. The follow-up workflow places all 20 scale executions on one Linux VM. Its own commit ID, run links and results will be recorded in the [PR #1 description](https://github.com/divyamanand/decigraph-starter/pull/1) after GitHub completes the checks. The results below apply only to the identified revisions. Keep the PR in draft pending technical acceptance and independent review.
+The previous revision passed the combined performance gate but push CI lost its native macOS job before checkout. Commit `8ee74c4` changes only `.github/workflows/ci.yml`. The final head and its run links are recorded in the [PR #1 description](https://github.com/divyamanand/decigraph-starter/pull/1) after checks complete. Keep the PR in draft pending independent review.
+
+### macOS capacity correction
+
+The two native macOS jobs at 0cd709c both passed after approximately ten minutes in the queue. At 59a041b [push job 152004611923](https://github.com/divyamanand/decigraph-starter/actions/runs/49388117174/job/152004611923) waited from 20:43:03 to 20:58:03 UTC on Dec 14 without a runner (ID zero, empty steps). GitHub again explicitly flagged ARM64 capacity and failure to acquire a runner. PR macOS passed, completing 15 of 15 PR checks. This third push cancellation prompted a change. Push uses the [standard Intel macOS 26 pool](https://github.com/actions/runner-images#available-images) with four cores and 14 GB RAM, free on this public repository. PRs retain macOS ARM64. Both require the same native Python 3.12 installation and complete pytest invocation. This distributes simultaneous jobs across two pools. It cannot guarantee future availability. No larger paid runner or alternative latency gate was adopted.
+
+## Same-VM verification at 59a041b
+
+Commit `59a041bbb91813afe64364f394a0f715d47302fd` adds this report at `docs/reviews/phase-1-remediation-final-verification.md`. Synthetic PR merge `adf8c9532fdba2beea6190acfabe6055d726f68d` used the original target. GitHub reported no conflicts.
+
+[Push CI](https://github.com/divyamanand/decigraph-starter/actions/runs/49388117174) and [PR CI](https://github.com/divyamanand/decigraph-starter/actions/runs/49388132201) passed all Linux Python versions (3.11, 3.12, 3.13), eight Windows shards and aggregate, viewer (eight tests) and editor (11 units, 10 integration). [Decision review](https://github.com/divyamanand/decigraph-starter/actions/runs/49388132343) passed. [Resolver and locked suite](https://github.com/divyamanand/decigraph-starter/actions/runs/49388117183) passed on the first attempt, unchanged lock digest as below. Locked tests including CLI, MCP, governance and integrity gave **2,460 passed, nine skipped, six deselected and six expected failures** in 283.18 s. The same exceptions as the checkpoint apply. Local locked focused selection on this SHA gave **288 passed, one native octopus skip** in 80.71 s.
+
+### Final benchmark environment and results at 59a041b
+
+[Combined scale job](https://github.com/divyamanand/decigraph-starter/actions/runs/49388117183/job/152004763834) passed 12/12 primary tests over three alternating pairs, 96/96 fixture-specific reads and 8/8 supplementary tests, all at the original thresholds. Baseline and candidate each qualified. Both the `phase1-scale` and `phase1-supplemental-scale` artifacts contain raw per-invocation logs, JUnit XML, RSS, host snapshots and qualification results. The primary artifact includes the summary JSON. The table below uses the logged samples, in seconds except RSS. Warm reads have no prefix.
+
+One Ubuntu 26.04 VM, image 20261129.15.1, kernel 7.0.0-1020-azure, AMD EPYC 9V74, four available x64 cores, normal scheduling, observed 2,596–3,732 MHz. One-minute load 1.05–1.44 before invocations. About 14.6 GiB available RAM, no observed 10-second memory pressure. The initial CPU quota was unavailable, throttle counter zero. Both paths reported ext2/ext3 via statfs and 93 GB free initially. Initial I/O pressure was nonzero. Empty-process Python startup took 11.19–11.57 ms. Git 2.56.1, Python 3.12.16, NetworkX 3.5, same package digest as the checkpoint. Both began without package bytecode and retained it after first use. No cache override. Supplementary Git identity preflight passed.
+
+| Operation | Baseline samples | Candidate samples | Baseline median / worst | Candidate median / worst | Median Δ |
+|---|---|---|---:|---:|---:|
+| validate | 5.0780, 5.1255, 5.0883 | 5.1742, 5.1123, 5.1081 | 5.0883 / 5.1255 | 5.1123 / 5.1742 | 0.47% |
+| verify | 3.5001, 3.4879, 3.4647 | 3.5468, 3.6143, 3.5465 | 3.4879 / 3.5001 | 3.5468 / 3.6143 | 1.69% |
+| review | 5.9305, 5.9483, 5.9505 | 5.9811, 5.9862, 6.0007 | 5.9483 / 5.9505 | 5.9862 / 6.0007 | 0.64% |
+| status | 1.5951, 1.5766, 1.5923 | 1.5650, 1.5893, 1.5567 | 1.5923 / 1.5951 | 1.5650 / 1.5893 | -1.72% |
+| list | 0.8950, 0.8894, 0.9003 | 0.8060, 0.8242, 0.8138 | 0.8950 / 0.9003 | 0.8138 / 0.8242 | -9.07% |
+| search | 0.9834, 0.9575, 0.9840 | 0.8658, 0.8620, 0.8671 | 0.9834 / 0.9840 | 0.8658 / 0.8671 | -11.96% |
+| why | 0.9244, 0.9438, 0.9311 | 0.8289, 0.8168, 0.8167 | 0.9311 / 0.9438 | 0.8168 / 0.8289 | -12.28% |
+| hook | 0.4770, 0.4852, 0.4858 | 0.3950, 0.4012, 0.3906 | 0.4852 / 0.4858 | 0.3950 / 0.4012 | -18.60% |
+| accept | 1.0985, 1.1156, 1.1023 | 1.0662, 1.0682, 1.0665 | 1.1023 / 1.1156 | 1.0665 / 1.0682 | -3.25% |
+| comment | 0.5425, 0.5367, 0.5306 | 0.4417, 0.4486, 0.4456 | 0.5367 / 0.5425 | 0.4456 / 0.4486 | -16.97% |
+| first (cold indexes) | 0.7640, 0.7368, 0.7428 | 0.6929, 0.7010, 0.7090 | 0.7428 / 0.7640 | 0.7010 / 0.7090 | -5.62% |
+| propose | 0.7497, 0.7493, 0.7414 | 0.7015, 0.7064, 0.6929 | 0.7493 / 0.7497 | 0.7015 / 0.7064 | -6.37% |
+| cold validate | 6.3729, 6.3847, 6.4843 | 6.4013, 6.4826, 6.4366 | 6.3847 / 6.4843 | 6.4366 / 6.4826 | 0.81% |
+| cold verify | 3.5680, 3.5393, 3.5534 | 3.7987, 3.6481, 3.7194 | 3.5534 / 3.5680 | 3.7194 / 3.7987 | 4.67% |
+| cold review | 5.8746, 5.9270, 5.9471 | 5.9948, 5.9375, 5.9544 | 5.9270 / 5.9471 | 5.9544 / 5.9948 | 0.46% |
+| cold status | 2.8267, 2.8409, 2.8269 | 2.8651, 2.7993, 2.8530 | 2.8269 / 2.8409 | 2.8530 / 2.8651 | 0.92% |
+| cold list | 0.9020, 0.8974, 0.9036 | 0.8091, 0.7972, 0.8172 | 0.9020 / 0.9036 | 0.8091 / 0.8172 | -10.30% |
+| cold search | 0.9648, 0.9505, 0.9644 | 0.8916, 0.8622, 0.8667 | 0.9644 / 0.9648 | 0.8667 / 0.8916 | -10.13% |
+| cold why | 0.9296, 0.9302, 0.9321 | 0.8216, 0.8129, 0.8221 | 0.9302 / 0.9321 | 0.8216 / 0.8221 | -11.67% |
+| cold hook | 0.9623, 0.9689, 0.9276 | 0.8521, 0.8412, 0.8408 | 0.9623 / 0.9689 | 0.8412 / 0.8521 | -12.59% |
+| Peak RSS KiB | 191584, 191640, 191444 | 192404, 192136, 192500 | 191584 / 191640 | 192404 / 192500 | 0.43% |
+
+| Supplementary test | Baseline seconds | Candidate seconds | Original limits in seconds |
+|---|---|---|---|
+| Proposed 5,000, status / list / search / why / validate | 1.44 / 0.82 / 0.84 / 0.82 / 3.93 | 1.42 / 0.71 / 0.76 / 0.72 / 3.98 | 8 / 8 / 8 / 8 / 20 |
+| Bulk acceptance 4,000 | 27.9 | 28.4 | 45 |
+| Review 3,800 accepted | 28.9 | 29.5 | 30 |
+| Import 5,000 / review / repair | 8.0 / 5.7 / 2.6 | 7.8 / 6.0 / 2.3 | 30 / 15 / 15 |
+| Peak RSS KiB over the four tests | 336848 | 339988 | Observed only |
+
+Write medians improved across both instrumented primary runs relative to their own baselines. Warm verify and review were 1.69% and 0.64% slower here. The bound content and merge provenance checks remain enabled. Small differences cannot be assigned to individual functions from these wall times. The accepted-review margin was only 0.5 s. This passes the required sample on this host and leaves exposure to slower hosted hardware. No retry, budget adjustment or CPU-based sample exclusion was used.
 
 ## Scope and delivery
 
