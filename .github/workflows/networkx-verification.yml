@@ -35,6 +35,7 @@ jobs:
           mkdir -p "$RUNNER_TEMP/resolved"
           cp uv.lock "$RUNNER_TEMP/resolved/uv.lock"
           git diff -- uv.lock | tee "$RUNNER_TEMP/resolved/resolver.diff"
+          git diff --exit-code -- uv.lock
       - name: Upload resolver output
         uses: actions/upload-artifact@v4
         with:
@@ -86,7 +87,7 @@ jobs:
   scale:
     needs: resolver
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
         with:
@@ -119,13 +120,20 @@ jobs:
           root="$PWD"
           export PYTHONPATH="$root/candidate/scripts"
           status=0
-          for checkout in baseline candidate; do
-            (
-              cd "$root/$checkout"
-              "$root/candidate/.venv/bin/python" -m pytest -p scale_evidence -m scale -s -q tests/test_scale.py \
-                --junitxml="$root/$checkout-scale.xml"
-            ) 2>&1 | tee "$root/$checkout-scale.log" || status=1
+          for iteration in 1 2 3; do
+            order=(baseline candidate)
+            if [ "$iteration" = 2 ]; then order=(candidate baseline); fi
+            for checkout in "${order[@]}"; do
+              prefix="$root/$checkout-scale-$iteration"
+              (
+                cd "$root/$checkout"
+                /usr/bin/time -f '%M' -o "$prefix.rss-kib" \
+                  "$root/candidate/.venv/bin/python" -m pytest -p scale_evidence -m scale -s -q tests/test_scale.py \
+                  --junitxml="$prefix.xml"
+              ) 2>&1 | tee "$prefix.log" || status=1
+            done
           done
+          python "$root/candidate/scripts/summarize_scale.py" "$root" | tee "$root/scale-summary.json" || status=1
           exit "$status"
       - name: Upload scale evidence
         if: always()
@@ -133,8 +141,7 @@ jobs:
         with:
           name: phase1-scale
           path: |
-            baseline-scale.xml
-            baseline-scale.log
-            candidate-scale.xml
-            candidate-scale.log
+            baseline-scale-*
+            candidate-scale-*
+            scale-summary.json
           if-no-files-found: warn

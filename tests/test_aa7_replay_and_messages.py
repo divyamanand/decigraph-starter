@@ -1,5 +1,5 @@
 """AA7 (H46): review judges an approval by the scope at approve time; correct refusals name the fix; the local
-review summary shows the skipped check; same-second required_approvals raise (pinned and documented)."""
+review summary shows the skipped check; same-second required_approvals policy history (pinned and documented)."""
 import pytest
 
 from decigraph import Decision, DecisionService, Scope, meta_files, review
@@ -152,16 +152,49 @@ def test_a_review_without_verify_approvals_has_no_such_notice(git_repo):
 
 # ------------------------------- same-second required_approvals raise (pinned)
 
-def test_a_raise_committed_in_the_same_second_as_an_accept_is_judged_strictly(git_repo):
-    """Documented in docs/pm-guide.md: commit dates have one-second precision, so an accept recorded in the same
-    second as the commit that raises required_approvals is held to the raised number (fails closed)."""
-    from datetime import datetime, timezone
+@pytest.mark.parametrize("same_second_config_commits", [False, True])
+def test_same_second_raise_preserves_documented_historical_policy(git_repo, same_second_config_commits):
+    """Pin both commit dates; historical grandfathering (AD2) superseded the old AA7 rule."""
+    from datetime import datetime, timedelta, timezone
     from decigraph import quorum
+    from test_ac4_policy_grandfathering import commit as dated_commit
+
+    raised = datetime(2026, 1, 2, 12, tzinfo=timezone.utc)
     (git_repo / ".decisions").mkdir()
-    (git_repo / ".decisions" / "config.yaml").write_text("required_approvals: 1\n", encoding="utf-8")
-    commit(git_repo, "one")
-    (git_repo / ".decisions" / "config.yaml").write_text("required_approvals: 2\n", encoding="utf-8")
-    commit(git_repo, "two")
-    raised = datetime.fromisoformat(git(git_repo, "log", "-1", "--format=%aI").strip())
+    path = git_repo / ".decisions" / "config.yaml"
+    # Establish a prior committed policy even when the two subsequent versions share a second.
+    path.write_text("required_approvals: 1\n", encoding="utf-8")
+    dated_commit(git_repo, "initial policy", when=raised - timedelta(days=1))
+    path.write_text("required_approvals: 1\nallow_self_approval: false\n", encoding="utf-8")
+    dated_commit(git_repo, "one", when=raised if same_second_config_commits else raised - timedelta(seconds=1))
+    path.write_text("required_approvals: 2\nallow_self_approval: false\n", encoding="utf-8")
+    dated_commit(git_repo, "two", when=raised)
     required_at = quorum.required_history(git_repo)
-    assert required_at(raised.replace(microsecond=999999)) == 2          # same second: the raised number applies
+    policy_at = quorum.policy_history(git_repo)
+    for offset, expected in [(-1, 1), (0, 1), (999999, 1), (1000000, 2)]:
+        moment = raised + timedelta(microseconds=offset)
+        assert required_at(moment) == expected
+        assert policy_at(moment).required_approvals == expected
+
+
+def test_new_pr_accept_in_raise_second_is_not_grandfathered(git_repo):
+    """The historical rule must never bypass the base policy for a newly accepted decision."""
+    from datetime import datetime, timedelta, timezone
+    from test_ac4_policy_grandfathering import commit as dated_commit, config
+
+    raised = datetime(2026, 1, 2, 12, tzinfo=timezone.utc)
+    config(git_repo, "required_approvals: 1\n")
+    dated_commit(git_repo, "initial policy", when=raised - timedelta(days=1))
+    config(git_repo, "required_approvals: 2\n")
+    dated_commit(git_repo, "raise", when=raised)
+    git(git_repo, "checkout", "-q", "-b", "feature")
+    # Deliberately use a weaker working-tree policy, then restore it before committing.
+    config(git_repo, "required_approvals: 1\n")
+    ticks = iter(range(10000))
+    service = DecisionService(git_repo, clock=lambda: raised + timedelta(milliseconds=10 * next(ticks)))
+    d = service.propose(Decision(title="Use PostgreSQL", summary="S"), actor=PROPOSER).decisions[0]
+    service.accept(d.id, actor=BOTH)
+    config(git_repo, "required_approvals: 2\n")
+    dated_commit(git_repo, "accept with insufficient quorum", when=raised)
+    report = review.review(git_repo, "main", "HEAD")
+    assert any(f.code == "accepted_without_quorum" and f.level == "error" for f in report.findings), report.findings
