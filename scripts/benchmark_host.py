@@ -54,7 +54,9 @@ def environment():
         "allowed_cores": len(os.sched_getaffinity(0)), "nice": os.getpriority(os.PRIO_PROCESS, 0),
         "scheduler": os.sched_getscheduler(0),
         "cpu": [line for line in (read("/proc/cpuinfo") or "").split("\n\n")[0].splitlines()
-                if line.startswith(("model name", "cpu MHz", "vendor_id"))],
+                if line.startswith(("model name", "cpu MHz", "vendor_id", "CPU implementer",
+                                    "CPU architecture", "CPU variant", "CPU part", "CPU revision", "Hardware"))],
+        "cpu_inventory": output("lscpu"),
         "python": sys.version, "startup_seconds": startup, "networkx": metadata.version("networkx"),
         "packages_sha256": hashlib.sha256(json.dumps(packages).encode()).hexdigest(),
         "checkout": output("git", "rev-parse", "HEAD"), "git": output("git", "--version"),
