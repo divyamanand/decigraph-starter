@@ -1,0 +1,48 @@
+name: Phase 2 property verification
+on:
+  push:
+    branches: ["feat/hypothesis-property-testing"]
+  workflow_dispatch:
+    inputs:
+      profile:
+        description: Property profile
+        type: choice
+        options: [ci, deep]
+        default: deep
+permissions:
+  contents: read
+concurrency:
+  group: phase2-verification-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  property:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    env:
+      HYPOTHESIS_PROFILE: ${{ inputs.profile || 'ci' }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Resolve and install
+        run: |
+          python -m pip install uv==0.10.0
+          uv lock
+          uv lock --check
+          uv sync --locked --extra dev
+          mkdir -p evidence
+          cp uv.lock evidence/uv.lock
+          .venv/bin/python -c 'import hypothesis; print(hypothesis.__version__)'
+      - name: Generated tests
+        run: |
+          set -o pipefail
+          .venv/bin/python -m pytest tests/property -q --hypothesis-show-statistics --junitxml=evidence/property.xml --durations=20 2>&1 | tee evidence/property.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: phase2-property-evidence
+          path: evidence/
+          if-no-files-found: warn
