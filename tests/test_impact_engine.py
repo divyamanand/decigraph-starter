@@ -151,3 +151,15 @@ def test_conditional_replacement_conflicts_do_not_propagate(reverse):
 def test_new_dependency_on_retired_target_is_advisory():
     report = analyze_impact([decision('a'), decision('b', status='deprecated')], [], 'a', proposed_dependencies=['b'])
     assert any('deprecated' in issue for issue in report.simulation_issues)
+
+
+def test_many_cycle_blockers_share_one_witness_tree():
+    import json
+    ids = [f'{n:06}' for n in range(2000)]
+    report = analyze_impact([decision(n) for n in ids], [edge(a,b) for a,b in zip(ids,ids[1:])], ids[-1],
+                            proposed_dependencies=ids[:-1])
+    assert report.simulation_cycle_targets == ids[:-1]
+    assert len(report.simulation_blockers) == len(ids) - 1
+    assert report.simulation_cycle_path(ids[0]) == [ids[-1], *ids]
+    assert report.simulation_cycle_path(ids[-1]) is None
+    assert len(json.dumps(report.to_json())) < 1_000_000

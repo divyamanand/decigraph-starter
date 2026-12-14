@@ -216,6 +216,7 @@ def decision_impact(id: str, operation: Literal["change", "remove", "supersede"]
                 "upstream_before": report.dependency_path(identifier, upstream=True),
                 "downstream_after": report.dependency_path(identifier, proposed=True),
                 "upstream_after": report.dependency_path(identifier, upstream=True, proposed=True),
+                "simulation_cycle": report.simulation_cycle_path(identifier),
             }
         return _with_warnings(data, service)
     return _guard(run)

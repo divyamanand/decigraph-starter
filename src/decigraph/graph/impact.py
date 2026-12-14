@@ -5,7 +5,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass, asdict
 from typing import TYPE_CHECKING, Literal
 
-from decigraph.graph.engine import closing_cycle_path, dependency_order, relationship_projection
+from decigraph.graph.engine import dependency_order, relationship_projection
 from decigraph.graph.lifecycle import SupersessionPlan, plan_supersession
 from decigraph.paths import may_overlap
 
@@ -45,6 +45,7 @@ class ImpactReport:
     proposed_status_changes: dict[str, str | None]
     supersession: SupersessionPlan | None
     simulation_blockers: list[str]
+    simulation_cycle_targets: list[str]
     dependency_order_before: list[str] | None
     dependency_order_after: list[str] | None
 
@@ -66,6 +67,13 @@ class ImpactReport:
         while path[-1] != self.subject_id:
             path.append(hops[path[-1]])
         return path[::-1] if upstream else path
+
+
+    def simulation_cycle_path(self, target: str) -> list[str] | None:
+        """Expand one blocked candidate's witness from the shared reverse BFS tree."""
+        if target not in self.simulation_cycle_targets:
+            return None
+        return [self.subject_id, *self.dependency_path(target)]
 
 
 def _witnesses(graph: nx.DiGraph, subject: str, *, reverse: bool = False) -> dict[str, str]:
@@ -120,6 +128,7 @@ def analyze_impact(decisions: Iterable[Decision], edges: Iterable[Edge], subject
     proposed = graph.copy()
     issues = []
     blockers = []
+    cycle_targets = []
     plan = None
     proposed_status_changes: dict[str, str | None] = {}
     if operation == "remove":
@@ -145,9 +154,11 @@ def analyze_impact(decisions: Iterable[Decision], edges: Iterable[Edge], subject
         for target in sorted(wanted - prior):
             if by_id[target].status not in ACTIVE:
                 issues.append(f"Proposed dependency {target} is {by_id[target].status}; revalidate this requirement.")
-            cycle = closing_cycle_path(proposed, subject_id, target)
-            if cycle:
-                message = "Proposed dependency would create a cycle: " + " -> ".join(cycle)
+            # Only outgoing edges of the subject change. A path ending at the
+            # subject for the first time cannot use those edges. Reuse its BFS.
+            if target in downstream:
+                cycle_targets.append(target)
+                message = f"Proposed dependency would create a cycle: {subject_id} -> {target}; expand its witness on demand."
                 blockers.append(message)
                 issues.append(message)
             proposed.add_edge(subject_id, target)
@@ -214,7 +225,7 @@ def analyze_impact(decisions: Iterable[Decision], edges: Iterable[Edge], subject
         simulation_issues=issues,
         proposed_status_changes=proposed_status_changes,
         supersession=plan,
-        simulation_blockers=blockers,
+        simulation_blockers=blockers, simulation_cycle_targets=cycle_targets,
         dependency_order_before=dependency_order(graph, subject_id),
         dependency_order_after=dependency_order(proposed, subject_id),
         statuses={identifier: getattr(by_id[identifier].status, "value", by_id[identifier].status)

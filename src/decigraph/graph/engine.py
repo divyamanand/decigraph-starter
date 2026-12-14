@@ -24,20 +24,6 @@ def relationship_projection(
     return graph
 
 
-def cycle_path(graph: nx.DiGraph) -> list[str] | None:
-    """Return one deterministic, closed directed cycle witness, if present."""
-    import networkx as nx
-
-    try:
-        edges = nx.find_cycle(graph)
-    except nx.NetworkXNoCycle:
-        return None
-    nodes = [source for source, _ in edges]
-    start = nodes.index(min(nodes))
-    nodes = nodes[start:] + nodes[:start]
-    return nodes + [nodes[0]]
-
-
 def closing_cycle_path(graph: nx.DiGraph, source: str, target: str) -> list[str] | None:
     """Would adding source -> target close a cycle? Never mutate the graph."""
     import networkx as nx

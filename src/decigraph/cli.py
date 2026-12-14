@@ -1561,6 +1561,7 @@ def cmd_impact(args: argparse.Namespace) -> None:
             "upstream_before": report.dependency_path(identifier, upstream=True),
             "downstream_after": report.dependency_path(identifier, proposed=True),
             "upstream_after": report.dependency_path(identifier, upstream=True, proposed=True),
+            "simulation_cycle": report.simulation_cycle_path(identifier),
         }
         lines.extend(f"{key}: {' -> '.join(path) if path else 'no path'}"
                      for key, path in data["explanation"].items())
