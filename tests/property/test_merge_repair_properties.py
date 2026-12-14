@@ -5,7 +5,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import subprocess
 
-from hypothesis import given, strategies as st
+from hypothesis import example, given, strategies as st
 from decigraph import Decision, DecisionService, repair, review
 from decigraph.service import Actor
 from decigraph.service.policy import DecisionPolicy
@@ -15,11 +15,12 @@ from .strategies import T0
 AUTHOR = Actor.human("author@example.com")
 PEOPLE = tuple(Actor.human(f"reviewer{i}@example.com") for i in range(4))
 
-def setup(root, config):
+def setup(root, config, *, crlf=False):
     git(root, "init", "-q", "-b", "main")
     git(root, "config", "user.name", "Author")
     git(root, "config", "user.email", "author@example.com")
     git(root, "config", "commit.gpgsign", "false")
+    git(root, "config", "core.autocrlf", "true" if crlf else "false")
     git(root, "config", "merge.decigraph.driver", merge_driver_command())
     svc = DecisionService(root, clock=lambda:T0)
     (svc.base_dir / ".gitattributes").write_text(
@@ -41,6 +42,21 @@ def branch(root, i, *, offset=None):
 def journal_bytes(root):
     return {p.name:p.read_bytes() for p in (root/".decisions"/"journal").glob("*.json")}
 
+def journal_blobs(root):
+    """Exact committed object identities, unaffected by checkout text filters."""
+    listing = git(root, "ls-tree", "-r", "HEAD", "--", ".decisions/journal")
+    return {line.split("\t", 1)[1]: line.split("\t", 1)[0].split()[2]
+            for line in listing.splitlines()}
+
+def remember_blobs(root, recorded):
+    current = journal_blobs(root)
+    assert all(recorded[k] == v for k, v in current.items() if k in recorded)
+    recorded.update(current)
+
+def assert_preserved_blobs(root, recorded):
+    current = journal_blobs(root)
+    assert all(current.get(k) == v for k, v in recorded.items())
+
 def repaired(root):
     before = journal_bytes(root)
     plan = repair.plan(root)
@@ -57,11 +73,12 @@ def repaired(root):
     assert repair.apply(root, [], PEOPLE[0], DecisionPolicy.load(svc.base_dir)) == []
     assert journal_bytes(root) == after
 
-@given(st.permutations((0,1,2)), st.booleans())
-def test_three_branch_implementation_union_and_repair(order, incremental):
+@given(st.permutations((0,1,2)), st.booleans(), st.booleans())
+@example(order=[0,1,2], incremental=False, crlf=True)
+def test_three_branch_implementation_union_and_repair(order, incremental, crlf):
     with TemporaryDirectory() as temp:
         root = Path(temp)
-        svc = setup(root, "allow_self_approval: false\n")
+        svc = setup(root, "allow_self_approval: false\n", crlf=crlf)
         d = svc.propose(Decision(title="Storage",summary="Use durable storage"),actor=AUTHOR).decisions[0]
         svc.accept(d.id,actor=PEOPLE[0])
         commit(root,"base")
@@ -71,8 +88,8 @@ def test_three_branch_implementation_union_and_repair(order, incremental):
             svc = branch(root,i)
             svc.implement(d.id,actor=AUTHOR,commits=[f"c{i+1:07x}"],status="implemented")
             svc.comment(d.id,actor=AUTHOR,text=f"branch {i}")
-            original.update(journal_bytes(root))
             commit(root,f"side {i}")
+            remember_blobs(root, original)
         git(root,"checkout","-q",f"side{order[0]}")
         for pos,i in enumerate(order[1:]):
             git(root,"merge","-q","--no-edit",f"side{i}")
@@ -82,14 +99,15 @@ def test_three_branch_implementation_union_and_repair(order, incremental):
         final = DecisionService(root).get(d.id)
         assert set(final.implementation.commits) == expected
         assert final.status == "accepted" and final.summary == d.summary
-        assert all(journal_bytes(root).get(k)==v for k,v in original.items())
+        assert_preserved_blobs(root, original)
         assert len([e for e in DecisionService(root).journal.list_all() if e.action=="comment"])==3
 
-@given(st.integers(2,3), st.permutations((0,1)))
-def test_approval_union_respects_quorum_and_repair(threshold,order):
+@given(st.integers(2,3), st.permutations((0,1)), st.booleans())
+@example(threshold=2, order=[0,1], crlf=True)
+def test_approval_union_respects_quorum_and_repair(threshold,order,crlf):
     with TemporaryDirectory() as temp:
         root=Path(temp)
-        svc=setup(root,f"required_approvals: {threshold}\nallow_self_approval: false\n")
+        svc=setup(root,f"required_approvals: {threshold}\nallow_self_approval: false\n",crlf=crlf)
         d=svc.propose(Decision(title="Payment approval",summary="Two independent branches"),actor=AUTHOR).decisions[0]
         commit(root,"base")
         originals={}
@@ -97,8 +115,8 @@ def test_approval_union_respects_quorum_and_repair(threshold,order):
             svc=branch(root,i)
             signed=svc.approve(d.id,actor=PEOPLE[i]).decisions[0]
             assert signed.status=="proposed"
-            originals.update(journal_bytes(root))
             commit(root,f"approval {i}")
+            remember_blobs(root, originals)
         git(root,"checkout","-q",f"side{order[0]}")
         git(root,"merge","-q","--no-edit",f"side{order[1]}")
         merged=DecisionService(root).get(d.id)
@@ -106,7 +124,8 @@ def test_approval_union_respects_quorum_and_repair(threshold,order):
         assert merged.status==("accepted" if threshold==2 else "proposed")
         repaired(root)
         assert DecisionService(root).get(d.id)==merged
-        assert all(journal_bytes(root).get(k)==v for k,v in originals.items())
+        commit(root,"repair")
+        assert_preserved_blobs(root, originals)
 
 @given(st.booleans())
 def test_repair_cannot_silently_overrule_rejection(keep_accept):
