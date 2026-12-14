@@ -7,6 +7,7 @@ import re
 import subprocess
 import sys
 import time
+from types import SimpleNamespace
 
 
 def check_read(command, completed, expected_count):
@@ -59,9 +60,27 @@ def checked_timed(src):
     return timed
 
 
+def checked_status_run(args, **kwargs):
+    """The supplemental fixture ignores warm-up failures and accepts exit 1."""
+    result = subprocess.run(args, **kwargs)
+    if args[1:3] == ['-m', 'decigraph']:
+        name = args[3]
+        expected = {'status': '5000 proposed', 'list': 'proposed', 'search': 'about billing handling',
+                    'why': 'src/billing/mod4/x.py', 'validate': '5000 of 5000 decisions verified'}[name]
+        out = result.stdout
+        marker = expected.encode() if isinstance(out, bytes) else expected
+        if result.returncode or result.stderr or not out or marker not in out:
+            raise AssertionError(f'{name}: unhealthy supplemental read, exit={result.returncode}, '
+                                 f'stderr={result.stderr!r}')
+    return result
+
+
 def pytest_collection_modifyitems(items):
     modules = {item.module for item in items}
     for module in modules:
+        if module.__name__ == 'test_status_scale':
+            # Intercept only this fixture's subprocess calls on both revisions.
+            module.subprocess = SimpleNamespace(run=checked_status_run)
         if module.__name__ != 'test_scale':
             continue
         module.timed = checked_timed(module.SRC)

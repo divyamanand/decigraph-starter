@@ -201,12 +201,13 @@ jobs:
           set -uo pipefail
           root="$PWD"
           status=0
+          export PYTHONPATH="$root/candidate/scripts"
           for checkout in baseline candidate; do
             prefix="$root/$checkout-supplemental"
             (
               cd "$root/$checkout"
               "$root/candidate/.venv/bin/python" "$root/candidate/scripts/benchmark_host.py" "$prefix" \
-                -m scale -s -q \
+                -p scale_evidence -m scale -s -q \
                 tests/test_status_scale.py tests/test_ac6_bulk_scale.py tests/test_z6_bulk_import.py \
                 --junitxml="$prefix.xml"
             ) 2>&1 | tee "$prefix.log" || status=1

@@ -62,3 +62,18 @@ def test_direct_scale_runner_rejects_crashed_cli(tmp_path, monkeypatch):
     monkeypatch.setattr(test_scale, 'SRC', str(tmp_path))
     with pytest.raises(AssertionError, match='crash before doing work'):
         test_scale.measure(tmp_path, dict.fromkeys(summary.EXPECTED['measure'], 100), cold_budget=100)
+
+
+@pytest.mark.parametrize('output', ['5000 proposed', b'5000 proposed'])
+def test_supplemental_status_checks_both_warmup_and_measured_calls(monkeypatch, output):
+    args = ['python', '-m', 'decigraph', 'status']
+    result = CompletedProcess(args, 0, output, '')
+    monkeypatch.setattr(scale.subprocess, 'run', lambda args: result)
+    assert scale.checked_status_run(args) is result
+    result.returncode = 1
+    with pytest.raises(AssertionError):
+        scale.checked_status_run(args)
+    result.returncode = 0
+    result.stdout = 'wrong fixture'
+    with pytest.raises(AssertionError):
+        scale.checked_status_run(args)
