@@ -27,17 +27,14 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - name: Resolve and install
+      - name: Verify committed lock and install
         run: |
           python -m pip install uv==0.10.0
-          uv lock
           uv lock --check
           uv sync --locked --extra dev
           mkdir -p evidence
           cp uv.lock evidence/uv.lock
-          echo PHASE2_LOCK_PATCH_START
-          git diff --no-color -- uv.lock
-          echo PHASE2_LOCK_PATCH_END
+          git diff --exit-code -- uv.lock
           git hash-object uv.lock
           .venv/bin/python -c 'import hypothesis; print(hypothesis.__version__)'
       - name: Generated tests
