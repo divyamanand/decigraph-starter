@@ -136,3 +136,29 @@ def test_merge_cannot_credit_an_ambiguous_input_hash():
              record(3, 0, write=102, action="amend"),
              record(4, 1, write=103, action="merge", note=verify.merge_note([hash_of(101), hash_of(102)]))]
     assert [i.code for i in verify.check_merges(group)] == ["merge_unjustified"]
+
+
+@pytest.mark.parametrize('seed', range(20))
+def test_nearest_write_projection_matches_reference(seed):
+    rng = random.Random(seed)
+    group = [record(i, rng.choice([None, *range(30)]), write=i + 100 if rng.random() < .25 else None)
+             for i in range(30)]
+    by_hash = {item.file_hash: item for item in group}
+    lineage = HashLineage(by_hash)
+    values = {item.file_hash: change for item in group
+              if (change := verify.decision_change(item.event, DECISION)) is not None}
+    found = lineage.nearest_values(values)
+    for item in group:
+        expected = next((values[a.file_hash] for a in legacy_lineage(by_hash, item) if a.file_hash in values), None)
+        assert found.get(item.file_hash) == expected
+
+
+def test_converging_forks_use_one_projection(monkeypatch):
+    n = 2000
+    group = [record(0, action='propose', write=55)]
+    group += [record(i, i - 1) for i in range(1, n)]
+    group += [record(i, n - 1) for i in range(n, 2 * n)]
+    def forbidden(*args):
+        raise AssertionError('per-tip traversal must not run for unique hashes')
+    monkeypatch.setattr(HashLineage, 'from_record', forbidden)
+    assert set(verify.fork_tips(group, DECISION)) == {hash_of(55)}

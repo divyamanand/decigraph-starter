@@ -2308,7 +2308,7 @@ def to_markdown(report: ReviewReport, *, fail_on: str = "conflicts", max_files: 
         if len(impact.dependent_revalidation) > row_cap:
             lines.append(f"... {len(impact.dependent_revalidation) - row_cap} more; use --format json.")
         for identifier in impact.conflict_revalidation[:row_cap]:
-            lines.append(f"- Conflict relationship changed: {_cell(_name(report, identifier))}")
+            lines.append(f"- Revalidate conflict endpoint: {_cell(_name(report, identifier))}")
         for item in impact.unavailable_dependencies[:row_cap]:
             lines.append(f"- Revalidate explicit dependency: {_cell(_name(report, item['decision_id']))} -> "
                          f"{_cell(_name(report, item['target_id']))} ({_cell(item['target_status'])})")

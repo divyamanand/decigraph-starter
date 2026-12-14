@@ -81,6 +81,19 @@ class HashLineage:
         for key in nx.dfs_preorder_nodes(graph, source=parent):
             yield self.by_hash[key]
 
+    def nearest_values(self, values):
+        """Resolve inherited values with one reverse multi-source BFS per snapshot."""
+        if not values:
+            return {}
+        import networkx as nx
+
+        found = dict(values)
+        for layer in nx.bfs_layers(self.graph.reverse(copy=False), sorted(values)):
+            for key in layer:
+                if key not in found:
+                    found[key] = found[self.by_hash[key].event.prev_hash]
+        return found
+
     def reaches(self, start, goal):
         return any(item.file_hash == goal for item in self.from_record(start))
 

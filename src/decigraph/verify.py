@@ -386,10 +386,16 @@ def fork_tips(group: list[HashedEvent], decision_id: str) -> dict[str, Tip]:
     by_hash = {item.file_hash: item for item in ordinary}
     lineage = HashLineage(by_hash)
     tips: dict[str, Tip] = {}
+    # Malformed duplicate hashes retain the original start-record semantics.
+    nearest = None
+    if len(by_hash) == len(ordinary):
+        nearest = lineage.nearest_values({key: change for key, item in by_hash.items()
+                                        if (change := decision_change(item.event, decision_id)) is not None
+                                        and change.after_hash})
     for item in ordinary:
         if item.file_hash in followed:
             continue
-        change = _nearest_write(lineage, item, decision_id)
+        change = nearest.get(item.file_hash) if nearest is not None else _nearest_write(lineage, item, decision_id)
         if change is not None and change.after_hash:
             tips.setdefault(change.after_hash, Tip(change.after_status, item.file_hash))
     return tips

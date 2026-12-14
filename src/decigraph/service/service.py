@@ -1146,6 +1146,19 @@ class DecisionService:
         a broken journal chain), so validate and verify cannot disagree.
         """
         decisions, edges = self._load()
+        report = self._validate_snapshot(decisions, edges, check_files=check_files)
+        if check_integrity:
+            from decigraph import review as review_module
+            result = review_module.verify_worktree(self.repository_root, self.base_dir.name)
+            report.issues.extend(ValidationIssue(issue.code, issue.level, issue.message, tuple(issue.decision_ids))
+                                 for issue in result.issues)
+            if check_files:
+                report.issues.sort(key=lambda item: (item.severity, item.code, item.edge_id or "", item.decision_ids))
+        return report
+
+    def _validate_snapshot(self, decisions: list[Decision], edges: list[Edge], *,
+                           check_files: bool = False) -> ValidationReport:
+        """Validate already captured canonical records without another storage read."""
         report = self._validator.validate(decisions, edges)
         for duplicate, twin in overlap.duplicate_pairs(decisions):
             report.issues.append(ValidationIssue(
@@ -1153,11 +1166,6 @@ class DecisionService:
                 f"Decision '{duplicate.title}' ({duplicate.short_id}) has the same title as accepted decision "
                 f"{twin.short_id} and an overlapping scope; consider supersede or comment",
                 (duplicate.id, twin.id)))
-        if check_integrity:
-            from decigraph import review as review_module
-            result = review_module.verify_worktree(self.repository_root, self.base_dir.name)
-            report.issues.extend(ValidationIssue(issue.code, issue.level, issue.message, tuple(issue.decision_ids))
-                                 for issue in result.issues)
         if check_files:
             report.issues.extend(self._freshness_issues(decisions, self._clock().date()))
             report.issues.sort(key=lambda item: (item.severity, item.code, item.edge_id or "", item.decision_ids))

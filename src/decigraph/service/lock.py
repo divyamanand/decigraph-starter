@@ -193,8 +193,9 @@ class ActionLock:
         started = time.monotonic()
         deadline = started + timeout
         ticket = self._take_ticket()
-        handle = open(self._path, "a+")
+        handle = None
         try:
+            handle = open(self._path, "a+")
             while True:
                 turn = self._my_turn(ticket)
                 if turn:
@@ -221,8 +222,11 @@ class ActionLock:
                 delay = (HEAD_POLL if turn else QUEUE_POLL) * (0.5 + random.random())
                 time.sleep(min(delay, max(0.0, deadline - time.monotonic())))
         except BaseException:
-            handle.close()
-            self._drop(ticket)
+            try:
+                if handle is not None:
+                    handle.close()
+            finally:
+                self._drop(ticket)
             raise
 
     @staticmethod

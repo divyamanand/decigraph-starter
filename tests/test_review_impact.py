@@ -77,3 +77,11 @@ def test_unchanged_conflict_is_revalidated_when_a_subject_changes():
     assert result.conflict_revalidation == ["a", "b"]
     assert result.dependent_revalidation == []
     assert result.potentially_affected_paths == ["src/b"]
+
+
+def test_acceptance_rechecks_existing_retired_prerequisite():
+    before = {'a': record('proposed'), 'b': record('deprecated')}
+    after = {**before, 'a': record('accepted')}
+    edges = {'dep': edge('a', 'b')}
+    assert review_impact(before, edges, after, edges).unavailable_dependencies == [
+        {'decision_id': 'a', 'target_id': 'b', 'edge_id': 'dep', 'target_status': 'deprecated'}]

@@ -91,7 +91,9 @@ def review_impact(before: Mapping[str, Decision], before_edges: Mapping[str, Edg
     for identifier, edge in sorted(after_edges.items()):
         if edge.relation != "depends_on" or edge.source_id not in live:
             continue
-        if edge.target_id not in roots and identifier not in changed_edges:
+        newly_accepted = (after[edge.source_id].status == "accepted"
+                          and (edge.source_id not in before or before[edge.source_id].status != "accepted"))
+        if edge.target_id not in roots and identifier not in changed_edges and not newly_accepted:
             continue
         target = after.get(edge.target_id)
         if target is None or target.status in RETIRED:

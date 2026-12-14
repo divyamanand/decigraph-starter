@@ -12,6 +12,7 @@ from decigraph import serialize
 from decigraph.graph.merge import MergeAnalyzer
 from decigraph.graph.impact import analyze_impact
 from decigraph.graph.relationships import relationship_spec
+from decigraph.graph.validation import ValidationIssue
 from decigraph.schema import Decision
 from decigraph.service.results import RelatedDecision
 from decigraph.service.service import DecisionService
@@ -22,14 +23,23 @@ _DATA_SLOT = "/*__DECIGRAPH_DATA__*/null"
 
 def graph_payload(service: DecisionService, *, impact_id: str | None = None) -> dict[str, Any]:
     """Everything a viewer needs: decisions, links, people, history and open problems."""
-    decisions, edges = service._load()
-    events = service.journal.list_all()
+    # Capture records, history and trust diagnostics under the cooperating writers' lock.
+    with service._lock:
+        decisions, edges = service._load()
+        events = service.journal.list_all()
+        report = service._validate_snapshot(decisions, edges, check_files=True)
+        identifiers = {decision.id for decision in decisions}
+        bad = service.journal.mismatched({identifier: digest for identifier, digest in service.decisions.read_hashes.items()
+                                          if identifier in identifiers})
+        report.issues.extend(ValidationIssue(
+            "journal_mismatch", "warning",
+            f"decision {identifier[:12]} does not match its journal: run `decigraph verify`; do not rely on its text until it is checked",
+            (identifier,)) for identifier in sorted(bad))
     by_decision: dict[str, list] = {decision.id: [] for decision in decisions}
     for event in events:
         for identifier in event.decision_ids:
             if identifier in by_decision:
                 by_decision[identifier].append(event)
-    report = service.validate(check_files=True)
     # Overlapping scope is normal (several decisions govern one file); only real conflicts are shown.
     findings = [item for item in MergeAnalyzer().analyze(decisions, edges, overlaps=False).findings
                 if item.code == "accepted_decisions_conflict"]

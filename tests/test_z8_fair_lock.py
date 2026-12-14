@@ -225,3 +225,17 @@ def test_liveness_probe_does_not_signal_a_live_process():
         worker.terminate()
         worker.wait(timeout=10)
     assert not lock_module._alive(worker.pid)
+
+
+def test_failed_lock_open_drops_ticket(tmp_path):
+    from decigraph.service.lock import ActionLock, QUEUE_DIRNAME, LOCK_FILENAME
+    import pytest
+    bad = tmp_path / LOCK_FILENAME
+    bad.mkdir()
+    with pytest.raises(OSError):
+        with ActionLock(tmp_path):
+            pass
+    bad.rmdir()
+    assert not list((tmp_path / QUEUE_DIRNAME).iterdir())
+    with ActionLock(tmp_path, timeout=.05):
+        pass

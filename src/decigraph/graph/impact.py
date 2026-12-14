@@ -143,6 +143,8 @@ def analyze_impact(decisions: Iterable[Decision], edges: Iterable[Edge], subject
         prior = set(graph.successors(subject_id))
         proposed.remove_edges_from((subject_id, target) for target in prior - wanted)
         for target in sorted(wanted - prior):
+            if by_id[target].status not in ACTIVE:
+                issues.append(f"Proposed dependency {target} is {by_id[target].status}; revalidate this requirement.")
             cycle = closing_cycle_path(proposed, subject_id, target)
             if cycle:
                 message = "Proposed dependency would create a cycle: " + " -> ".join(cycle)
@@ -181,6 +183,14 @@ def analyze_impact(decisions: Iterable[Decision], edges: Iterable[Edge], subject
         replacement_context.update(plan.replacement_upstream)
         replacement_context.update(plan.replacement_downstream)
         revalidation.update(plan.replacement_downstream)
+        # Conditional acceptance changes the replacement's lifecycle as well.
+        # Conflict endpoints are review candidates, never dependency roots.
+        if replacement_id in plan.status_changes:
+            replacement_conflicts = {e.target_id if e.source_id == replacement_id else e.source_id
+                                     for e in relations.get("conflicts_with", [])
+                                     if replacement_id in (e.source_id, e.target_id)}
+            context["replacement_conflicts_with"] = sorted(replacement_conflicts)
+            revalidation.update(replacement_conflicts)
     revalidation = {identifier for identifier in revalidation if identifier != subject_id and by_id[identifier].status in ACTIVE}
     invalidated = [{"decision_id": edge.source_id, "edge_id": edge.edge_id,
                     "requirement": "depends_on", "missing_target": subject_id}

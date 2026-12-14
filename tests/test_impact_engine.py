@@ -130,3 +130,24 @@ def test_dependency_order_is_prerequisite_first_and_cycle_is_reported():
     assert report.dependency_order_after == ['d','b','c','a']
     cyclic = analyze_impact(records, [*edges, edge('d','a')], 'a')
     assert cyclic.dependency_order_before is None
+
+
+@pytest.mark.parametrize('reverse', [False, True])
+def test_conditional_replacement_conflicts_do_not_propagate(reverse):
+    records = [decision('old'), decision('new', status='proposed'),
+               decision('x', paths=['src/x']), decision('y')]
+    a, b = ('x', 'new') if reverse else ('new', 'x')
+    edges = [edge(a, b, 'conflicts_with'), edge('y', 'x')]
+    result = analyze_impact(records, edges, 'old', operation='supersede', replacement_id='new')
+    assert result.relationship_context['replacement_conflicts_with'] == ['x']
+    assert result.revalidation_required == ['new', 'x']
+    assert result.no_identified_impact == ['y']
+    assert result.potentially_affected_paths == ['src/x']
+    blocked = analyze_impact(records, edges + [edge('old', 'new', 'supersedes')], 'old',
+                             operation='supersede', replacement_id='new')
+    assert blocked.simulation_blockers and 'replacement_conflicts_with' not in blocked.relationship_context
+
+
+def test_new_dependency_on_retired_target_is_advisory():
+    report = analyze_impact([decision('a'), decision('b', status='deprecated')], [], 'a', proposed_dependencies=['b'])
+    assert any('deprecated' in issue for issue in report.simulation_issues)
