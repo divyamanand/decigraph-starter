@@ -87,6 +87,12 @@ def plan(root: str | Path, directory: str = ".decisions", *, acknowledge: bool =
     event and that no relink has settled yet, so a merge that needed no repair stops being reported as a fork.
     """
     state = review_module.worktree_state(root, directory)
+    from decigraph.approval_evidence import snapshot_lookup
+    from decigraph.merge_evidence import MergeEvidence
+    from decigraph import quorum
+    evidence = MergeEvidence(snapshot_lookup(root, directory, states=(state,)),
+                             DecisionPolicy.load(Path(root) / directory).required_approvals,
+                             historical_policy=lambda: quorum.policy_history(root, directory))
     events = state.hashed_events()
     items: list[RepairItem] = []
     index = verify.changes_index(events)
@@ -96,6 +102,10 @@ def plan(root: str | Path, directory: str = ".decisions", *, acknowledge: bool =
             by_primary.setdefault(item.primary, []).append(item)
     for decision_id in sorted(state.decisions):
         current = state.decision_hashes.get(decision_id)
+        if verify.check_merges(by_primary.get(decision_id, []), evidence=evidence):
+            items.append(RepairItem(decision_id, state.decisions[decision_id].title, "refuse",
+                                    "an earlier merge has unverified provenance; repair cannot build on that proof"))
+            continue
         status = verify.check_record(events, decision_id, current, index)
         found_terminal = verify.terminal_event(events, decision_id, index, current)
         file_status = getattr(state.decisions[decision_id].status, "value", state.decisions[decision_id].status)
@@ -109,7 +119,7 @@ def plan(root: str | Path, directory: str = ".decisions", *, acknowledge: bool =
                 "`decigraph repair` again, or record a new decision with `decigraph propose` and `supersede`."))
             continue
         pending = (status == "ok" and verify.has_fork(by_primary.get(decision_id, []))
-                   and bool(verify.dropped_changes(by_primary.get(decision_id, []), decision_id, current)))
+                   and bool(verify.dropped_changes(by_primary.get(decision_id, []), decision_id, current, evidence=evidence)))
         if status != "mismatch" and not (acknowledge and status == "ok") and not pending:
             continue
         decision = state.decisions[decision_id]
@@ -121,7 +131,7 @@ def plan(root: str | Path, directory: str = ".decisions", *, acknowledge: bool =
         leaves: dict[str, str | None] = {hash_: tip.status for hash_, tip in tips.items()}
         leaf_events: dict[str, str] = {hash_: tip.event_hash for hash_, tip in tips.items()}
         if status == "ok" and pending and len(leaves) >= 2:
-            found = verify.dropped_changes(group, decision_id, current)
+            found = verify.dropped_changes(group, decision_id, current, evidence=evidence)
             items.append(_guard_rejection(RepairItem(
                 decision_id, title, "relink",
                 "the merge kept one side of the file and dropped changes of the other branch; "
@@ -149,8 +159,12 @@ def plan(root: str | Path, directory: str = ".decisions", *, acknowledge: bool =
                                     "was altered; repair only resolves merges"))
         elif current not in leaves and (note := merge_driver.read_note(Path(root) / directory, decision_id)) \
                 and note.get("result") == current and len(_note_parents(note, leaves)) >= 2:
-            parents = tuple((hash_, leaf_events[hash_]) for hash_ in _note_parents(note, leaves))
-            found = verify.dropped_changes(group, decision_id, current, merge_parents=list(note.get("parents") or ()))
+            claimed = _note_parents(note, leaves)
+            if not verify.verified_local_merge(group, decision_id, current, claimed, evidence):
+                items.append(RepairItem(decision_id, title, "refuse", "the merge output cannot be reproduced from the claimed parent versions; restore a branch version or collect fresh approval"))
+                continue
+            parents = tuple((hash_, leaf_events[hash_]) for hash_ in claimed)
+            found = verify.dropped_changes(group, decision_id, current, merge_parents=claimed, evidence=evidence)
             items.append(RepairItem(decision_id, title, "merge",
                                     f"the Git merge driver combined the {_combined_text(note)} of both branches; "
                                     "record the merge in the journal",
@@ -163,13 +177,13 @@ def plan(root: str | Path, directory: str = ".decisions", *, acknowledge: bool =
                                     "by hand; resolve the merge by keeping one branch's file (git checkout --ours/--theirs)"))
         else:
             others = tuple(sorted({status or "" for hash_, status in leaves.items() if hash_ != current}))
-            dropped = tuple(verify.dropped_message(title, item) for item in verify.dropped_changes(group, decision_id, current))
+            dropped = tuple(verify.dropped_message(title, item) for item in verify.dropped_changes(group, decision_id, current, evidence=evidence))
             items.append(_guard_rejection(RepairItem(
                 decision_id, title, "relink", "the merge kept one branch's file; record that choice in the journal",
                 kept_status=leaves[current], other_statuses=others, current_hash=current,
                 revision=decision.revision, dropped=dropped,
                 dropped_refs=tuple(verify.dropped_ref(item) for item in
-                                   verify.dropped_changes(group, decision_id, current))), group, keep_over_rejection))
+                                   verify.dropped_changes(group, decision_id, current, evidence=evidence))), group, keep_over_rejection))
     return items
 
 
@@ -185,9 +199,7 @@ def _note_parents(note: dict, leaves: dict) -> list[str]:
     When an earlier merge of the same decision was repaired in between, that merge's file (not the versions it
     combined) is the open end, so the driver's ``earlier`` results stand in for their parents.
     """
-    wanted = {hash_ for hash_ in note.get("parents") or () if hash_ in leaves}
-    wanted |= {hash_ for hash_ in note.get("earlier") or () if hash_ in leaves}
-    return sorted(wanted)
+    return sorted(set(merge_driver.note_parent_hashes(note)) & leaves.keys())
 
 
 def describe(item: RepairItem) -> str:

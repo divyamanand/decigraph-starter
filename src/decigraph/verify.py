@@ -248,7 +248,7 @@ def merge_note(parent_hashes: list[str]) -> str:
     return "merged by the git merge driver: " + " + ".join(sorted(parent_hashes))
 
 
-def resolved_merge_parents(group: list[HashedEvent], decision_id: str) -> dict[str, tuple[str, ...]]:
+def resolved_merge_parents(group: list[HashedEvent], decision_id: str, *, evidence=None, local_event_id=None) -> dict[str, tuple[str, ...]]:
     """Resolve structurally admissible merge inputs to event identities, never raw note strings.
 
     Predecessor links establish causality independently of clock order. A merge
@@ -330,8 +330,27 @@ def resolved_merge_parents(group: list[HashedEvent], decision_id: str) -> dict[s
                 if any(nx.has_path(graph, left, right) or nx.has_path(graph, right, left)
                        for index, left in enumerate(inputs) for right in inputs[index + 1:]):
                     continue
-                if not set.intersection(*(nx.descendants(graph, writer) | {writer} for writer in inputs)):
+                common = set.intersection(*(nx.descendants(graph, writer) | {writer} for writer in inputs))
+                if not common:
                     continue
+                if evidence is not None:
+                    # A unique latest common record version is required for a
+                    # three-way replay; a timestamp cannot establish ancestry.
+                    common_writes = {node: c.after_hash for node in common
+                                     if (c := decision_change(by_id[node].event, decision_id)) is not None
+                                     and c.after_hash}
+                    # The common ancestry subgraph is closed under predecessors.
+                    # Propagate coverage once instead of comparing every write pair.
+                    covered, bases = set(), set()
+                    common_graph = graph.subgraph(common)
+                    for node in nx.topological_sort(common_graph):
+                        if node not in covered and node in common_writes:
+                            bases.add(common_writes[node])
+                        if node in covered or node in common_writes:
+                            covered.update(common_graph.successors(node))
+                    if len(bases) != 1 or not evidence(decision_id, tuple(claimed), next(iter(bases)), change.after_hash,
+                                                       item.event, change, current=identifier == local_event_id):
+                        continue
                 parents = tuple(sorted(inputs))
                 graph.add_edges_from((identifier, writer) for writer in parents)
                 resolved[identifier] = parents
@@ -342,22 +361,48 @@ def resolved_merge_parents(group: list[HashedEvent], decision_id: str) -> dict[s
     return resolved
 
 
-def check_merges(events: list[HashedEvent], only: set[str] | None = None) -> list[Issue]:
+def check_merges(events: list[HashedEvent], only: set[str] | None = None, *, evidence=None) -> list[Issue]:
     """Reject unsupported, ambiguous or cyclic claims of merge ancestry."""
     issues: list[Issue] = []
     for primary, group in group_by_primary(events).items():
         merges = [item for item in group if item.event.action == MERGE and (only is None or item.event.event_id in only)]
         if not merges:
             continue
-        resolved = resolved_merge_parents(group, primary)
+        resolved = resolved_merge_parents(group, primary, evidence=evidence)
         for item in merges:
             if item.event.event_id not in resolved:
                 issues.append(Issue(
                     "merge_unjustified", "error",
                     f"Journal event {item.event.event_id} (merge) is not justified: its claimed input versions "
-                    "do not resolve to distinct, causally consistent branch writes. A merge event only records "
+                    "do not resolve to distinct, causally consistent branch writes with a verified output. A merge event only records "
                     "what the git merge driver combined.", (primary,)))
     return issues
+
+
+def verified_local_merge(group: list[HashedEvent], decision_id: str, output_hash: str,
+                         parents: list[str], evidence) -> bool:
+    """Validate an uncommitted driver note with the same proof as a journaled merge."""
+    if evidence is None or any(not isinstance(parent, str) for parent in parents):
+        return False
+    tips = fork_tips(group, decision_id)
+    # A flattened local note can also name earlier stages; only actual open
+    # versions can participate, and their union must reproduce the output.
+    parents = sorted(set(parents) & tips.keys())
+    if len(parents) < 2:
+        return False
+    output = evidence.lookup(decision_id, output_hash)
+    if output is None:
+        return False
+    first = next(item for item in group if item.file_hash == tips[parents[0]].event_hash)
+    event = JournalEvent(timestamp=max(item.event.timestamp for item in group), actor=first.event.actor,
+                         action=MERGE, decision_ids=[decision_id], note=merge_note(parents),
+                         prev_hash=first.file_hash, changes=[RecordChange(
+                             record_id=decision_id, kind="decision", change="updated", after_hash=output_hash,
+                             after_status=output.status, after_revision=output.revision)])
+    from decigraph.integrity import content_hash
+    from decigraph.service.journal import serialize_event
+    synthetic = HashedEvent(event, content_hash(serialize_event(event)))
+    return event.event_id in resolved_merge_parents([*group, synthetic], decision_id, evidence=evidence, local_event_id=event.event_id)
 
 
 def _nearest_write(lineage: HashLineage, item: HashedEvent | None, decision_id: str) -> RecordChange | None:
@@ -470,7 +515,8 @@ CONTENT_ACTIONS = frozenset({"amend", "rescope", "implement", "correct", "approv
 
 
 def dropped_changes(group: list[HashedEvent], decision_id: str, current_hash: str | None,
-                    *, recorded: bool = False, merge_parents: list[str] | None = None) -> list[HashedEvent]:
+                    *, recorded: bool = False, merge_parents: list[str] | None = None,
+                    evidence=None) -> list[HashedEvent]:
     """Content-changing events of this decision's chain that the file on disk does not contain.
 
     ``group`` is the ordered events whose primary decision is ``decision_id``. The file is taken to be the version
@@ -493,14 +539,20 @@ def dropped_changes(group: list[HashedEvent], decision_id: str, current_hash: st
     for item in group:
         if item.event.action != RELINK and (c := decision_change(item.event, decision_id)) is not None and c.after_hash:
             by_file.setdefault(c.after_hash, []).append(item)
-    resolved = resolved_merge_parents(group, decision_id)
+    resolved = resolved_merge_parents(group, decision_id, evidence=evidence)
     kept = [item for item in by_file.get(current_hash, [])
             if item.event.action != MERGE or item.event.event_id in resolved]
-    if not kept and merge_parents:
-        kept = [item for hash_ in merge_parents for item in by_file.get(hash_, [])]
-    if not kept:
+    if not kept and merge_parents and verified_local_merge(group, decision_id, current_hash, merge_parents, evidence):
+        tips = fork_tips(group, decision_id)
+        kept = [item for hash_ in set(merge_parents) & tips.keys() for item in by_file.get(hash_, [])
+                if item.event.action != MERGE or item.event.event_id in resolved]
+    invalid_output = any(item.event.action == MERGE and item.event.event_id not in resolved
+                         for item in by_file.get(current_hash, []))
+    if not kept and not invalid_output:
         return []
-    keep = kept_event_ids(group, kept, by_hash, resolved)
+    # An unproved union cannot establish retention. Report unresolved branch
+    # contributions rather than hiding them behind the claimed output hash.
+    keep = kept_event_ids(group, kept, by_hash, resolved) if kept else set()
     settled = [item.event.timestamp for item in group
                if item.event.action == RELINK or item.event.event_id in resolved]
     relinked = max((item.event.timestamp for item in group if item.event.action == RELINK), default=None)
@@ -649,7 +701,7 @@ def verify_history(events: list[HashedEvent], decision_hashes: dict[str, str],
                    titles: dict[str, str] | None = None, unreadable: list[str] | None = None,
                    stray: list[str] | None = None, skew: timedelta = DEFAULT_SKEW,
                    merge_parents: dict[str, list[str]] | None = None,
-                   statuses: dict[str, str] | None = None) -> VerifyResult:
+                   statuses: dict[str, str] | None = None, *, evidence=None) -> VerifyResult:
     """Check a whole working tree: every decision against its newest hashed event, and every chain from the start.
 
     Legacy events are counted as unverified, never as failures. Fails (errors) on: a decision file whose hash
@@ -666,7 +718,7 @@ def verify_history(events: list[HashedEvent], decision_hashes: dict[str, str],
     for issue in check_chain([], events, skew):
         title = titles.get(issue.decision_ids[0], issue.decision_ids[0])
         result.issues.append(Issue(issue.code, issue.level, f"'{title}': {issue.message}", issue.decision_ids))
-    for issue in [*check_relinks(events), *check_merges(events)]:
+    for issue in [*check_relinks(events), *check_merges(events, evidence=evidence)]:
         title = titles.get(issue.decision_ids[0], issue.decision_ids[0])
         result.issues.append(Issue(issue.code, issue.level, f"'{title}': {issue.message}", issue.decision_ids))
     if statuses:
@@ -682,11 +734,14 @@ def verify_history(events: list[HashedEvent], decision_hashes: dict[str, str],
         if status == "ok":
             result.records_verified += 1
         if status in ("ok", "mismatch") and decision_id in forked_primaries:
+            if status == "mismatch" and (claimed := (merge_parents or {}).get(decision_id)) and evidence is not None:
+                if not verified_local_merge(by_primary.get(decision_id, []), decision_id, current, claimed, evidence):
+                    result.issues.append(Issue("merge_unjustified", "error", f"'{title}': local merge note cannot prove the current output.", (decision_id,)))
             for item in dropped_changes(by_primary.get(decision_id, []), decision_id, current,
-                                        merge_parents=(merge_parents or {}).get(decision_id)):
+                                        merge_parents=(merge_parents or {}).get(decision_id), evidence=evidence):
                 result.issues.append(Issue("merge_dropped_change", "warning", dropped_message(title, item), (decision_id,)))
             for item in dropped_changes(by_primary.get(decision_id, []), decision_id, current, recorded=True,
-                                        merge_parents=(merge_parents or {}).get(decision_id)):
+                                        merge_parents=(merge_parents or {}).get(decision_id), evidence=evidence):
                 result.issues.append(Issue("merge_dropped_change_recorded", "info",
                                            recorded_dropped_message(title, item), (decision_id,)))
         if status == "ok":

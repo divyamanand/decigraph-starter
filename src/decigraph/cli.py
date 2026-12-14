@@ -1148,18 +1148,22 @@ def cmd_validate(args: argparse.Namespace) -> None:
               for decision, text in reachability.decision_problems(service.policy(), service._load()[0])]
     shown = [*report.issues, *conflicts, *config_warnings, *stuck, *(overlaps if args.overlaps else [])]
     state = review_module.worktree_state(service.repository_root, DIRECTORY)
+    from decigraph import approval_evidence, merge_driver
+    from decigraph.merge_evidence import MergeEvidence
+    lookup = approval_evidence.snapshot_lookup(service.repository_root, DIRECTORY, states=(state,))
     integrity = verify_module.verify_history(
         state.hashed_events(), state.decision_hashes,
         {identifier: item.title for identifier, item in state.decisions.items()}, state.unreadable, sorted(state.stray),
         service.policy().clock_skew,
-        statuses={identifier: getattr(item.status, "value", item.status) for identifier, item in state.decisions.items()})
-    from decigraph import approval_evidence
+        statuses={identifier: getattr(item.status, "value", item.status) for identifier, item in state.decisions.items()},
+        merge_parents=merge_driver.unrepaired_parents(service.base_dir, state.decision_hashes),
+        evidence=MergeEvidence(lookup, service.policy().required_approvals,
+                               historical_policy=lambda: quorum_module.policy_history(service.repository_root, DIRECTORY)))
     quorum = quorum_module.check_accepted(state.decisions, state.events, service.policy(),
                                           required_at=quorum_module.required_history(service.repository_root, DIRECTORY),
                                           policy_at=quorum_module.policy_history(
                                               service.repository_root, DIRECTORY, defaults_before_first=True),
-                                          approval_lookup=approval_evidence.snapshot_lookup(
-                                              service.repository_root, DIRECTORY, states=(state,)))
+                                          approval_lookup=lookup)
     integrity.issues.extend(quorum.issues)
     integrity.issues.extend(verify_module.edge_issues(
         state.edges, state.edge_hashes, state.hashed_events(),

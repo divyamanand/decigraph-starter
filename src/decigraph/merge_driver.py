@@ -22,6 +22,7 @@ run ``decigraph repair``: it recognises the driver's result (the driver leaves a
 from __future__ import annotations
 
 import json
+import re
 import subprocess
 from pathlib import Path
 
@@ -233,6 +234,18 @@ def read_note(base_dir: Path, decision_id: str) -> dict | None:
     return payload if isinstance(payload, dict) else None
 
 
+def note_parent_hashes(note: dict) -> list[str]:
+    """Untrusted local note candidates, including previously repaired intermediate versions."""
+    result = set()
+    for key in ("parents", "earlier"):
+        values = note.get(key, [])
+        if not isinstance(values, list) or any(not isinstance(v, str) or not re.fullmatch(r"sha256:[0-9a-f]{64}", v)
+                                               for v in values):
+            return []
+        result.update(values)
+    return sorted(result)
+
+
 def unrepaired_parents(base_dir: Path, decision_hashes: dict[str, str]) -> dict[str, list[str]]:
     """decision id -> file hashes the driver's local note says the current file was merged from (note result == file)."""
     found: dict[str, list[str]] = {}
@@ -242,7 +255,7 @@ def unrepaired_parents(base_dir: Path, decision_hashes: dict[str, str]) -> dict[
     for decision_id, current in decision_hashes.items():
         note = read_note(base_dir, decision_id)
         if note and note.get("result") == current and note.get("parents"):
-            found[decision_id] = list(note["parents"])
+            found[decision_id] = note_parent_hashes(note)
     return found
 
 

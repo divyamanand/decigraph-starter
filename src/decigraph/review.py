@@ -211,10 +211,14 @@ def verify_worktree(root: str | Path, directory: str = ".decisions") -> verify.V
     except Exception as error:
         policy = DecisionPolicy()
         config_problem = f"{directory}/{CONFIG_FILENAME} cannot be used: {error}"
+    from decigraph.merge_evidence import MergeEvidence
+    lookup = approval_evidence.snapshot_lookup(root, directory, states=(state,))
+    evidence = MergeEvidence(lookup, policy.required_approvals,
+                             historical_policy=lambda: quorum.policy_history(root, directory))
     result = verify.verify_history(state.hashed_events(), state.decision_hashes, titles, state.unreadable,
                                    sorted(state.stray), policy.clock_skew,
                                    merge_parents=merge_driver.unrepaired_parents(Path(root) / directory, state.decision_hashes),
-                                   statuses=_statuses(state))
+                                   statuses=_statuses(state), evidence=evidence)
     for path in state.conflicted:
         result.issues.append(verify.Issue("conflict_markers", "error", verify.conflict_message(path), path=path))
     for event_id, paths in sorted(state.duplicate_events.items()):
@@ -225,7 +229,7 @@ def verify_worktree(root: str | Path, directory: str = ".decisions") -> verify.V
     result.issues.extend(quorum.check_accepted(
         state.decisions, state.events, policy, required_at=quorum.required_history(root, directory),
         policy_at=quorum.policy_history(root, directory, defaults_before_first=True),
-        approval_lookup=approval_evidence.snapshot_lookup(root, directory, states=(state,))).issues)
+        approval_lookup=lookup).issues)
     result.issues.extend(verify.edge_issues(state.edges, state.edge_hashes, state.hashed_events(), titles))
     result.issues.extend(replay_issues(root, directory, state, policy))
     if config_problem:
@@ -1191,7 +1195,7 @@ def _record_findings(identifier: str, decision: Decision, previous: Decision | N
                      new_events: list[verify.HashedEvent], current_hash: str | None, directory: str,
                      all_events: list[verify.HashedEvent] | None = None, changed: bool = True,
                      groups: dict[str, list[verify.HashedEvent]] | None = None,
-                     indexes: tuple[dict, dict] | None = None) -> list[Finding]:
+                     indexes: tuple[dict, dict] | None = None, *, evidence=None) -> list[Finding]:
     """A decision file changed (or got new events) in this review: the newest event that wrote it must vouch for it.
 
     "Newest" is judged over ALL events of the merged tree, exactly as ``verify`` does, so the two always agree:
@@ -1221,10 +1225,10 @@ def _record_findings(identifier: str, decision: Decision, previous: Decision | N
     if status in ("ok", "mismatch"):
         group = (groups if groups is not None else verify.group_by_primary(pool)).get(identifier, [])
         new_ids = {item.event.event_id for item in new_events}
-        for item in (verify.dropped_changes(group, identifier, current_hash) if verify.has_fork(group) else []):
+        for item in (verify.dropped_changes(group, identifier, current_hash, evidence=evidence) if verify.has_fork(group) else []):
             found.append(Finding("merge_dropped_change", "warning", verify.dropped_message(decision.title, item),
                                  (identifier,), path, new=item.event.event_id in new_ids or changed))
-        for item in (verify.dropped_changes(group, identifier, current_hash, recorded=True) if verify.has_fork(group) else []):
+        for item in (verify.dropped_changes(group, identifier, current_hash, recorded=True, evidence=evidence) if verify.has_fork(group) else []):
             found.append(Finding("merge_dropped_change_recorded", "info",
                                  verify.recorded_dropped_message(decision.title, item), (identifier,), path))
     return found
@@ -1559,7 +1563,7 @@ def _bulk_waiver_findings(new_events: list[JournalEvent]) -> list[Finding]:
     return found
 
 
-def _merge_choice_findings(after: State, new_events: list[JournalEvent], titles: dict[str, str]) -> list[Finding]:
+def _merge_choice_findings(after: State, new_events: list[JournalEvent], titles: dict[str, str], *, evidence=None) -> list[Finding]:
     """What a ``decigraph repair`` in this change recorded, visible in the PR comment (warnings, not just info).
 
     ``rejection_overridden``: a person kept a file over another person's reject (``--keep-over-rejection``); the
@@ -1590,7 +1594,7 @@ def _merge_choice_findings(after: State, new_events: list[JournalEvent], titles:
         current = after.decision_hashes.get(identifier)
         if "dropped" not in (event.note or "") or not verify.has_fork(group):
             continue
-        dropped = [item for item in verify.dropped_changes(group, identifier, current, recorded=True)
+        dropped = [item for item in verify.dropped_changes(group, identifier, current, recorded=True, evidence=evidence)
                    if item.event.action in ("accept", "deprecate", "implement", "supersede")
                    or (item.event.action == "reject" and not overridden)]
         if dropped:
@@ -1983,6 +1987,17 @@ def review(root: str | Path, base: str, head: str | None = None, *, directory: s
         return ", ".join(names[:3]) + (f" and {len(names) - 3} more" if len(names) > 3 else "")
 
     policy, policy_findings = _policy_findings(root, base_commit, head, directory, platform)
+    from decigraph.approval_evidence import snapshot_lookup
+    from decigraph.merge_evidence import MergeEvidence
+    from decigraph import quorum
+    evidence = MergeEvidence(snapshot_lookup(root, directory, head or "HEAD", states=(before, after)),
+                             policy.required_approvals, historical_policy=lambda: quorum.policy_history(root, directory, base_commit),
+                             new_events={event.event_id for event in new_events})
+    touched_merges = {identifier for identifier, digest in after.decision_hashes.items()
+                      if before.decision_hashes.get(identifier) != digest}
+    touched_merges.update(identifier for event in new_events for identifier in event.decision_ids)
+    merge_ids = {event.event_id for event in after.events if event.action == verify.MERGE
+                 and event.decision_ids and event.decision_ids[0] in touched_merges}
     policy_unsigned = _policy_history_findings(root, base_commit, head, directory, policy, policy_findings)
     report.findings.extend(policy_findings)
     report.findings.extend(policy_unsigned)
@@ -1998,9 +2013,9 @@ def review(root: str | Path, base: str, head: str | None = None, *, directory: s
                                    f"'{report.titles.get(issue.decision_ids[0], issue.decision_ids[0])}': {issue.message}",
                                    issue.decision_ids)
                            for issue in [*verify.check_relinks(after.hashed_events(), {e.event_id for e in new_events}),
-                                         *verify.check_merges(after.hashed_events(), {e.event_id for e in new_events})])
+                                         *verify.check_merges(after.hashed_events(), merge_ids, evidence=evidence)])
     report.findings.extend(_regression_findings(before, after, report.titles))
-    report.findings.extend(_merge_choice_findings(after, new_events, report.titles))
+    report.findings.extend(_merge_choice_findings(after, new_events, report.titles, evidence=evidence))
     report.findings.extend(_retired_quorum_findings(policy, before, after, new_events))
     report.findings.extend(_policy_violations(policy, new_events, after, before))
     report.findings.extend(_quorum_findings(root, base_commit, directory, policy, before, after, new_events, head))
@@ -2072,7 +2087,7 @@ def review(root: str | Path, base: str, head: str | None = None, *, directory: s
             continue
         report.findings.extend(_record_findings(
             identifier, after.decisions[identifier], before.decisions.get(identifier), new_hashed,
-            after.decision_hashes.get(identifier), directory, all_after, changed, groups, (new_index, all_index)))
+            after.decision_hashes.get(identifier), directory, all_after, changed, groups, (new_index, all_index), evidence=evidence))
     for identifier, decision in before.decisions.items():
         if identifier not in after.decisions:
             report.changes.append(DecisionChange(decision, "removed", decision.status, None, "not recorded"))

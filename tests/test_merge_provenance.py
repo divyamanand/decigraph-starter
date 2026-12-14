@@ -84,3 +84,55 @@ def test_merge_cannot_claim_union_while_recording_one_input_unchanged(git_repo, 
     git(root, "add", "-A")
     git(root, "commit", "-qm", "claim union but keep only one input")
     clone_and_check(root, identifier)
+
+
+def test_merge_cannot_hide_lost_vote_in_arbitrary_new_output(git_repo, monkeypatch):
+    from decigraph.repositories.markdown import parse_markdown, render_markdown
+    root = git_repo
+    _, identifier = setup_repo(root, monkeypatch, config=CONFIG.replace('required_approvals: 2', 'required_approvals: 3'))
+    for name, actor, offset in [('one', BEA, 0), ('two', CAL, 30)]:
+        service = on_branch(root, name, offset)
+        service.approve(identifier, actor=actor)
+        git(root, 'add', '-A')
+        git(root, 'commit', '-qm', name, author=(actor.name, actor.id))
+    git(root, 'merge', '-q', '--no-edit', 'one')
+    assert main(['repair']) == 0
+    path = service.decisions.path_for(identifier)
+    merged = parse_markdown(path.read_text(encoding='utf-8'))
+    forged = merged.model_copy(update={'approvals': [a for a in merged.approvals if a.by == CAL.label()],
+                                       'revision': merged.revision + 1})
+    text = render_markdown(forged)
+    path.write_text(text, encoding='utf-8')
+    for event_path in service.journal.storage_dir.glob('*.json'):
+        raw = json.loads(event_path.read_text(encoding='utf-8'))
+        if raw['action'] == 'merge':
+            raw['changes'][0]['after_hash'] = content_hash(text)
+            raw['changes'][0]['after_revision'] = forged.revision
+            event_path.write_text(json.dumps(raw, ensure_ascii=False, indent=2, sort_keys=True) + '\n', encoding='utf-8')
+    git(root, 'add', '-A')
+    git(root, 'commit', '-qm', 'claim union but silently discard a vote')
+    clone_and_check(root, identifier)
+
+
+def test_forged_local_driver_note_cannot_authorize_repair(git_repo, monkeypatch):
+    from decigraph import merge_driver, repair
+    from decigraph.repositories.markdown import parse_markdown, render_markdown
+    root = git_repo
+    _, identifier = setup_repo(root, monkeypatch, config=CONFIG.replace('required_approvals: 2', 'required_approvals: 3'))
+    for name, actor, offset in [('one', BEA, 0), ('two', CAL, 30)]:
+        service = on_branch(root, name, offset)
+        service.approve(identifier, actor=actor)
+        git(root, 'add', '-A')
+        git(root, 'commit', '-qm', name, author=(actor.name, actor.id))
+    git(root, 'merge', '-q', '--no-edit', 'one')
+    path = service.decisions.path_for(identifier)
+    merged = parse_markdown(path.read_text(encoding='utf-8'))
+    text = render_markdown(merged.model_copy(update={'approvals': merged.approvals[:1], 'revision': merged.revision + 1}))
+    path.write_text(text, encoding='utf-8')
+    note_path = root / '.decisions' / merge_driver.NOTES_DIR / f'{identifier}.json'
+    raw = json.loads(note_path.read_text(encoding='utf-8'))
+    raw['result'] = content_hash(text)
+    note_path.write_text(json.dumps(raw), encoding='utf-8')
+    plan = repair.plan(root)
+    assert len(plan) == 1 and plan[0].action == 'refuse' and 'cannot be reproduced' in plan[0].reason
+    assert any(i.code == 'hash_mismatch' for i in review.verify_worktree(root).issues)
