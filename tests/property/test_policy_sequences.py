@@ -7,7 +7,7 @@ from hypothesis import given, strategies as st
 import pytest
 from decigraph import Decision, DecisionService, Scope
 from decigraph.service import Actor, InvalidAction, PolicyViolation
-from decigraph.service.errors import RevisionConflict
+from decigraph.repositories.errors import RevisionConflict
 from decigraph.service.policy import DecisionPolicy
 from conftest import repo_snapshot
 from .strategies import T0, words

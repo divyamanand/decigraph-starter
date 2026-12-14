@@ -33,9 +33,9 @@ def commit(root, message):
     git(root, "add", "-A")
     git(root, "commit", "-q", "-m", message)
 
-def branch(root, i):
+def branch(root, i, *, offset=None):
     git(root, "checkout", "-q", "-b", f"side{i}", "main")
-    ticks = count(100*(i+1))
+    ticks = count(100*(i+1) if offset is None else offset)
     return DecisionService(root, clock=lambda:T0+timedelta(seconds=next(ticks)))
 
 def journal_bytes(root):
@@ -115,9 +115,11 @@ def test_repair_cannot_silently_overrule_rejection(keep_accept):
         svc=setup(root,"allow_self_approval: false\n")
         d=svc.propose(Decision(title="Proposal",summary="Require agreement"),actor=AUTHOR).decisions[0]
         commit(root,"base")
-        branch(root,0).accept(d.id,actor=PEOPLE[0])
+        # Deliberately make the competing accept newer: a kept rejection must
+        # explicitly record the discarded accept rather than supersede an older status.
+        branch(root,0,offset=200).accept(d.id,actor=PEOPLE[0])
         commit(root,"accept")
-        branch(root,1).reject(d.id,actor=PEOPLE[1],reason="not acceptable")
+        branch(root,1,offset=100).reject(d.id,actor=PEOPLE[1],reason="not acceptable")
         commit(root,"reject")
         git(root,"checkout","-q","side0")
         merge=subprocess.run(["git","-C",str(root),"merge","--no-edit","side1"],capture_output=True,timeout=120)
