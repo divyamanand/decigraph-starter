@@ -17,7 +17,9 @@ jobs:
         os: [ubuntu-latest]
         python: ["3.11", "3.12", "3.13"]
         include:
-          - os: macos-latest
+          # Keep native Apple silicon on PRs. Pushes use a separate standard
+          # macOS pool after repeated ARM64 acquisition failures before checkout.
+          - os: ${{ github.event_name == 'push' && 'macos-26-intel' || 'macos-latest' }}
             python: "3.12"
     steps:
       - uses: actions/checkout@v4
