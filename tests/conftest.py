@@ -55,6 +55,7 @@ def service(tmp_path):
 
 # --- Git-backed fixtures ---------------------------------------------------------
 import subprocess
+import os
 import shlex
 import sys
 
@@ -72,7 +73,7 @@ def git(root, *args, author=None):
         import os
         env = {**os.environ, "GIT_AUTHOR_NAME": author[0], "GIT_AUTHOR_EMAIL": author[1],
                "GIT_COMMITTER_NAME": author[0], "GIT_COMMITTER_EMAIL": author[1]}
-    done = subprocess.run(["git", "-C", str(root), *args], check=True, capture_output=True, text=True, env=env)
+    done = subprocess.run(["git", "-C", str(root), *args], check=True, capture_output=True, text=True, env=env, timeout=120)
     return done.stdout
 
 
@@ -98,3 +99,34 @@ def _isolated_parse_cache(tmp_path_factory, monkeypatch):
     index_cache.reset()
     yield
     index_cache.reset()
+
+
+def git_bash():
+    if os.name == "nt":
+        # Avoid WSL bash when testing a Windows-native Git repository.
+        git_exec = subprocess.check_output(["git", "--exec-path"], text=True).strip()
+        candidate = Path(git_exec).parents[2] / "bin" / "bash.exe"
+        if candidate.is_file():
+            return str(candidate)
+    return "bash"
+
+
+def pytest_addoption(parser):
+    parser.addoption("--ci-shard", default=None, help="Run one deterministic 1-based INDEX/TOTAL shard")
+
+
+@pytest.hookimpl(trylast=True)
+def pytest_collection_modifyitems(config, items):
+    shard = config.getoption("--ci-shard")
+    if shard is None:
+        return
+    try:
+        index, total = map(int, shard.split("/"))
+        if not 1 <= index <= total:
+            raise ValueError
+    except ValueError:
+        raise pytest.UsageError("--ci-shard must be INDEX/TOTAL with 1 <= INDEX <= TOTAL") from None
+    selected = items[index - 1::total]
+    deselected = [item for offset, item in enumerate(items) if offset % total != index - 1]
+    config.hook.pytest_deselected(items=deselected)
+    items[:] = selected

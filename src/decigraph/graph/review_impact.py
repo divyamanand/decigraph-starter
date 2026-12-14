@@ -77,6 +77,12 @@ def review_impact(before: Mapping[str, Decision], before_edges: Mapping[str, Edg
             roots.update((edge.source_id, edge.target_id))
         elif edge.relation == "conflicts_with":
             conflicts.update((edge.source_id, edge.target_id))
+    # Existing explicit conflicts must be rechecked when either decision changes.
+    # These are review candidates, not dependency-propagation roots.
+    for edges in (before_edges, after_edges):
+        for edge in edges.values():
+            if edge.relation == "conflicts_with" and (edge.source_id in roots or edge.target_id in roots):
+                conflicts.update((edge.source_id, edge.target_id))
     previous = _forest(before, before_edges, roots)
     current = _forest(after, after_edges, roots)
     live = {identifier for identifier, record in after.items() if record.status in ACTIVE}

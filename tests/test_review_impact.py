@@ -66,3 +66,14 @@ def test_no_semantic_change_and_long_chain():
     result = review_impact(before, edges, after, edges)
     assert len(result.dependent_revalidation) == len(ids) - 1
     assert result.path(ids[0], after=True) == ids
+
+
+def test_unchanged_conflict_is_revalidated_when_a_subject_changes():
+    before = {"a": record(), "b": record(paths=["src/b"]), "c": record()}
+    after = {**before, "a": record(text="changed")}
+    edges = {"conflict": edge("a", "b", "conflicts_with"), "dependent": edge("c", "b")}
+    result = review_impact(before, edges, after, edges)
+    assert result.changed_subjects == ["a"]
+    assert result.conflict_revalidation == ["a", "b"]
+    assert result.dependent_revalidation == []
+    assert result.potentially_affected_paths == ["src/b"]
