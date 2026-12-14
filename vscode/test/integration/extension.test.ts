@@ -80,6 +80,21 @@ describe('DeciGraph extension', () => {
     assert.equal(api.graphOpen(), true);
   });
 
+  it('loads, clears, and recovers a failed impact selection through the graph receiver', async () => {
+    const id = api.groups()[0].items[0].id;
+    await api.graphMessage({ type: 'impact', id });
+    const impacted = api.graphResponse() as any;
+    assert.equal(impacted.type, 'data');
+    assert.equal(impacted.payload.impact.subject_id, id);
+    await api.graphMessage({ type: 'clearImpact' });
+    assert.equal((api.graphResponse() as any).payload.impact, undefined);
+    await api.graphMessage({ type: 'impact', id: 'dec_' + 'f'.repeat(32) });
+    const recovered = api.graphResponse() as any;
+    assert.equal(recovered.type, 'data');
+    assert.equal(recovered.payload.impact, undefined);
+    assert.ok(recovered.payload.nodes.length);
+  });
+
   it('confirms an agent decision as the person, and the views follow', async () => {
     const retry = api.groups().find((group) => group.label === 'Agent decisions to confirm')!.items[0];
     assert.equal(await vscode.commands.executeCommand('decigraph.confirm', retry.id), true);

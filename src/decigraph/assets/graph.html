@@ -480,6 +480,11 @@ tbody tr:hover { background: var(--surface-2); }
   window.addEventListener("message", function (event) {
     var message = event.data || {};
     if (message.type === "data") load(message.payload);
+    if (message.type === "stale") {
+      state.selected = null;
+      load({ nodes: [], edges: [], issues: [] });
+      $("heading").textContent = "Decision graph unavailable — refresh to retry";
+    }
     if (message.type === "select" && byId[message.id]) { state.selected = message.id; render(); renderPanel(); }
   });
   if (vscode) {

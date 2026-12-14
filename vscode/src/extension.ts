@@ -3,12 +3,15 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import * as vscode from 'vscode';
 import { Cli, CliMissingError } from './cli';
+import { GraphRequests } from './graphRequests';
 import {
   Brief, FileTrace, Group, StatusPayload, codeLensTitle, contextValue, hoverMarkdown, lineAnnotation,
   insideRoot, person, segmentAt, statusBarText, statusLabel, treeGroups,
 } from './model';
 
 const DIRECTORY = '.decisions';
+
+type GraphMessage = { type?: string; id?: string; path?: string; action?: string };
 
 type TreeNode = { kind: 'group'; group: Group } | { kind: 'decision'; decision: Brief; waiting: boolean };
 
@@ -20,6 +23,8 @@ export interface Api {
   refresh(): Promise<void>;
   graphOpen(): boolean;
   graphMessages(): unknown[];
+  graphResponse(): unknown;
+  graphMessage(message: GraphMessage): Promise<void>;
   annotation(uri: vscode.Uri, line: number): Promise<string | undefined>;
 }
 
@@ -160,20 +165,24 @@ export async function activate(context: vscode.ExtensionContext): Promise<Api> {
   // ------------------------------------------------------------------ graph panel
   let panel: vscode.WebviewPanel | undefined;
   let pendingSelection: string | undefined;
-  let graphImpact: string | undefined;
-  let graphRequest = 0;
+  let graphRequests: GraphRequests | undefined;
   const graphMessages: unknown[] = [];
+  let graphResponse: unknown;
 
-  async function sendGraphData(): Promise<void> {
-    if (!panel) { return; }
-    const request = ++graphRequest;
-    const current = panel;
-    try {
-      const payload = await cli.run<unknown>(['export', 'json', ...(graphImpact ? ['--impact', graphImpact] : [])]);
-      if (request !== graphRequest || current !== panel) { return; }
-      await current.webview.postMessage({ type: 'data', payload });
-      if (pendingSelection) { await panel.webview.postMessage({ type: 'select', id: pendingSelection }); pendingSelection = undefined; }
-    } catch (error) { report(error, true); }
+  async function sendGraphData(): Promise<void> { await graphRequests?.refresh(); }
+
+  async function receiveGraphMessage(message: GraphMessage): Promise<void> {
+    graphMessages.push(message);
+    if (message.type === 'ready') { await sendGraphData(); }
+    if (message.type === 'impact' && message.id && /^dec_[0-9a-f]{32}$/.test(message.id)) {
+      await graphRequests?.select(message.id);
+    }
+    if (message.type === 'clearImpact') { await graphRequests?.select(); }
+    if (message.type === 'openDecision' && message.id) { void vscode.commands.executeCommand('decigraph.openRecord', message.id); }
+    if (message.type === 'openPath' && message.path && root) { void openPath(message.path); }
+    if (message.type === 'action' && message.id && ['accept', 'reject', 'confirm'].includes(message.action ?? '')) {
+      void vscode.commands.executeCommand('decigraph.' + message.action, message.id);
+    }
   }
 
   function showGraph(select?: string): void {
@@ -191,19 +200,22 @@ export async function activate(context: vscode.ExtensionContext): Promise<Api> {
       .replace('<meta charset="utf-8">', '<meta charset="utf-8">\n<meta http-equiv="Content-Security-Policy" content="' + policy + '">')
       .split('<script>').join('<script nonce="' + nonce + '">');
     panel.webview.html = page;
-    panel.onDidDispose(() => { panel = undefined; graphImpact = undefined; graphRequest++; }, undefined, context.subscriptions);
-    panel.webview.onDidReceiveMessage((message: { type?: string; id?: string; path?: string; action?: string }) => {
-      graphMessages.push(message);
-      if (message.type === 'ready') { void sendGraphData(); }
-      if (message.type === 'impact' && message.id && /^dec_[0-9a-f]{32}$/.test(message.id)) {
-        graphImpact = message.id; void sendGraphData();
+    const current = panel;
+    graphRequests = new GraphRequests((args) => cli.run<unknown>(args), (message) => {
+      if (panel !== current) return;
+      graphResponse = message;
+      void current.webview.postMessage(message);
+      if (message.type === 'data' && pendingSelection) {
+        void current.webview.postMessage({ type: 'select', id: pendingSelection });
+        pendingSelection = undefined;
       }
-      if (message.type === 'clearImpact') { graphImpact = undefined; void sendGraphData(); }
-      if (message.type === 'openDecision' && message.id) { void vscode.commands.executeCommand('decigraph.openRecord', message.id); }
-      if (message.type === 'openPath' && message.path && root) { void openPath(message.path); }
-      if (message.type === 'action' && message.id && ['accept', 'reject', 'confirm'].includes(message.action ?? '')) {
-        void vscode.commands.executeCommand('decigraph.' + message.action, message.id);
-      }
+    }, (error) => report(error, true));
+    panel.onDidDispose(() => {
+      if (panel !== current) return;
+      graphRequests?.dispose(); graphRequests = undefined; panel = undefined; graphResponse = undefined;
+    }, undefined, context.subscriptions);
+    panel.webview.onDidReceiveMessage((message: GraphMessage) => {
+      if (panel === current) void receiveGraphMessage(message);
     }, undefined, context.subscriptions);
   }
 
@@ -359,6 +371,8 @@ export async function activate(context: vscode.ExtensionContext): Promise<Api> {
     refresh,
     graphOpen: () => Boolean(panel),
     graphMessages: () => graphMessages,
+    graphResponse: () => graphResponse,
+    graphMessage: receiveGraphMessage,
     annotation: async (uri, line) => lineAnnotation(await trace(uri), line),
   };
 }
