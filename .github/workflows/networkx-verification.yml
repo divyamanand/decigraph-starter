@@ -106,6 +106,7 @@ jobs:
           name: phase1-resolver
           path: candidate/.resolved
       - name: Install identical runtime for both revisions
+        id: runtime
         working-directory: candidate
         run: |
           set -euo pipefail
@@ -147,37 +148,11 @@ jobs:
             candidate-scale-*
             scale-summary.json
           if-no-files-found: warn
-
-  supplemental-scale:
-    needs: resolver
-    runs-on: ubuntu-latest
-    timeout-minutes: 45
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          path: candidate
-          persist-credentials: false
-      - uses: actions/checkout@v4
-        with:
-          ref: c8220208af057fa4218d3c2dce4acf9be910216e
-          path: baseline
-          persist-credentials: false
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-      - uses: actions/download-artifact@v4
-        with:
-          name: phase1-resolver
-          path: candidate/.resolved
-      - name: Install identical runtime for both revisions
-        working-directory: candidate
-        run: |
-          set -euo pipefail
-          cp .resolved/uv.lock uv.lock
-          python -m pip install uv==0.10.0
-          uv sync --locked --extra dev
-          .venv/bin/python -c 'import sys, networkx; print(sys.version, networkx.__version__)'
+      # Both suites must run on the same VM. Hosted jobs with the same
+      # image can receive different CPU families and storage performance.
       - name: Configure isolated Git identity for scale fixtures
+        id: identity
+        if: "!cancelled() && steps.runtime.outcome == 'success'"
         shell: bash
         run: |
           set -euo pipefail
@@ -196,6 +171,9 @@ jobs:
           git -C "$probe" commit --allow-empty -m "Scale fixture identity preflight"
           git -C "$probe" log -1 --format='%an <%ae> / %cn <%ce>'
       - name: Compare original supplemental scale cases on the same runner
+        # A primary budget miss must fail the job and still leave all eight
+        # supplemental results available for diagnosis.
+        if: "!cancelled() && steps.identity.outcome == 'success'"
         shell: bash
         run: |
           set -uo pipefail
