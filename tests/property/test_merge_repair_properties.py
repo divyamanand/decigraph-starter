@@ -140,4 +140,6 @@ def test_repair_cannot_silently_overrule_rejection(keep_accept):
             repair.apply(root,items,PEOPLE[0],DecisionPolicy.load(svc.base_dir),now=T0+timedelta(days=1))
             assert DecisionService(root).get(d.id).status=="rejected"
             assert review.verify_worktree(root).ok
-            assert any(i.code=="merge_choice_recorded" for i in review.verify_worktree(root).issues)
+            assert any(i.code=="merge_dropped_change_recorded" for i in review.verify_worktree(root).issues)
+            commit(root,"repair")
+            assert any(f.code=="merge_choice_recorded" for f in review.review(root,"main","HEAD").findings)
