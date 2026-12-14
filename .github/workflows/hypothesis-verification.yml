@@ -47,3 +47,37 @@ jobs:
           name: phase2-property-evidence
           path: evidence/
           if-no-files-found: warn
+
+  paired-regression:
+    if: ${{ contains(github.event.head_commit.message, '[benchmark]') || inputs.profile == 'deep' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    env:
+      HYPOTHESIS_PROFILE: ci
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Set up pinned baseline and candidate
+        run: |
+          python -m pip install uv==0.10.0
+          git worktree add --detach "$RUNNER_TEMP/phase2-baseline" a2ddab9ef1f6e076af47e8c8421def1d437f69fb
+          (cd "$RUNNER_TEMP/phase2-baseline" && uv sync --locked --extra dev)
+          uv sync --locked --extra dev
+          mkdir -p paired-evidence
+      - name: Compare full-suite runtimes on same runner
+        run: |
+          set -o pipefail
+          export BASE_EVIDENCE="$GITHUB_WORKSPACE/paired-evidence"
+          (cd "$RUNNER_TEMP/phase2-baseline" && /usr/bin/time -p .venv/bin/python -m pytest -q --junitxml="$BASE_EVIDENCE/baseline.xml") 2>&1 | tee "$BASE_EVIDENCE/baseline.log"
+          /usr/bin/time -p .venv/bin/python -m pytest -q --hypothesis-show-statistics --junitxml=paired-evidence/candidate.xml 2>&1 | tee paired-evidence/candidate.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: phase2-paired-regression
+          path: paired-evidence/
+          if-no-files-found: warn

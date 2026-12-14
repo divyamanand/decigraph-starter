@@ -10,6 +10,7 @@ from decigraph import Decision, DecisionService
 from decigraph.service import Actor, InvalidAction, PolicyViolation, NotFound, GraphRuleViolation
 from conftest import repo_snapshot
 from .strategies import T0
+from .metrics import count_step, count_sequence
 
 indexes = st.integers(0,1)
 
@@ -45,6 +46,7 @@ class LifecycleOperations(RuleBasedStateMachine):
 
     @rule(i=indexes, agent=st.booleans())
     def accept(self,i,agent):
+        count_step("LifecycleOperations", "accept")
         m=self.model[i]
         actor=self.agent if agent else self.human
         call=lambda:self.svc.accept(self.ids[i],actor=actor)
@@ -56,6 +58,7 @@ class LifecycleOperations(RuleBasedStateMachine):
 
     @rule(i=indexes, agent=st.booleans())
     def confirm(self,i,agent):
+        count_step("LifecycleOperations", "confirm")
         m=self.model[i]
         call=lambda:self.svc.confirm(self.ids[i],actor=self.agent if agent else self.human)
         if agent or m["status"]!="accepted" or m["mode"]!="agent" or m["confirmed"]:
@@ -66,6 +69,7 @@ class LifecycleOperations(RuleBasedStateMachine):
 
     @rule(i=indexes, agent=st.booleans())
     def deprecate(self,i,agent):
+        count_step("LifecycleOperations", "deprecate")
         m=self.model[i]
         call=lambda:self.svc.deprecate(self.ids[i],actor=self.agent if agent else self.human,reason="retired")
         if agent or m["status"] not in ("proposed","accepted","rejected"):
@@ -76,6 +80,7 @@ class LifecycleOperations(RuleBasedStateMachine):
 
     @rule(i=indexes, agent=st.booleans())
     def correct(self,i,agent):
+        count_step("LifecycleOperations", "correct")
         m=self.model[i]
         summary=m["summary"][:-1]+("!" if m["summary"].endswith(".") else ".")
         call=lambda:self.svc.correct(self.ids[i],actor=self.agent if agent else self.human,
@@ -88,6 +93,7 @@ class LifecycleOperations(RuleBasedStateMachine):
 
     @rule(i=indexes)
     def implement(self,i):
+        count_step("LifecycleOperations", "implement")
         m=self.model[i]
         call=lambda:self.svc.implement(self.ids[i],actor=self.human,status="implemented",commits=["abc1234"])
         if m["status"] not in ("proposed","accepted"):
@@ -102,6 +108,7 @@ class LifecycleOperations(RuleBasedStateMachine):
 
     @rule(i=indexes)
     def link(self,i):
+        count_step("LifecycleOperations", "link")
         j=1-i
         edge=(i,"depends_on",j)
         call=lambda:self.svc.link(self.ids[i],"depends_on",self.ids[j],actor=self.human)
@@ -118,6 +125,7 @@ class LifecycleOperations(RuleBasedStateMachine):
 
     @rule(i=indexes)
     def unlink(self,i):
+        count_step("LifecycleOperations", "unlink")
         j=1-i
         edge=(i,"depends_on",j)
         call=lambda:self.svc.unlink(self.ids[i],"depends_on",self.ids[j],actor=self.human,reason="no longer needed")
@@ -130,6 +138,7 @@ class LifecycleOperations(RuleBasedStateMachine):
 
     @rule(i=indexes)
     def supersede(self,i):
+        count_step("LifecycleOperations", "supersede")
         j=1-i
         call=lambda:self.svc.supersede(self.ids[i],self.ids[j],actor=self.human)
         if any(self.model[k]["status"]!="accepted" for k in (i,j)):
@@ -157,6 +166,7 @@ class LifecycleOperations(RuleBasedStateMachine):
         self.journal=latest
 
     def teardown(self):
+        count_sequence("LifecycleOperations")
         self.tmp.cleanup()
 
 TestLifecycleOperations=LifecycleOperations.TestCase

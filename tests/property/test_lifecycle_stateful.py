@@ -12,6 +12,7 @@ from decigraph import Decision, DecisionService
 from decigraph.service import Actor, InvalidAction, PolicyViolation
 from conftest import repo_snapshot
 from .strategies import T0
+from .metrics import count_step, count_sequence
 
 class QuorumLifecycle(RuleBasedStateMachine):
     def __init__(self):
@@ -32,6 +33,7 @@ class QuorumLifecycle(RuleBasedStateMachine):
 
     @rule(who=st.sampled_from(["author","ben","chen","agent"]))
     def approve(self, who):
+        count_step("QuorumLifecycle", "approve")
         before = repo_snapshot(self.root)
         if self.status != "proposed" or who not in ("ben","chen") or who in self.signers:
             with pytest.raises((InvalidAction, PolicyViolation)):
@@ -48,6 +50,7 @@ class QuorumLifecycle(RuleBasedStateMachine):
 
     @rule()
     def amend(self):
+        count_step("QuorumLifecycle", "amend")
         before = repo_snapshot(self.root)
         new = self.summary + "x"
         if self.status != "proposed":
@@ -62,6 +65,7 @@ class QuorumLifecycle(RuleBasedStateMachine):
 
     @rule()
     def reject(self):
+        count_step("QuorumLifecycle", "reject")
         before = repo_snapshot(self.root)
         if self.status != "proposed":
             with pytest.raises(InvalidAction):
@@ -75,6 +79,7 @@ class QuorumLifecycle(RuleBasedStateMachine):
 
     @rule()
     def agent_accept(self):
+        count_step("QuorumLifecycle", "agent_accept")
         before = repo_snapshot(self.root)
         with pytest.raises((InvalidAction, PolicyViolation)):
             self.svc.accept(self.id, actor=self.actors["agent"])
@@ -93,6 +98,7 @@ class QuorumLifecycle(RuleBasedStateMachine):
         assert len(self.svc.history(self.id)) == len(self.actions)
 
     def teardown(self):
+        count_sequence("QuorumLifecycle")
         self.tmp.cleanup()
 
 TestQuorumLifecycle = QuorumLifecycle.TestCase
