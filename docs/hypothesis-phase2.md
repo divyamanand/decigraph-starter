@@ -16,3 +16,8 @@ Install via uv sync --locked --extra dev after committing the resolver-generated
 
 ## Open gates
 Actual resolver output and tests, independent review, remaining model operations, adversarial cases and final Phase 01 rebase. Do not merge. No independent reviewers available in this session yet.
+
+## First verified CI checkpoint
+Head f1c74b3752e6086c3b84641748803dd4b14a58a3, Actions run 49241645844, job 151489356321. uv 0.10.0 lock resolution, check and locked dev install succeeded; resolved Hypothesis 6.173.3. 13 property test items passed in 15.14s, 926 passing generated cases/sequences (80 state-machine sequences, 10 actual Git merge cases, 36 exhaustive rollback cases); 115 invalid generator draws, no failures. State-machine operation count not instrumented yet. State-machine call 8.48s, real Git cycle property 4.04s. Local independent exhaustive 3-node graph smoke: 512 graphs, 4,608 candidate edge checks; actual Git union and quorum smoke passed. No production counterexample from this initial run. Resolver lock artifact SHA256 174924c726b7bfc131e989dc7e621528073efe400cea07865ed4a980995caecc; pending exact transfer to branch.
+ 
+Second checkpoint expands the state machine to confirmation, deprecation, correction, implementation, link/unlink and supersession; tests independent hypothetical supersession, policy sponsorship, approval binding, rollback reporting, malformed records, duplicate events, journal forks and actual Git tampering/old-vs-new cycle attribution. New cases require execution before claiming coverage established. Existing regressions retained. Deep run opt-in via workflow dispatch or a branch push with [deep] in its commit message; normal CI remains the fast profile.

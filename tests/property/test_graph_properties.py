@@ -106,3 +106,33 @@ def test_new_cycles_cannot_be_masked_by_old_cycles(case, data):
     findings = after.new_errors_since(before)
     found = {eid for issue in findings if issue.code=="depends_on_cycle" for eid in issue.cycle_edge_ids} - old_ids
     assert found == new_ids
+
+@given(graphs(dag=True, min_nodes=2), st.data())
+def test_dag_order_and_supersession_simulation(case, data):
+    from decigraph.graph.lifecycle import plan_supersession
+    from .strategies import statuses
+    nodes, deps = case
+    old, new = data.draw(st.permutations(nodes))[:2]
+    pairs = [(a,b) for a in nodes for b in nodes if a!=b]
+    supersedes = data.draw(st.sets(st.sampled_from(pairs)))
+    states = {n: data.draw(statuses) for n in nodes}
+    d, s = projection(nodes,deps), projection(nodes,supersedes)
+    before = deepcopy(states)
+    p = plan_supersession(old,new,states,d,s)
+    allowed = states[old]=="accepted" and states[new] in ("accepted","proposed") and new not in reachable(supersedes,old)
+    assert bool(p.blockers) == (not allowed)
+    assert p.approval_required == (states[new]=="proposed")
+    expected = {old:"superseded"} if allowed else {}
+    if allowed and states[new]=="proposed":
+        expected[new]="accepted"
+    assert p.status_changes == expected
+    assert p.relationship == ({"source_id":new,"relation":"supersedes","target_id":old} if allowed else None)
+    upstream = reachable(deps,new)
+    assert set(p.replacement_upstream) == upstream
+    assert set(p.replacement_downstream) == reachable({(b,a) for a,b in deps},new)
+    live_consumers = {a for a,b in deps if b==old and states[a] in ("accepted","proposed")}
+    assert {v["decision_id"] for v in p.dependency_revalidations} == live_consumers
+    for v in p.dependency_revalidations:
+        assert not v["automatic_rewire"]
+        assert v["rewire_would_cycle"] == (v["decision_id"] == new or v["decision_id"] in upstream)
+    assert states == before and set(d.edges) == deps and set(s.edges) == supersedes

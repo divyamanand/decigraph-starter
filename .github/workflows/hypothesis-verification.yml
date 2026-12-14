@@ -19,7 +19,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 35
     env:
-      HYPOTHESIS_PROFILE: ${{ inputs.profile || 'ci' }}
+      HYPOTHESIS_PROFILE: ${{ inputs.profile || (contains(github.event.head_commit.message, '[deep]') && 'deep' || 'ci') }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -35,6 +35,10 @@ jobs:
           uv sync --locked --extra dev
           mkdir -p evidence
           cp uv.lock evidence/uv.lock
+          echo PHASE2_LOCK_PATCH_START
+          git diff --no-color -- uv.lock
+          echo PHASE2_LOCK_PATCH_END
+          git hash-object uv.lock
           .venv/bin/python -c 'import hypothesis; print(hypothesis.__version__)'
       - name: Generated tests
         run: |

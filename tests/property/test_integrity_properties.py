@@ -75,3 +75,53 @@ def test_partial_write_rollback(n, data):
                 work.commit()
         assert err.value.unrestored == []
         assert snapshot() == before
+
+@given(st.integers(2,8), st.data())
+def test_valid_forks_and_duplicate_identity_cannot_prove_ancestry(n,data):
+    from decigraph.graph.journal import kept_event_ids
+    parents=[None]+[data.draw(st.integers(0,i-1)) for i in range(1,n)]
+    group=[event(i,p,"dec_a",written=100+i) for i,p in enumerate(parents)]
+    assert not [i for i in verify.check_chain([],group) if i.level=="error"]
+    tip=group[-1]
+    expected=set()
+    pos=n-1
+    while pos is not None:
+        expected.add(group[pos].event.event_id)
+        pos=parents[pos]
+    lookup={v.file_hash:v for v in group}
+    assert kept_event_ids(group,[tip],lookup,{},"merge")==expected
+    forged=verify.HashedEvent(tip.event.model_copy(update={"event_id":group[0].event.event_id}),tip.file_hash)
+    assert not kept_event_ids([*group[:-1],forged],[forged],{**lookup,forged.file_hash:forged},{},"merge")
+
+@given(st.integers(2,6), st.data())
+def test_rollback_failure_reports_precisely_unrestored_file(n,data):
+    # Existing files only, fail the final write, then independently fail one backup restore.
+    unrestored=data.draw(st.integers(0,n-2))
+    with TemporaryDirectory() as temp:
+        root=Path(temp)
+        paths=[root/f"{i}.txt" for i in range(n)]
+        for p in paths:
+            p.write_text("original",encoding="utf-8")
+        work=UnitOfWork()
+        for p in paths:
+            work.write(p,"changed")
+        real_replace,real_copy=unit_of_work.os.replace,unit_of_work.shutil.copy2
+        calls=0
+        def replace(a,b):
+            nonlocal calls
+            calls+=1
+            if calls==n:
+                raise OSError("primary write failed")
+            return real_replace(a,b)
+        def copy(a,b,*args,**kwargs):
+            if Path(b)==paths[unrestored] and calls==n:
+                raise OSError("rollback failed")
+            return real_copy(a,b,*args,**kwargs)
+        with pytest.MonkeyPatch.context() as patch:
+            patch.setattr(unit_of_work.os,"replace",replace)
+            patch.setattr(unit_of_work.shutil,"copy2",copy)
+            with pytest.raises(OSError,match="primary write failed") as err:
+                work.commit()
+        assert err.value.unrestored==[paths[unrestored]]
+        assert {p.name:p.read_text() for p in root.iterdir()}=={
+            p.name:"changed" if i==unrestored else "original" for i,p in enumerate(paths)}
