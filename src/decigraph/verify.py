@@ -248,50 +248,115 @@ def merge_note(parent_hashes: list[str]) -> str:
     return "merged by the git merge driver: " + " + ".join(sorted(parent_hashes))
 
 
-def check_merges(events: list[HashedEvent], only: set[str] | None = None) -> list[Issue]:
-    """A ``merge`` event (written by ``decigraph repair`` after the git merge driver) must be bound to real versions.
+def resolved_merge_parents(group: list[HashedEvent], decision_id: str) -> dict[str, tuple[str, ...]]:
+    """Resolve structurally admissible merge inputs to event identities, never raw note strings.
 
-    Its ``prev_hash`` names the newest event of one merged branch; its note lists the file hashes of both merged
-    versions: the file the named event wrote and the file another event of the same decision wrote. A ``merge`` that
-    names anything else is ``merge_unjustified`` (error).
+    Predecessor links establish causality independently of clock order. A merge
+    cannot depend on itself, a descendant, or a writer that depends on an as-yet
+    unproved merge. Resolve earlier proofs before later ones. This establishes
+    topology, not the correctness of the merged file's content.
     """
+    merges = {item.event.event_id: item for item in group if item.event.action == MERGE}
+    if not merges:
+        return {}
+    by_hash = {item.file_hash: item for item in group}
+    by_id = {item.event.event_id: item for item in group}
+    if len(by_hash) != len(group) or len(by_id) != len(group):
+        return {}                      # ambiguous journal identities are never evidence
+    if any(item.event.prev_hash and item.event.prev_hash not in by_hash for item in group):
+        return {}
+    import networkx as nx
+
+    graph = nx.DiGraph()
+    graph.add_nodes_from(by_id)
+    graph.add_edges_from((item.event.event_id, by_hash[item.event.prev_hash].event.event_id)
+                         for item in group if item.event.prev_hash)
+    if not nx.is_directed_acyclic_graph(graph):
+        return {}
+    lineage = HashLineage(by_hash)
+    writers: dict[str, list[str]] = {}
+    for item in group:
+        change = decision_change(item.event, decision_id)
+        if item.event.action != RELINK and change is not None and change.after_hash:
+            writers.setdefault(change.after_hash, []).append(item.event.event_id)
+    resolved: dict[str, tuple[str, ...]] = {}
+    pending = dict(merges)
+    while pending:
+        grew = False
+        for identifier, item in list(pending.items()):
+            claimed = item.event.note.removeprefix("merged by the git merge driver: ").split(" + ")
+            change = decision_change(item.event, decision_id)
+            if (item.event.note != merge_note(claimed) or len(claimed) < 2 or len(set(claimed)) != len(claimed)
+                    or change is None or not change.after_hash or change.after_hash in claimed):
+                continue
+            # The named predecessor must itself descend only from established merges.
+            if nx.descendants(graph, identifier) & pending.keys():
+                continue
+            predecessor = by_hash.get(item.event.prev_hash or "")
+            parent = next((ancestor for ancestor in lineage.from_record(predecessor)
+                           if (c := decision_change(ancestor.event, decision_id)) is not None and c.after_hash), None)
+            if parent is None or parent.event.action == RELINK:
+                continue
+            parent_write = decision_change(parent.event, decision_id).after_hash
+            if parent_write not in claimed:
+                continue
+            blocked = nx.ancestors(graph, identifier) | {identifier}
+            inputs: list[str] = []
+            for digest in claimed:
+                candidates = [writer for writer in writers.get(digest, [])
+                              if writer not in blocked and writer not in pending
+                              and not (nx.descendants(graph, writer) & pending.keys())]
+                if digest == parent_write:
+                    # The event's own predecessor resolves its input unambiguously.
+                    candidates = [parent.event.event_id] if parent.event.event_id in candidates else []
+                else:
+                    # If the same bytes were written repeatedly along one branch,
+                    # only the causally latest writer is a candidate.
+                    candidates = [writer for writer in candidates if not any(
+                        other != writer and nx.has_path(graph, other, writer) for other in candidates)]
+                if not candidates:
+                    break
+                if len(candidates) > 1:
+                    # Repair records one merge event per branch with the same
+                    # output. Those are equivalent only if their validated input
+                    # identities agree; unrelated writers are ambiguous.
+                    if not all(writer in resolved for writer in candidates) or len({
+                            resolved[writer] for writer in candidates}) != 1:
+                        break
+                inputs.extend(candidates)
+            else:
+                # Distinct input versions must originate from genuinely forked
+                # branches, not two writes on one causal chain.
+                if any(nx.has_path(graph, left, right) or nx.has_path(graph, right, left)
+                       for index, left in enumerate(inputs) for right in inputs[index + 1:]):
+                    continue
+                if not set.intersection(*(nx.descendants(graph, writer) | {writer} for writer in inputs)):
+                    continue
+                parents = tuple(sorted(inputs))
+                graph.add_edges_from((identifier, writer) for writer in parents)
+                resolved[identifier] = parents
+                del pending[identifier]
+                grew = True
+        if not grew:
+            break
+    return resolved
+
+
+def check_merges(events: list[HashedEvent], only: set[str] | None = None) -> list[Issue]:
+    """Reject unsupported, ambiguous or cyclic claims of merge ancestry."""
     issues: list[Issue] = []
     for primary, group in group_by_primary(events).items():
         merges = [item for item in group if item.event.action == MERGE and (only is None or item.event.event_id in only)]
         if not merges:
             continue
-        by_hash = {item.file_hash: item for item in group}
-        lineage = HashLineage(by_hash)
-        written = {c.after_hash for item in group if item.event.action != MERGE
-                   and (c := decision_change(item.event, primary)) is not None and c.after_hash}
-        # A later merge may name the file an earlier merge produced (merging a third branch into two merged ones),
-        # but only when that earlier merge is itself justified: grow the trusted set until it stops changing.
-        verdict: dict[str, bool] = {}
-        for _ in range(len(merges) + 1):
-            grew = False
-            for item in group:
-                if item.event.action != MERGE or item.event.event_id in verdict:
-                    continue
-                parent_change = _nearest_write(lineage, by_hash.get(item.event.prev_hash or ""), primary)
-                parent_write = parent_change.after_hash if parent_change is not None else None
-                claimed = item.event.note.removeprefix("merged by the git merge driver: ").split(" + ")
-                if (item.event.note == merge_note(claimed) and len(set(claimed)) >= 2
-                        and parent_write is not None and parent_write in claimed and set(claimed) <= written):
-                    verdict[item.event.event_id] = True
-                    change = decision_change(item.event, primary)
-                    if change is not None and change.after_hash:
-                        written.add(change.after_hash)
-                    grew = True
-            if not grew:
-                break
+        resolved = resolved_merge_parents(group, primary)
         for item in merges:
-            ok = verdict.get(item.event.event_id, False)
-            if not ok:
+            if item.event.event_id not in resolved:
                 issues.append(Issue(
                     "merge_unjustified", "error",
-                    f"Journal event {item.event.event_id} (merge) is not justified: it does not name two file versions "
-                    "that the decision's events wrote. A merge event only records what the git merge driver combined.",
-                    (primary,)))
+                    f"Journal event {item.event.event_id} (merge) is not justified: its claimed input versions "
+                    "do not resolve to distinct, causally consistent branch writes. A merge event only records "
+                    "what the git merge driver combined.", (primary,)))
     return issues
 
 
@@ -422,13 +487,16 @@ def dropped_changes(group: list[HashedEvent], decision_id: str, current_hash: st
     for item in group:
         if item.event.action != RELINK and (c := decision_change(item.event, decision_id)) is not None and c.after_hash:
             by_file.setdefault(c.after_hash, []).append(item)
-    kept = list(by_file.get(current_hash, []))
+    resolved = resolved_merge_parents(group, decision_id)
+    kept = [item for item in by_file.get(current_hash, [])
+            if item.event.action != MERGE or item.event.event_id in resolved]
     if not kept and merge_parents:
         kept = [item for hash_ in merge_parents for item in by_file.get(hash_, [])]
     if not kept:
         return []
-    keep = kept_event_ids(group, kept, by_hash, by_file, MERGE)
-    settled = [item.event.timestamp for item in group if item.event.action in (RELINK, MERGE)]
+    keep = kept_event_ids(group, kept, by_hash, resolved)
+    settled = [item.event.timestamp for item in group
+               if item.event.action == RELINK or item.event.event_id in resolved]
     relinked = max((item.event.timestamp for item in group if item.event.action == RELINK), default=None)
     found = [item for item in group if item.event.event_id not in keep and item.event.action in CONTENT_ACTIONS
              and (c := decision_change(item.event, decision_id)) is not None and c.after_hash]

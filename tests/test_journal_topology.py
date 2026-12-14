@@ -85,8 +85,8 @@ def test_merge_ancestry_follows_both_resolved_versions_and_not_other_writes():
     merged = record(4, 1, write=104, action="merge", note=verify.merge_note([hash_of(101), hash_of(102)]))
     group = [base, a, b, unrelated, merged]
     by_hash = {item.file_hash: item for item in group}
-    by_file = {hash_of(i + 100): [item] for i, item in enumerate(group)}
-    assert kept_event_ids(group, [merged], by_hash, by_file, "merge") == {item.event.event_id for item in [base, a, b, merged]}
+    resolved = verify.resolved_merge_parents(group, DECISION)
+    assert kept_event_ids(group, [merged], by_hash, resolved) == {item.event.event_id for item in [base, a, b, merged]}
     assert verify.dropped_changes(group, DECISION, hash_of(104)) == [unrelated]
     assert verify.check_merges(group) == []
 
@@ -94,7 +94,7 @@ def test_merge_ancestry_follows_both_resolved_versions_and_not_other_writes():
 def test_duplicate_event_id_cannot_be_used_as_ancestry_evidence():
     a, b = record(0, write=100), record(1, 0, write=101)
     forged = verify.HashedEvent(b.event.model_copy(update={"event_id": a.event.event_id}), b.file_hash)
-    assert kept_event_ids([a, forged], [forged], {a.file_hash: a, forged.file_hash: forged}, {}, "merge") == set()
+    assert kept_event_ids([a, forged], [forged], {a.file_hash: a, forged.file_hash: forged}, {}) == set()
 
 
 def test_ordered_chain_skips_networkx_projection():
@@ -104,3 +104,35 @@ def test_ordered_chain_skips_networkx_projection():
     assert not topology.earlier_reaching(1999)
     assert "graph" not in topology.__dict__
     assert verify.check_chain([], group) == []
+
+
+@pytest.mark.parametrize("note", ["", hash_of(102), verify.merge_note([hash_of(101), hash_of(102)])])
+def test_merge_cannot_claim_its_own_descendant(note):
+    base = record(0, write=100, action="propose")
+    before = record(1, 0, write=101, action="amend")
+    merge = record(2, 1, write=103, action="merge", note=note)
+    lost = record(3, 2, write=102, action="approve")
+    kept = record(4, 2, write=104, action="amend")
+    group = [base, before, merge, lost, kept]
+    assert [i.code for i in verify.check_merges(group)] == ["merge_unjustified"]
+    assert lost in verify.dropped_changes(group, DECISION, hash_of(104))
+
+
+def test_two_merges_cannot_bootstrap_each_others_ancestry():
+    group = [record(0, write=100, action="propose"),
+             record(1, 0, write=101, action="amend"),
+             record(2, 0, write=102, action="amend"),
+             record(3, 1, write=103, action="merge", note=verify.merge_note([hash_of(101), hash_of(105)])),
+             record(4, 2, write=104, action="merge", note=verify.merge_note([hash_of(102), hash_of(106)])),
+             record(5, 4, write=105, action="approve"),
+             record(6, 3, write=106, action="amend")]
+    assert len(verify.check_merges(group)) == 2
+
+
+def test_merge_cannot_credit_an_ambiguous_input_hash():
+    group = [record(0, write=100, action="propose"),
+             record(1, 0, write=101, action="amend"),
+             record(2, 0, write=102, action="approve"),
+             record(3, 0, write=102, action="amend"),
+             record(4, 1, write=103, action="merge", note=verify.merge_note([hash_of(101), hash_of(102)]))]
+    assert [i.code for i in verify.check_merges(group)] == ["merge_unjustified"]

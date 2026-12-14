@@ -85,7 +85,7 @@ class HashLineage:
         return any(item.file_hash == goal for item in self.from_record(start))
 
 
-def kept_event_ids(group, kept, by_hash, by_file, merge_action):
+def kept_event_ids(group, kept, by_hash, merge_parents):
     """Ancestry of retained versions, including the verifier's resolved merge parents.
 
     Duplicate event identities are invalid journal input. Do not use ambiguous
@@ -93,7 +93,7 @@ def kept_event_ids(group, kept, by_hash, by_file, merge_action):
     independently flags duplicate records.
     """
     identifiers = [item.event.event_id for item in group]
-    if len(set(identifiers)) != len(identifiers):
+    if len(set(identifiers)) != len(identifiers) or len(by_hash) != len(group):
         return set()
     import networkx as nx
 
@@ -104,9 +104,7 @@ def kept_event_ids(group, kept, by_hash, by_file, merge_action):
         parent = by_hash.get(item.event.prev_hash or "")
         if parent is not None:
             graph.add_edge(source, parent.event.event_id)
-        if item.event.action == merge_action:
-            for hash_ in item.event.note.removeprefix("merged by the git merge driver: ").split(" + "):
-                graph.add_edges_from((source, target.event.event_id) for target in by_file.get(hash_, []))
+        graph.add_edges_from((source, target) for target in merge_parents.get(source, ()))
     root = object()
     graph.add_edges_from((root, item.event.event_id) for item in kept)
     return nx.descendants(graph, root)
