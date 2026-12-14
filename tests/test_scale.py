@@ -267,7 +267,7 @@ def timed(command: list[str], cwd: Path, stdin: str | None = None) -> float:
     done = subprocess.run([sys.executable, "-m", "decigraph", *command], cwd=cwd, env=env, input=stdin,
                           capture_output=True, text=True)
     elapsed = time.perf_counter() - start
-    assert done.returncode in (0, 1), done.stderr
+    assert done.returncode == 0 and done.stdout.strip() and not done.stderr.strip(), done.stderr + done.stdout
     return elapsed
 
 

@@ -195,3 +195,37 @@ Local actual-checkout evidence: the three linear/merge digest-rebinding regressi
 The verifier now resolves merge notes to explicit event identities before passing them to the journal graph. It requires a canonical multi-input claim, distinct output, resolvable predecessor write, causally independent inputs with a common ancestor, and acyclic, unambiguous provenance. An input cannot descend from the claimed merge or depend on an unresolved merge. Equivalent repair siblings may represent one output only when their resolved inputs agree. Malformed notes never add traversal edges, and invalid merge outputs are not treated as retained versions. This verifies structural ancestry only: the next C-02 stage must independently validate allowed output transformations and actual retained contributions, including unrepaired local driver notes.
 
 Four negative topology assertions failed before the change (descendant claims, raw-note ancestry, mutually dependent claims, ambiguous inputs), then passed. The original report's real Git descendant-parent and one-parent-substitution fixtures now fail verification in fresh clones and PR review while retaining the dropped-approval diagnostic (2 passed). The journal topology, real multi-branch repair and approval-provenance selection passed 47 tests with one existing octopus-strategy skip. A broader combined repair run was interrupted; do not count it as completed. Rejecting a merge that records one parent unchanged covers the exact reported C-02 reproduction, not arbitrary modified output. Full content/retention verification and independent re-review remain merge blockers.
+
+
+### Phase 1.1 implementation checkpoint — all audit findings addressed in code, independent closure pending
+
+The following table traces the original independent review findings to remediation commits. This supersedes the earlier partial status, not the independent verdict. All listed changes need independent adversarial re-review; no finding is claimed independently closed.
+
+| Finding | Remediation | Commit |
+| --- | --- | --- |
+| C-01 P0 | Actor/time/text vote binding, exact historical blob recovery, fail-closed missing evidence | 20bf9a92 |
+| A1 P0 | Causal and unambiguous merge parent resolution | f454f38f |
+| C-02 P0 | Verify output by replaying the permitted merge driver on verified ancestor and parent snapshots; reject local forged driver notes | 936d8edb |
+| B1 P1 | Include conditionally accepted replacement's direct conflict endpoints without propagating conflicts | 523d859f |
+| F-01 P1 | Capture records, journal and validation under cooperating-writer lock | 523d859f |
+| D1 P1 | Resolve nearest writes in one reverse multi-source traversal, preserving malformed duplicate-hash fallback | 523d859f |
+| E1 P1 | Both revisions' timed reads require healthy, fixture-specific outputs; candidate direct harness also rejects crashes | f7ed8b71 and final gate commit |
+| B2 P2 | Revalidate existing retired prerequisites on acceptance, and hypothetical retired dependencies | 523d859f |
+| C-03 P2 | Clean up issued ticket even when lock opening fails | 523d859f |
+| D2 P2 | Compact cycle targets and on-demand witness expansion using shared reverse BFS tree | 885e221c |
+| E2 P2 | Strict per-iteration metric sets, counts, finite values, positive RSS, command health | f7ed8b71 |
+| E3 P2 | Editor integration exercises impact selection, clear and recovery; unit race tests | 1a2800fd |
+| F-02 P2 | Export warning when decision does not match journal | 523d859f |
+| F-03 P2 | Request generation guards, plain fallback and explicit stale state | 1a2800fd |
+| F-04 P2 | Describe unchanged conflict endpoint as revalidation, not changed relationship | 523d859f |
+| A2 P3 | Remove dead cycle helper; test production SCC witness | 885e221c |
+
+Merge output evidence uses the deterministic existing merge transformation rather than merely trusting a reported result hash. It checks status/revision, independently recovers the exact input and common ancestor records from reachable history or captured snapshots, and compares the resulting canonical record. New PR merges use the trusted base quorum; historical merges use historical policy where available. Missing records and ambiguous common bases fail closed. Unrepaired local notes must also pass replay before repair can write merge evidence or dropped-change analysis can credit the union. Replay considers permutations up to five parents; larger ambiguous unions are accepted only if canonical-order replay matches, otherwise repair must proceed in smaller evidenced stages. This bounded choice intentionally favors refusal over inventing a proof. Independent review should challenge correction carry-forward, forked votes, nested merges, historical policy lookup, local-note and repair concurrency, duplicate hashes and provenance/retention boundaries.
+
+Local evidence from actual checkout: 87 targeted impact/export/journal/lock tests passed; 21 merge-repair and provenance tests passed with the preexisting octopus strategy skip; 75 graph/impact/CLI and dropped-change/status tests passed; 10 benchmark negative-control tests passed, including the direct crashed-CLI reproduction. Counts overlap and are not added to CI totals. The command-health comparison also exercised all eight read commands on a 100-decision fixture in each revision, with valid output; the injected crashing command was rejected. The 2,000-node multi-cycle regression asserts compact JSON below 1 MB while retaining every blocker and expandable witness. Three editor request tests passed on Node 22 with isolated TypeScript checking; full hosted editor integration has not yet completed on this final revision.
+
+Same-host fork_tips comparison (reviewed 2ac075e6 versus remediated candidate, median of three CPU-time samples each, identical single inherited output, warm imports): 400 events 0.082759s -> 0.000765s; 800 events 0.493954s -> 0.001732s; 1,600 events 3.063703s -> 0.003152s. Targeted measurement, not a substitute for full workflow timing.
+
+Earlier locked regression on b5ab82cc passed 2,411 tests (9 skipped, 6 deselected, 6 xfailed); all eight PR Windows shards passed. Its original paired scale run failed one baseline read threshold (why 1.02306s versus 1.0s); candidate passed all three repetitions, but that run predated the strengthened health gate. Subsequent merge-output commit passed all three Linux PR matrix jobs and existing browser/editor jobs; later commits superseded those results. No latency budget has been relaxed. The new supplemental-scale job runs the four original status/bulk-accept/bulk-review/import cases on baseline and candidate in the same locked runtime, retaining logs, JUnit and maximum RSS. They must be evaluated on the final head, in addition to the three original paired 5,000-decision repetitions and locked regression.
+
+Remaining acceptance gates: complete exact-head native CI, resolver, strengthened paired and supplemental scale, decision review, and independent re-review of the entire remediation range. The true octopus-strategy test remains an environment/driver skip; existing sequential multi-branch repair tests exercise multiple parents but are not evidence of that strategy. Local checkout uses Python 3.13.5, NetworkX 3.6.1; locked CI is authoritative for the locked runtime and full MCP/editor tests. Keep PR #1 in draft, no merge, no Phase 2.

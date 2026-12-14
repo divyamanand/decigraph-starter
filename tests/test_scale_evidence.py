@@ -43,3 +43,12 @@ def test_complete_evidence_and_reject_empty_duplicate_metrics(tmp_path):
                    [{'operation': 'measure', 'seconds': dict.fromkeys(summary.EXPECTED['measure'], float('nan'))}, rows[1]]):
         write(prefix, broken)
         assert summary.summarize(tmp_path)['candidate']['missing']
+
+
+def test_direct_scale_runner_rejects_crashed_cli(tmp_path, monkeypatch):
+    # Direct invocation (without the comparison plugin) must fail closed too.
+    import test_scale
+    (tmp_path / 'decigraph.py').write_text('raise RuntimeError("crash before doing work")', encoding='utf-8')
+    monkeypatch.setattr(test_scale, 'SRC', str(tmp_path))
+    with pytest.raises(AssertionError, match='crash before doing work'):
+        test_scale.measure(tmp_path, dict.fromkeys(summary.EXPECTED['measure'], 100), cold_budget=100)

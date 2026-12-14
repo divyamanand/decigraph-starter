@@ -145,3 +145,61 @@ jobs:
             candidate-scale-*
             scale-summary.json
           if-no-files-found: warn
+
+  supplemental-scale:
+    needs: resolver
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: candidate
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: c8220208af057fa4218d3c2dce4acf9be910216e
+          path: baseline
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/download-artifact@v4
+        with:
+          name: phase1-resolver
+          path: candidate/.resolved
+      - name: Install identical runtime for both revisions
+        working-directory: candidate
+        run: |
+          set -euo pipefail
+          cp .resolved/uv.lock uv.lock
+          python -m pip install uv==0.10.0
+          uv sync --locked --extra dev
+          .venv/bin/python -c 'import sys, networkx; print(sys.version, networkx.__version__)'
+      - name: Compare original supplemental scale cases on the same runner
+        shell: bash
+        run: |
+          set -uo pipefail
+          root="$PWD"
+          status=0
+          for checkout in baseline candidate; do
+            prefix="$root/$checkout-supplemental"
+            (
+              cd "$root/$checkout"
+              /usr/bin/time -f '%M' -o "$prefix.rss-kib" \
+                "$root/candidate/.venv/bin/python" -m pytest -m scale -s -q \
+                tests/test_status_scale.py tests/test_ac6_bulk_scale.py tests/test_z6_bulk_import.py \
+                --junitxml="$prefix.xml"
+            ) 2>&1 | tee "$prefix.log" || status=1
+          done
+          exit "$status"
+      - name: Upload supplemental scale evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: phase1-supplemental-scale
+          path: |
+            baseline-supplemental-*
+            baseline-supplemental.*
+            candidate-supplemental-*
+            candidate-supplemental.*
+          if-no-files-found: warn
