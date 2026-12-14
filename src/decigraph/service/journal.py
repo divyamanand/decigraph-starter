@@ -44,6 +44,24 @@ SUPPORTED_SCHEMA_VERSIONS = ("1.0", "1.1")
 HashStr = Annotated[str, Field(pattern=r"^sha256:[0-9a-f]{64}$")]
 
 
+class VoteBinding(StrictModel):
+    """The event actor's own vote, not a list of votes copied from the output record."""
+
+    digest: HashStr
+    at: datetime
+    # Only a wording-only correction may carry an earlier vote forward. The exact
+    # before/after text allows the verifier to re-run the correction classifier.
+    before_text: dict | None = None
+    after_text: dict | None = None
+
+    @field_validator("at")
+    @classmethod
+    def aware(cls, value: datetime) -> datetime:
+        if value.tzinfo is None:
+            raise ValueError("vote timestamp must include a timezone")
+        return value
+
+
 class RecordChange(StrictModel):
     record_id: str
     kind: Literal["decision", "edge"]
@@ -56,6 +74,7 @@ class RecordChange(StrictModel):
     # Schema 1.1: content_hash of the record file as written by this event. None for
     # deletions and for events written before 1.1.
     after_hash: HashStr | None = None
+    vote: VoteBinding | None = None
 
 
 class JournalEvent(StrictModel):
@@ -91,7 +110,12 @@ class JournalEvent(StrictModel):
 
 
 def serialize_event(event: JournalEvent) -> str:
-    return json.dumps(event.model_dump(mode="json"), ensure_ascii=False, indent=2, sort_keys=True) + "\n"
+    data = event.model_dump(mode="json")
+    # Preserve the canonical bytes of existing non-vote events.
+    for change in data["changes"]:
+        if change["vote"] is None:
+            del change["vote"]
+    return json.dumps(data, ensure_ascii=False, indent=2, sort_keys=True) + "\n"
 
 
 class JournalRepository:

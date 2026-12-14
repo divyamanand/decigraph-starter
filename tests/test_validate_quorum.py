@@ -122,9 +122,9 @@ def test_approvals_in_file_but_not_journalled_is_below_quorum(svc, capsys):
     config(repo, "required_approvals: 2\nallow_agent_accept: false\n")
     service = DecisionService(repo)
     decision = propose(service)
-    service.approve(decision.id, actor=ASHA)           # journalled: one approval only
+    genuine = service.approve(decision.id, actor=ASHA).decisions[0].approvals[0]  # exact journalled vote
     path = rewrite(service, decision, status="accepted", decided_by=BEN.label(), decided_at=NOW,
-                   approval={"mode": "human"}, approvals=signoffs(ASHA, BEN))
+                   approval={"mode": "human"}, approvals=[genuine.model_dump(mode="python"), *signoffs(BEN)])
     write_event(repo, decision.id, after_hash=hash_of(path), action="amend", before_status="proposed",
                 after_status="accepted")
     code, data = validate(capsys)

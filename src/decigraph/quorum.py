@@ -29,9 +29,9 @@ under review are never grandfathered. Without Git history the current number app
 Legacy decisions (no journal event at all, or only schema 1.0 events) carry no evidence either way.
 They are exempt and counted as ``unverified``, exactly as ``decigraph verify`` does.
 
-Limit: an approve event can only be tied to the decision's current file through the newest event's
-``after_hash`` (see verify.py, which validate also runs); older events are trusted as far as the
-per-decision hash chain holds.
+Human quorum requires a vote bound to the exact approved text and signoff timestamp. Old events without
+an explicit vote binding require the historical record bytes named by their after_hash. Missing evidence
+never counts as a vote. Journal integrity and actor attribution are checked separately.
 """
 from __future__ import annotations
 
@@ -41,6 +41,7 @@ from pathlib import Path
 from typing import Callable
 
 from decigraph import gitio
+from decigraph.approval_evidence import SnapshotLookup, bound_approvals
 from decigraph.schema import Decision
 from decigraph.service.journal import JournalEvent
 from decigraph.service.policy import DecisionPolicy
@@ -193,7 +194,8 @@ def check_accepted(decisions: dict[str, Decision], events: list[JournalEvent],
                    policy: DecisionPolicy, *, required_at: Callable[[datetime], int] | None = None,
                    strict: frozenset[str] | set[str] = frozenset(),
                    only: set[str] | None = None,
-                   policy_at: Callable[[datetime], DecisionPolicy | None] | None = None) -> QuorumResult:
+                   policy_at: Callable[[datetime], DecisionPolicy | None] | None = None,
+                   approval_lookup: SnapshotLookup | None = None) -> QuorumResult:
     """``only`` limits the check to those decision ids (review: the decisions this change touches).
     ``strict`` ids are never grandfathered (decisions this change accepts).
     ``policy_at`` (H60) gives the committed policy in force at a moment: an approval that counted under the rules in
@@ -269,7 +271,11 @@ def check_accepted(decisions: dict[str, Decision], events: list[JournalEvent],
         approval = decision.approval
         if approval.mode == "human":
             recorded = {signoff.by.lower() for signoff in decision.approvals}
-            counted = {label for label in recorded & journalled_humans if _may_count(label, actors, decision, policy)}
+            bound = bound_approvals(decision, history, approval_lookup)
+            if recorded - bound:
+                fail("approval_provenance_missing", "has approvals without verified content provenance: "
+                     + ", ".join(sorted(recorded - bound)) + ". Collect fresh approval for this exact text.")
+            counted = {label for label in bound & journalled_humans if _may_count(label, actors, decision, policy)}
             required = policy.required_approvals
             accepted_then = accept_anchor(history, decision_id) if policy_at is not None and decision_id not in strict \
                 else None
@@ -282,7 +288,7 @@ def check_accepted(decisions: dict[str, Decision], events: list[JournalEvent],
             if len(counted) < required and accepted_then is not None:
                 then_policy = policy_at(accepted_then)
                 if then_policy is not None:
-                    earlier = {label for label in recorded & journalled_humans
+                    earlier = {label for label in bound & journalled_humans
                                if _may_count(label, actors, decision, then_policy)}
                     if len(counted | earlier) >= required:
                         counted |= earlier
@@ -291,8 +297,8 @@ def check_accepted(decisions: dict[str, Decision], events: list[JournalEvent],
                 fail("accepted_without_quorum",
                      f"is accepted with {len(counted)} verified human approval{'s' * (len(counted) != 1)} "
                      f"({len(recorded)} recorded in the file, {len(journalled_humans)} in the journal"
-                     + (f", {len(recorded & journalled_humans) - len(counted)} not allowed to approve here"
-                        if len(recorded & journalled_humans) != len(counted) else "")
+                     + (f", {len(bound & journalled_humans) - len(counted)} not allowed to approve here"
+                        if len(bound & journalled_humans) != len(counted) else "")
                      + f"); the project requires {required}.")
         else:
             confirmed = approval.confirmed_by.lower() if approval.confirmed_by else None

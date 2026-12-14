@@ -1153,10 +1153,13 @@ def cmd_validate(args: argparse.Namespace) -> None:
         {identifier: item.title for identifier, item in state.decisions.items()}, state.unreadable, sorted(state.stray),
         service.policy().clock_skew,
         statuses={identifier: getattr(item.status, "value", item.status) for identifier, item in state.decisions.items()})
+    from decigraph import approval_evidence
     quorum = quorum_module.check_accepted(state.decisions, state.events, service.policy(),
                                           required_at=quorum_module.required_history(service.repository_root, DIRECTORY),
                                           policy_at=quorum_module.policy_history(
-                                              service.repository_root, DIRECTORY, defaults_before_first=True))
+                                              service.repository_root, DIRECTORY, defaults_before_first=True),
+                                          approval_lookup=approval_evidence.snapshot_lookup(
+                                              service.repository_root, DIRECTORY, states=(state,)))
     integrity.issues.extend(quorum.issues)
     integrity.issues.extend(verify_module.edge_issues(
         state.edges, state.edge_hashes, state.hashed_events(),

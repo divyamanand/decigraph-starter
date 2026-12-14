@@ -28,7 +28,7 @@ from decigraph.service.errors import (
     GraphRuleViolation, InvalidAction, NotFound, PolicyViolation, RepositoryUnreadable,
 )
 from decigraph.service.lazy_graph import LazyGraph
-from decigraph.service.journal import JournalEvent, JournalRepository, RecordChange, serialize_event
+from decigraph.service.journal import JournalEvent, JournalRepository, RecordChange, VoteBinding, serialize_event
 from decigraph.service.lock import ActionLock
 from decigraph.service.policy import RETIRE_VOTE, DecisionPolicy, union_scope
 from decigraph.service.results import (
@@ -1691,11 +1691,20 @@ class DecisionService:
         changes: list[RecordChange] = []
         for decision in put_decisions:
             previous = old_decisions.get(decision.id)
+            vote = None
+            if actor.kind == "human" and action in {"approve", "accept", "correct", "supersede"}:
+                signoff = next((s for s in decision.approvals if s.by.lower() == actor.label() and s.at == now), None)
+                if signoff is not None and decision.status in {"proposed", "accepted"}:
+                    wording = action == "correct" and previous is not None and previous.status == decision.status == "accepted" \
+                        and note.startswith("wording-only: ")
+                    vote = VoteBinding(digest=decision.text_digest(), at=signoff.at,
+                                       before_text=previous.text_fields() if wording else None,
+                                       after_text=decision.text_fields() if wording else None)
             changes.append(RecordChange(
                 record_id=decision.id, kind="decision", change="updated" if previous else "created",
                 before_revision=previous.revision if previous else None, after_revision=decision.revision,
                 before_status=previous.status if previous else None, after_status=decision.status,
-                after_hash=content_hash(decision_texts[decision.id]),
+                after_hash=content_hash(decision_texts[decision.id]), vote=vote,
             ))
         for edge in put_edges:
             changes.append(RecordChange(record_id=edge.edge_id, kind="edge",

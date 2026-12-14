@@ -203,7 +203,7 @@ def verify_worktree(root: str | Path, directory: str = ".decisions") -> verify.V
     """Whole-history integrity check of the records on disk (see decigraph.verify)."""
     state = worktree_state(root, directory)
     titles = {identifier: decision.title for identifier, decision in state.decisions.items()}
-    from decigraph import merge_driver, quorum
+    from decigraph import approval_evidence, merge_driver, quorum
     from decigraph.service.policy import DecisionPolicy
     config_problem = None
     try:
@@ -224,7 +224,8 @@ def verify_worktree(root: str | Path, directory: str = ".decisions") -> verify.V
     # H23: the quorum cross-check (approvals vs journal, approvers, no self-approval, agent-accept ban).
     result.issues.extend(quorum.check_accepted(
         state.decisions, state.events, policy, required_at=quorum.required_history(root, directory),
-        policy_at=quorum.policy_history(root, directory, defaults_before_first=True)).issues)
+        policy_at=quorum.policy_history(root, directory, defaults_before_first=True),
+        approval_lookup=approval_evidence.snapshot_lookup(root, directory, states=(state,))).issues)
     result.issues.extend(verify.edge_issues(state.edges, state.edge_hashes, state.hashed_events(), titles))
     result.issues.extend(replay_issues(root, directory, state, policy))
     if config_problem:
@@ -674,13 +675,13 @@ def _tip_policy_findings(root: Path, base: str, base_commit: str, shallow: bool,
 
 
 def _quorum_findings(root: Path, base_commit: str, directory: str, policy: DecisionPolicy, before: State,
-                     after: State, new_events: list[JournalEvent]) -> list[Finding]:
+                     after: State, new_events: list[JournalEvent], head: str | None = None) -> list[Finding]:
     """H23: every touched accepted decision is cross-checked against its own journal and the base policy.
 
     A decision file written already accepted (forged approvals, a hand-edited propose event) has hashes that
     match and no approve event, so the hash checks pass; only this comparison catches it.
     """
-    from decigraph import quorum
+    from decigraph import approval_evidence, quorum
     touched = {identifier for identifier, digest in after.decision_hashes.items()
                if before.decision_hashes.get(identifier) != digest}
     touched |= {decision_id for event in new_events for decision_id in event.decision_ids}
@@ -693,7 +694,8 @@ def _quorum_findings(root: Path, base_commit: str, directory: str, policy: Decis
                                    required_at=quorum.required_history(root, directory, base_commit),
                                    policy_at=quorum.policy_history(root, directory, base_commit,
                                                                    defaults_before_first=True),
-                                   strict=newly, only=touched)
+                                   strict=newly, only=touched, approval_lookup=approval_evidence.snapshot_lookup(
+                                       root, directory, head or "HEAD", states=(before, after)))
     return [Finding(issue.code, issue.level, issue.message, issue.decision_ids) for issue in result.issues]
 
 
@@ -2001,7 +2003,7 @@ def review(root: str | Path, base: str, head: str | None = None, *, directory: s
     report.findings.extend(_merge_choice_findings(after, new_events, report.titles))
     report.findings.extend(_retired_quorum_findings(policy, before, after, new_events))
     report.findings.extend(_policy_violations(policy, new_events, after, before))
-    report.findings.extend(_quorum_findings(root, base_commit, directory, policy, before, after, new_events))
+    report.findings.extend(_quorum_findings(root, base_commit, directory, policy, before, after, new_events, head))
     report.findings.extend(_path_violations(policy, new_events, after, before))
     report.findings.extend(_tip_policy_findings(root, base, base_commit, shallow, directory, policy, new_events,
                                                 after, before, report.findings))
