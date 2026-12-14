@@ -150,3 +150,43 @@ def test_builder_keeps_multiple_relationships_and_isolated_nodes(tmp_path, make_
     rows = {d.id: {"title": d.title, "status": d.status, "revision": d.revision} for d in (isolated, b, a)}
     second = builder.build(write=False, rows=rows, edges=[related, dependency])
     assert first.adjacency == second.adjacency
+
+
+def test_export_indexes_match_networkx_without_importing_it_for_serialization(tmp_path, monkeypatch):
+    import builtins
+    from decigraph.graph.engine import record_projections
+
+    ids = [f"dec_{i:032x}" for i in range(6)]
+    edges = [Edge.create(ids[i], relation, ids[i + 1])
+             for relation in RelationType for i in range(4)]
+    rows = {node: {"title": "Test", "status": "proposed", "revision": 1}
+            for node in ids if node != ids[4]}  # dangling endpoint and isolated node
+    graphs = record_projections(rows, edges)
+    expected_out = {node: [] for node in ids}
+    expected_in = {node: [] for node in ids}
+    for graph in graphs.values():
+        for node in graph:
+            forward = graph.out_edges if graph.is_directed() else graph.edges
+            backward = graph.in_edges if graph.is_directed() else graph.edges
+            expected_out[node].extend(e.edge_id for _, _, e in forward(node, data="record"))
+            expected_in[node].extend(e.edge_id for _, _, e in backward(node, data="record"))
+
+    real_import = builtins.__import__
+
+    def guard(name, *args, **kwargs):
+        if name.split(".")[0] == "networkx":
+            raise AssertionError("index serialization must not materialize a graph")
+        return real_import(name, *args, **kwargs)
+
+    builder = GraphBuilder(tmp_path, *setup_graph(tmp_path))
+    with monkeypatch.context() as patch:
+        patch.setattr(builtins, "__import__", guard)
+        result = builder.build(rows=rows, edges=[*reversed(edges), edges[0]])
+    assert result.adjacency.outgoing == {k: sorted(v) for k, v in expected_out.items()}
+    assert result.adjacency.incoming == {k: sorted(v) for k, v in expected_in.items()}
+    assert result.adjacency.by_relation == {
+        relation.value: sorted(e.edge_id for e in edges if e.relation == relation)
+        for relation in RelationType
+    }
+    assert set(result.nodes) == set(rows)
+    assert set(result.edges) == {e.edge_id for e in edges}

@@ -5,7 +5,6 @@ import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
 from decigraph.graph.models import Edge, GraphAdjacency, GraphIndex
-from decigraph.graph.engine import record_projections
 from decigraph.repositories.base import DecisionRepository
 from decigraph.graph.repository import EdgeRepository
 
@@ -34,17 +33,27 @@ class GraphBuilder:
     def _assemble(self, rows: dict[str, dict], edges: list[Edge], write: bool) -> GraphIndex:
         node_map = {identifier: {"path": f"{self.directory_name}/decisions/{identifier}.md", **facts}
                     for identifier, facts in sorted(rows.items())}
-        edge_map = {e.edge_id: e.model_dump(mode="json") | {"directionality": e.directionality, "reverse_query": e.reverse_query} for e in edges}
+        # This export only groups canonical IDs. Building a projection here
+        # would import NetworkX on every write just to enumerate the same edges.
+        edge_map = {}
         outgoing: dict[str, list[str]] = {identifier: [] for identifier in node_map}
         incoming: dict[str, list[str]] = {identifier: [] for identifier in node_map}
         by_relation: dict[str, list[str]] = {}
-        for relation, graph in record_projections((), edges).items():
-            by_relation[relation.value] = [edge.edge_id for _, _, edge in graph.edges(data="record")]
-            for identifier in graph:
-                out_edges = graph.out_edges(identifier, data="record") if graph.is_directed() else graph.edges(identifier, data="record")
-                in_edges = graph.in_edges(identifier, data="record") if graph.is_directed() else graph.edges(identifier, data="record")
-                outgoing.setdefault(identifier, []).extend(edge.edge_id for _, _, edge in out_edges)
-                incoming.setdefault(identifier, []).extend(edge.edge_id for _, _, edge in in_edges)
+        for edge in edges:
+            edge_map[edge.edge_id] = edge.model_dump(mode="json") | {
+                "directionality": edge.directionality, "reverse_query": edge.reverse_query}
+        for edge_id, data in edge_map.items():
+            source, target = data["source_id"], data["target_id"]
+            by_relation.setdefault(data["relation"], []).append(edge_id)
+            # Include both buckets even for a dangling endpoint, as in the
+            # projection. Only the node map represents existing decisions.
+            outgoing.setdefault(source, []).append(edge_id)
+            incoming.setdefault(target, []).append(edge_id)
+            reverse_out = outgoing.setdefault(target, [])
+            reverse_in = incoming.setdefault(source, [])
+            if data["directionality"] == "undirected":
+                reverse_out.append(edge_id)
+                reverse_in.append(edge_id)
         sort_lists = lambda mapping: {key: sorted(value) for key, value in sorted(mapping.items())}
         index = GraphIndex(
             nodes=node_map,
