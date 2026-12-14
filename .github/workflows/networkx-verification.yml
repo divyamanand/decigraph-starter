@@ -127,13 +127,14 @@ jobs:
               prefix="$root/$checkout-scale-$iteration"
               (
                 cd "$root/$checkout"
-                /usr/bin/time -f '%M' -o "$prefix.rss-kib" \
-                  "$root/candidate/.venv/bin/python" -m pytest -p scale_evidence -m scale -s -q tests/test_scale.py \
+                "$root/candidate/.venv/bin/python" "$root/candidate/scripts/benchmark_host.py" "$prefix" \
+                  -p scale_evidence -m scale -s -q tests/test_scale.py \
                   --junitxml="$prefix.xml"
               ) 2>&1 | tee "$prefix.log" || status=1
             done
           done
           python "$root/candidate/scripts/summarize_scale.py" "$root" | tee "$root/scale-summary.json" || status=1
+          python candidate/scripts/benchmark_host.py --report scale | tee scale-qualification.json || status=1
           exit "$status"
       - name: Upload scale evidence
         if: always()
@@ -141,6 +142,7 @@ jobs:
         with:
           name: phase1-scale
           path: |
+            scale-qualification.json
             baseline-scale-*
             candidate-scale-*
             scale-summary.json
@@ -203,12 +205,13 @@ jobs:
             prefix="$root/$checkout-supplemental"
             (
               cd "$root/$checkout"
-              /usr/bin/time -f '%M' -o "$prefix.rss-kib" \
-                "$root/candidate/.venv/bin/python" -m pytest -m scale -s -q \
+              "$root/candidate/.venv/bin/python" "$root/candidate/scripts/benchmark_host.py" "$prefix" \
+                -m scale -s -q \
                 tests/test_status_scale.py tests/test_ac6_bulk_scale.py tests/test_z6_bulk_import.py \
                 --junitxml="$prefix.xml"
             ) 2>&1 | tee "$prefix.log" || status=1
           done
+          python candidate/scripts/benchmark_host.py --report supplemental | tee supplemental-qualification.json || status=1
           exit "$status"
       - name: Upload supplemental scale evidence
         if: always()
@@ -216,6 +219,7 @@ jobs:
         with:
           name: phase1-supplemental-scale
           path: |
+            supplemental-qualification.json
             baseline-supplemental-*
             baseline-supplemental.*
             candidate-supplemental-*
