@@ -175,6 +175,24 @@ jobs:
           python -m pip install uv==0.10.0
           uv sync --locked --extra dev
           .venv/bin/python -c 'import sys, networkx; print(sys.version, networkx.__version__)'
+      - name: Configure isolated Git identity for scale fixtures
+        shell: bash
+        run: |
+          set -euo pipefail
+          export GIT_CONFIG_GLOBAL="$RUNNER_TEMP/phase1-scale.gitconfig"
+          git config --global user.name "Asha Rao"
+          git config --global user.email "asha@example.com"
+          git config --global commit.gpgsign false
+          echo "GIT_CONFIG_GLOBAL=$GIT_CONFIG_GLOBAL" >> "$GITHUB_ENV"
+          # The AC6 scale fixtures create independent repos and rely on a
+          # default test identity, unlike the ordinary git_repo fixture.
+          probe="$(mktemp -d "$RUNNER_TEMP/phase1-git-probe.XXXXXX")"
+          trap 'rm -rf "$probe"' EXIT
+          git -C "$probe" init -q -b main
+          git -C "$probe" var GIT_AUTHOR_IDENT
+          git -C "$probe" var GIT_COMMITTER_IDENT
+          git -C "$probe" commit --allow-empty -m "Scale fixture identity preflight"
+          git -C "$probe" log -1 --format='%an <%ae> / %cn <%ce>'
       - name: Compare original supplemental scale cases on the same runner
         shell: bash
         run: |
