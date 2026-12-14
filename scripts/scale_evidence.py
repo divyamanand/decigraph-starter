@@ -53,7 +53,8 @@ def checked_timed(src):
         check_read(command, completed, count)
         print('SCALE_COMMAND ' + json.dumps({'command': command, 'exit': completed.returncode,
               'stdout_sha256': hashlib.sha256(completed.stdout.encode()).hexdigest(),
-              'stdout_chars': len(completed.stdout), 'stderr_chars': len(completed.stderr)}))
+              'stdout_chars': len(completed.stdout), 'stderr_chars': len(completed.stderr),
+              'elapsed_seconds': elapsed}))
         return elapsed
     return timed
 

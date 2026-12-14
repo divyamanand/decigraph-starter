@@ -43,10 +43,23 @@ def summarize(root: Path) -> dict:
                     samples.setdefault(f'{operation}.{name}', []).append(value)
             try:
                 names = [row['command'][0] for row in commands]
+                # Keep both samples even if the original test raised before
+                # returning its measurements. Never fill in a missing operation.
+                for row in commands:
+                    elapsed = row['elapsed_seconds']
+                    if type(elapsed) not in (float, int) or not math.isfinite(elapsed) or elapsed < 0:
+                        raise ValueError('invalid command timing')
                 if (sorted(names) != sorted(list(EXPECTED['measure']) * 2)
                         or any(row['exit'] != 0 or row['stdout_chars'] <= 0 or row['stderr_chars'] != 0
                                or len(row['stdout_sha256']) != 64 for row in commands)):
                     raise ValueError('expected two successful, nonempty results per read command')
+                for index, row in enumerate(commands):
+                    name = names[index]
+                    phase = 'warm' if name in names[:index] else 'cold'
+                    elapsed = row['elapsed_seconds']
+                    samples.setdefault(f'{phase}.{name}', []).append(elapsed)
+                    if phase == 'warm' and 'measure' in records and records['measure'][name] != elapsed:
+                        raise ValueError(f'inconsistent timing for {name}')
             except (TypeError, ValueError, KeyError, IndexError) as exc:
                 missing.append(f'iteration {iteration}: incomplete command health ({exc})')
             rss = prefix.with_suffix('.rss-kib')
