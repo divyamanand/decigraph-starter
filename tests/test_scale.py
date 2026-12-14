@@ -102,7 +102,7 @@ def test_hand_edits_are_never_hidden_by_the_cache(scaled, monkeypatch, tmp_path)
         code, text = run_cli(root, "verify", "--json")
         data = json.loads(text)
         assert code == 1 and not data["ok"]
-        assert [i["code"] for i in data["issues"]] == ["hash_mismatch"]
+        assert [i["code"] for i in data["issues"]] == ["hash_mismatch", "approval_provenance_missing", "accepted_without_quorum"]
         assert "FORGED" in (DecisionService(root).get(victim).summary)
 
 
