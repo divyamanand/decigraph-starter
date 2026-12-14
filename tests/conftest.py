@@ -56,6 +56,7 @@ def service(tmp_path):
 # --- Git-backed fixtures ---------------------------------------------------------
 import subprocess
 import os
+import shutil
 import shlex
 import sys
 
@@ -130,3 +131,23 @@ def pytest_collection_modifyitems(config, items):
     deselected = [item for offset, item in enumerate(items) if offset % total != index - 1]
     config.hook.pytest_deselected(items=deselected)
     items[:] = selected
+
+
+def gpg_path(path):
+    """MSYS GnuPG needs /c/... paths, not native Windows drive-letter paths."""
+    if os.name == "nt":
+        executable = shutil.which("gpg")
+        if executable:
+            cygpath = Path(executable).with_name("cygpath.exe")
+            if cygpath.is_file():
+                return subprocess.check_output([str(cygpath), "-u", str(path)], text=True, timeout=30).strip()
+    return path.as_posix()
+
+
+def git_bash_path(path):
+    if os.name == "nt":
+        bash = Path(git_bash())
+        cygpath = bash.parent.parent / "usr" / "bin" / "cygpath.exe"
+        if cygpath.is_file():
+            return subprocess.check_output([str(cygpath), "-u", str(path)], text=True, timeout=30).strip()
+    return path.as_posix()

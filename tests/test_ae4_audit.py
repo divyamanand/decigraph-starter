@@ -12,7 +12,7 @@ import pytest
 from decigraph import Decision, DecisionService, Scope, anchor, authorship, review
 from decigraph.cli import main
 from decigraph.service import Actor
-from conftest import git
+from conftest import git, gpg_path
 from forge import hash_of, write_event
 from test_authorship_identity import commit, make_project
 
@@ -89,7 +89,7 @@ def signed_world(git_repo, monkeypatch):
     home = Path(tempfile.mkdtemp(prefix="dg-ae4-", dir="/tmp" if Path("/tmp").is_dir() else None))
 
     def run(*args):
-        result = subprocess.run(["gpg", "--homedir", home.as_posix(), "--batch", "--yes", "--no-tty",
+        result = subprocess.run(["gpg", "--homedir", gpg_path(home), "--batch", "--yes", "--no-tty",
                                  "--pinentry-mode", "loopback", *args], capture_output=True, text=True,
                                 stdin=subprocess.DEVNULL, timeout=90)
         assert result.returncode == 0, result.stderr
@@ -100,9 +100,9 @@ def signed_world(git_repo, monkeypatch):
     git(git_repo, "config", "user.signingkey", fingerprint)
     git(git_repo, "config", "gpg.program", Path(shutil.which("gpg")).as_posix())
     git(git_repo, "config", "gpg.format", "openpgp")
-    monkeypatch.setenv("GNUPGHOME", home.as_posix())
+    monkeypatch.setenv("GNUPGHOME", gpg_path(home))
     yield git_repo, fingerprint
-    subprocess.run(["gpgconf", "--homedir", home.as_posix(), "--kill", "all"], capture_output=True, timeout=30)
+    subprocess.run(["gpgconf", "--homedir", gpg_path(home), "--kill", "all"], capture_output=True, timeout=30)
     shutil.rmtree(home, ignore_errors=True)
 
 

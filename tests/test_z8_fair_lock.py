@@ -212,3 +212,16 @@ def test_killing_one_writer_loses_no_acknowledged_write_and_never_wedges_the_loc
     with ActionLock(git_repo / ".decisions", timeout=20):    # the killed writer did not leave the lock held
         pass
     assert time.monotonic() - started < 5
+
+
+def test_liveness_probe_does_not_signal_a_live_process():
+    worker = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"])
+    try:
+        assert lock_module._alive(worker.pid)
+        assert worker.poll() is None
+        assert not lock_module._alive(0)
+        assert not lock_module._alive(-1)
+    finally:
+        worker.terminate()
+        worker.wait(timeout=10)
+    assert not lock_module._alive(worker.pid)

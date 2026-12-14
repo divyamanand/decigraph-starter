@@ -50,7 +50,7 @@ jobs:
           gpg --version
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Run Windows shard
-        run: python -m pytest -v --ci-shard=${{ matrix.shard }}/8 --junitxml=windows-${{ matrix.shard }}.xml
+        run: python -m pytest -v --full-trace --ci-shard=${{ matrix.shard }}/8 --junitxml=windows-${{ matrix.shard }}.xml
       - uses: actions/upload-artifact@v4
         if: always()
         with:

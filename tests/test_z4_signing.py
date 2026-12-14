@@ -11,7 +11,7 @@ import yaml
 from decigraph import review
 from decigraph.cli import main
 from decigraph.service import Actor
-from conftest import git, git_bash
+from conftest import git, git_bash, git_bash_path, gpg_path
 from test_authorship_identity import commit, make_project
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -77,7 +77,7 @@ def test_doctor_explains_an_unsigned_head(git_repo, capsys):
 # ------------------------------------------------------------------ real GnuPG on a stock runner
 
 def _gpg(home, *args):
-    result = subprocess.run(["gpg", "--homedir", home.as_posix(), "--batch", "--yes", "--no-tty",
+    result = subprocess.run(["gpg", "--homedir", gpg_path(home), "--batch", "--yes", "--no-tty",
                              "--pinentry-mode", "loopback", *args], capture_output=True, text=True,
                             stdin=subprocess.DEVNULL, timeout=90)
     assert result.returncode == 0, result.stderr
@@ -85,7 +85,7 @@ def _gpg(home, *args):
 
 
 def _kill_agent(home):
-    subprocess.run(["gpgconf", "--homedir", home.as_posix(), "--kill", "all"], capture_output=True, timeout=30)
+    subprocess.run(["gpgconf", "--homedir", gpg_path(home), "--kill", "all"], capture_output=True, timeout=30)
     shutil.rmtree(home, ignore_errors=True)
 
 
@@ -105,13 +105,13 @@ def gpg_world(git_repo, monkeypatch):
     git(git_repo, "config", "user.signingkey", fingerprint)
     git(git_repo, "config", "gpg.program", Path(shutil.which("gpg")).as_posix())
     git(git_repo, "config", "gpg.format", "openpgp")       # the machine's global config may say ssh
-    monkeypatch.setenv("GNUPGHOME", author_home.as_posix())
+    monkeypatch.setenv("GNUPGHOME", gpg_path(author_home))
     service, pg = make_project(
         git_repo, f"require_signed_commits: true\nsigning_keys:\n  asha@example.com: [{fingerprint.lower()}]\n")
     service.comment(pg.id, actor=ASHA, text="signed work")
     git(git_repo, "add", "-A")
     git(git_repo, "-c", "commit.gpgsign=true", "commit", "-q", "-S", "-m", "signed")
-    monkeypatch.setenv("GNUPGHOME", runner_home.as_posix())      # from here on: the stock runner
+    monkeypatch.setenv("GNUPGHOME", gpg_path(runner_home))      # from here on: the stock runner
     yield git_repo, fingerprint, runner_home
     _kill_agent(author_home)
     _kill_agent(runner_home)
@@ -122,7 +122,7 @@ def codes(report):
 
 
 def run_script(repo, *args):
-    return subprocess.run([git_bash(), SCRIPT.as_posix(), *args], cwd=repo, capture_output=True, text=True, timeout=90)
+    return subprocess.run([git_bash(), git_bash_path(SCRIPT), *args], cwd=repo, capture_output=True, text=True, timeout=90)
 
 
 @needs_gpg

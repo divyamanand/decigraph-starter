@@ -29,6 +29,18 @@ except ImportError:  # Windows
     fcntl = None
     import msvcrt
 
+if os.name == "nt":
+    import ctypes
+    from ctypes import wintypes
+
+    _kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    _kernel32.OpenProcess.argtypes = (wintypes.DWORD, wintypes.BOOL, wintypes.DWORD)
+    _kernel32.OpenProcess.restype = wintypes.HANDLE
+    _kernel32.WaitForSingleObject.argtypes = (wintypes.HANDLE, wintypes.DWORD)
+    _kernel32.WaitForSingleObject.restype = wintypes.DWORD
+    _kernel32.CloseHandle.argtypes = (wintypes.HANDLE,)
+    _kernel32.CloseHandle.restype = wintypes.BOOL
+
 LOCK_FILENAME = ".lock"
 QUEUE_DIRNAME = "graph/index/queue"      # inside .decisions/; graph/index/ is already git-ignored
 DEFAULT_TIMEOUT = 60.0
@@ -71,6 +83,19 @@ def resolve_timeout(base_dir: str | Path, env: Mapping[str, str] | None = None) 
 
 
 def _alive(pid: int) -> bool:
+    if pid <= 0 or pid > (0xFFFFFFFF if os.name == "nt" else 0x7FFFFFFF):
+        return False
+    if os.name == "nt":
+        # os.kill(pid, 0) sends CTRL_C_EVENT on Windows; it is NOT a liveness probe.
+        # A process handle is signalled on termination. Access-denied and other
+        # uncertain results keep the ticket until the normal stale-ticket limit.
+        handle = _kernel32.OpenProcess(0x00100000, False, pid)  # SYNCHRONIZE
+        if not handle:
+            return ctypes.get_last_error() != 87  # ERROR_INVALID_PARAMETER: nonexistent PID
+        try:
+            return _kernel32.WaitForSingleObject(handle, 0) != 0  # WAIT_OBJECT_0: exited
+        finally:
+            _kernel32.CloseHandle(handle)
     try:
         os.kill(pid, 0)
     except ProcessLookupError:
