@@ -67,9 +67,9 @@ class JournalIndex:
             fd, temp = tempfile.mkstemp(prefix=".journal.", suffix=".tmp", dir=self.file.parent)
             try:
                 with os.fdopen(fd, "w", encoding="utf-8") as handle:
-                    json.dump({"format": _FORMAT, "fingerprint": index_cache._fingerprint(), "dir": str(self.journal_dir),
-                               "files": self.files, "heads": self.heads, "recorded": self.recorded},
-                              handle, separators=(",", ":"))
+                    payload = {"format": _FORMAT, "fingerprint": index_cache._fingerprint(), "dir": str(self.journal_dir),
+                               "files": self.files, "heads": self.heads, "recorded": self.recorded}
+                    handle.write(json.dumps(payload, separators=(",", ":")))
                 os.replace(temp, self.file)
             except BaseException:
                 try:
