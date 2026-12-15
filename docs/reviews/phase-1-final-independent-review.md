@@ -24,3 +24,7 @@ The first local full run overlapped active edits and reported 11 failures with 2
 ## Remaining limitations
 
 Native Git octopus merge remains unverified where Git does not invoke the custom driver. Historical merge records that previously lost a substring contribution can now fail closed during replay and need investigation. The graph is advisory for impact and does not prove semantic contradictions. Older approvals without recoverable historical evidence fail closed. Final platform, viewer, editor and GitHub integration results for the new commit remain pending. Mergeability must be checked again after pushing.
+
+### Follow-up on implementation commit `29db5df`
+
+The clean local full suite completed with 2,478 passed, nine skipped, six deselected and six expected failures in 489.43 seconds. The focused suite passed 76 tests. In [push CI](https://github.com/divyamanand/decigraph-starter/actions/runs/49542478320), the browser viewer, VS Code, all three Linux Python jobs and all eight Windows shards passed. Native macOS remained in progress. In [Phase 1 verification](https://github.com/divyamanand/decigraph-starter/actions/runs/49542478299), the resolver and locked regression passed and both benchmark lanes remained in progress. [Decision review](https://github.com/divyamanand/decigraph-starter/actions/runs/49542491425) passed. The PR matrix was queued. GitHub reported the branch mergeable. These results cover the implementation commit, not the subsequent report-only commit. Final CI on the report commit remains required.
