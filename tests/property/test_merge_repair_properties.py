@@ -6,7 +6,7 @@ from tempfile import TemporaryDirectory
 import subprocess
 
 from hypothesis import example, given, strategies as st
-from decigraph import Decision, DecisionService, repair, review
+from decigraph import Decision, DecisionService, repair, review, verify
 from decigraph.service import Actor
 from decigraph.service.policy import DecisionPolicy
 from conftest import git, merge_driver_command, repo_snapshot
@@ -22,7 +22,10 @@ def setup(root, config, *, crlf=False):
     git(root, "config", "commit.gpgsign", "false")
     git(root, "config", "core.autocrlf", "true" if crlf else "false")
     git(root, "config", "merge.decigraph.driver", merge_driver_command())
-    svc = DecisionService(root, clock=lambda:T0)
+    # The merge contract requires a committed common ancestor. Use a strictly
+    # increasing clock so random event IDs cannot reorder same-time writes.
+    ticks = count()
+    svc = DecisionService(root, clock=lambda:T0+timedelta(seconds=next(ticks)))
     (svc.base_dir / ".gitattributes").write_text(
         "decisions/dec_*.md merge=decigraph\ngraph/edges/edge_*.json merge=decigraph\n",
         encoding="utf-8")
@@ -75,6 +78,7 @@ def repaired(root):
 
 @given(st.permutations((0,1,2)), st.booleans(), st.booleans())
 @example(order=[0,1,2], incremental=False, crlf=True)
+@example(order=[0,1,2], incremental=False, crlf=False)
 def test_three_branch_implementation_union_and_repair(order, incremental, crlf):
     with TemporaryDirectory() as temp:
         root = Path(temp)
@@ -82,6 +86,13 @@ def test_three_branch_implementation_union_and_repair(order, incremental, crlf):
         d = svc.propose(Decision(title="Storage",summary="Use durable storage"),actor=AUTHOR).decisions[0]
         svc.accept(d.id,actor=PEOPLE[0])
         commit(root,"base")
+        # Every branch must descend from the actual accepted baseline, not an
+        # uncommitted proposal snapshot. Verify that precondition explicitly.
+        base_state = review.worktree_state(root, ".decisions")
+        base_events = verify.group_by_primary(base_state.hashed_events())[d.id]
+        assert [e.event.action for e in base_events] == ["propose", "accept"]
+        assert base_events[1].event.prev_hash == base_events[0].file_hash
+        accepted_event_hash = base_events[1].file_hash
         original = {}
         expected = {f"c{i+1:07x}" for i in range(3)}
         for i in range(3):
@@ -89,6 +100,10 @@ def test_three_branch_implementation_union_and_repair(order, incremental, crlf):
             svc.implement(d.id,actor=AUTHOR,commits=[f"c{i+1:07x}"],status="implemented")
             svc.comment(d.id,actor=AUTHOR,text=f"branch {i}")
             commit(root,f"side {i}")
+            branch_state = review.worktree_state(root, ".decisions")
+            branch_events = verify.group_by_primary(branch_state.hashed_events())[d.id]
+            assert branch_events[2].event.action == "implement"
+            assert branch_events[2].event.prev_hash == accepted_event_hash
             remember_blobs(root, original)
         git(root,"checkout","-q",f"side{order[0]}")
         for pos,i in enumerate(order[1:]):
