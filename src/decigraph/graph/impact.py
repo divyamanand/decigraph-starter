@@ -197,6 +197,11 @@ def analyze_impact(decisions: Iterable[Decision], edges: Iterable[Edge], subject
         # Conditional acceptance changes the replacement's lifecycle as well.
         # Conflict endpoints are review candidates, never dependency roots.
         if replacement_id in plan.status_changes:
+            # As in PR impact, acceptance rechecks existing direct prerequisites.
+            for target in sorted(graph.successors(replacement_id)):
+                status = by_id[target].status
+                if status not in ACTIVE:
+                    issues.append(f"Replacement dependency {target} is {status}; revalidate this requirement.")
             replacement_conflicts = {e.target_id if e.source_id == replacement_id else e.source_id
                                      for e in relations.get("conflicts_with", [])
                                      if replacement_id in (e.source_id, e.target_id)}

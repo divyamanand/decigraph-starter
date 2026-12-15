@@ -132,7 +132,7 @@ def required_history(root: str | Path, directory: str = ".decisions", ref: str =
     try:
         top = gitio.run(root, "rev-parse", "--show-prefix").strip()
         path = f"{top}{directory.strip('/')}/config.yaml"
-        listing = gitio.run(root, "log", "--format=%H %aI", ref, "--", path)
+        listing = gitio.run(root, "log", "--format=%H %aI", ref, "--", f":(top,literal){path}")
         for line in listing.splitlines():
             commit, _, stamp = line.partition(" ")
             try:
@@ -167,7 +167,7 @@ def policy_history(root: str | Path, directory: str = ".decisions", ref: str = "
     try:
         top = gitio.run(root, "rev-parse", "--show-prefix").strip()
         path = f"{top}{directory.strip('/')}/config.yaml"
-        for line in gitio.run(root, "log", "--format=%H %aI", ref, "--", path).splitlines():
+        for line in gitio.run(root, "log", "--format=%H %aI", ref, "--", f":(top,literal){path}").splitlines():
             commit, _, stamp = line.partition(" ")
             try:
                 when = datetime.fromisoformat(stamp)
@@ -277,6 +277,7 @@ def check_accepted(decisions: dict[str, Decision], events: list[JournalEvent],
                      + ", ".join(sorted(recorded - bound)) + ". Collect fresh approval for this exact text.")
             counted = {label for label in bound & journalled_humans if _may_count(label, actors, decision, policy)}
             required = policy.required_approvals
+            grandfathered = False
             accepted_then = accept_anchor(history, decision_id) if policy_at is not None and decision_id not in strict \
                 else None
             if required_at is not None and decision_id not in strict:
@@ -284,7 +285,7 @@ def check_accepted(decisions: dict[str, Decision], events: list[JournalEvent],
                 then = min(required, required_at(accepted_at)) if accepted_at is not None else required
                 if 0 < then < required:
                     required = then
-                    result.grandfathered += 1
+                    grandfathered = True
             if len(counted) < required and accepted_then is not None:
                 then_policy = policy_at(accepted_then)
                 if then_policy is not None:
@@ -292,7 +293,9 @@ def check_accepted(decisions: dict[str, Decision], events: list[JournalEvent],
                                if _may_count(label, actors, decision, then_policy)}
                     if len(counted | earlier) >= required:
                         counted |= earlier
-                        result.grandfathered += 1
+                        grandfathered = True
+            if grandfathered:
+                result.grandfathered += 1
             if len(counted) < required:
                 fail("accepted_without_quorum",
                      f"is accepted with {len(counted)} verified human approval{'s' * (len(counted) != 1)} "

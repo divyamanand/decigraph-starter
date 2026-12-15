@@ -43,9 +43,11 @@ _APPROVAL_FIELDS = {"approvals", "status", "decided_by", "decided_at", "approval
 
 def _join_notes(a: str, b: str) -> str:
     a, b = a.strip(), b.strip()
-    if a == b or not b or b in a:
+    # Deduplicate complete entries only. "not ready" does not include a
+    # separate contribution saying "ready".
+    if not b or f"\n\n{b}\n\n" in f"\n\n{a}\n\n":
         return a
-    if not a or a in b:
+    if not a or f"\n\n{a}\n\n" in f"\n\n{b}\n\n":
         return b
     return "\n\n".join(sorted((a, b)))
 
@@ -231,7 +233,12 @@ def read_note(base_dir: Path, decision_id: str) -> dict | None:
         payload = json.loads((Path(base_dir) / NOTES_DIR / f"{decision_id}.json").read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return None
-    return payload if isinstance(payload, dict) else None
+    if not isinstance(payload, dict) or not note_parent_hashes(payload):
+        return None
+    combined = payload.get("combined", [])
+    if not isinstance(combined, list) or not all(isinstance(kind, str) for kind in combined):
+        return None
+    return payload
 
 
 def note_parent_hashes(note: dict) -> list[str]:

@@ -29,7 +29,7 @@ from typing import Annotated, Literal
 
 from pydantic import Field, field_validator
 
-from decigraph.integrity import file_hash
+from decigraph.integrity import content_hash
 from decigraph.schema import StrictModel
 from decigraph.service.actors import Actor
 from decigraph.service.errors import RepositoryUnreadable
@@ -129,11 +129,18 @@ class JournalRepository:
         stamp = event.timestamp.astimezone(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
         return self.storage_dir / f"{stamp}_{event.event_id.removeprefix('evt_')}.json"
 
+    def _event_paths(self) -> list[Path]:
+        # Path.glob can suppress directory I/O errors, which would start a new chain.
+        try:
+            return sorted(path for path in self.storage_dir.iterdir() if path.name.endswith(".json"))
+        except OSError as error:
+            raise RepositoryUnreadable([self.storage_dir]) from error
+
     def list_all(self) -> list[JournalEvent]:
         """All events, oldest first. Raises RepositoryUnreadable naming every bad file."""
         events: list[JournalEvent] = []
         unreadable: list[Path] = []
-        for path in sorted(self.storage_dir.glob("*.json")):
+        for path in self._event_paths():
             try:
                 events.append(JournalEvent.model_validate(json.loads(path.read_text(encoding="utf-8"))))
             except Exception:
@@ -147,7 +154,8 @@ class JournalRepository:
 
         Files are ordered by name (UTC timestamp, then event id), the same order as
         ``list_all``. Unparseable files are skipped here: writing must not be blocked
-        by a damaged old event, and the verifier reports it separately. Returns None
+        by a damaged old event, and the verifier reports it separately. Persistent
+        I/O errors raise RepositoryUnreadable to prevent a false chain root. Returns None
         when the decision has no event yet.
 
         Fast path: the per-record head index (``decigraph.journal_index``) names the newest event file; that
@@ -192,7 +200,7 @@ class JournalRepository:
             except OSError:
                 pass
         newest: dict[str, str] = {}                        # newest event (by file name) that wrote each decision
-        for path in sorted(self.storage_dir.glob("*.json")):
+        for path in self._event_paths():
             try:
                 changes = json.loads(path.read_text(encoding="utf-8")).get("changes") or []
                 for change in changes:
@@ -204,11 +212,14 @@ class JournalRepository:
 
     def scan_previous_hash(self, decision_id: str) -> str | None:
         """``previous_hash`` by reading every event file, newest first (the reference answer)."""
-        for path in sorted(self.storage_dir.glob("*.json"), reverse=True):
+        for path in reversed(self._event_paths()):
             try:
-                ids = json.loads(path.read_text(encoding="utf-8")).get("decision_ids") or []
+                text = path.read_text(encoding="utf-8")
+                ids = json.loads(text).get("decision_ids")
+            except OSError as error:
+                raise RepositoryUnreadable([path]) from error
             except Exception:
                 continue
-            if ids and ids[0] == decision_id:
-                return file_hash(path)
+            if isinstance(ids, list) and ids and ids[0] == decision_id:
+                return content_hash(text)
         return None

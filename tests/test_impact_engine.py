@@ -163,3 +163,16 @@ def test_many_cycle_blockers_share_one_witness_tree():
     assert report.simulation_cycle_path(ids[0]) == [ids[-1], *ids]
     assert report.simulation_cycle_path(ids[-1]) is None
     assert len(json.dumps(report.to_json())) < 1_000_000
+
+
+def test_conditional_acceptance_rechecks_retired_prerequisite():
+    records = [decision('old'), decision('new', status='proposed'), decision('prior', status='deprecated')]
+    edges = [edge('new', 'prior')]
+    result = analyze_impact(records, edges, 'old', operation='supersede', replacement_id='new')
+    assert result.proposed_status_changes['new'] == 'accepted'
+    assert any('prior' in issue and 'deprecated' in issue for issue in result.simulation_issues)
+    assert not result.simulation_blockers
+    assert 'prior' not in result.revalidation_required
+    blocked = analyze_impact(records, edges + [edge('old', 'new', 'supersedes')], 'old',
+                             operation='supersede', replacement_id='new')
+    assert blocked.simulation_blockers and not any('prior' in issue for issue in blocked.simulation_issues)

@@ -75,15 +75,38 @@ def _wording_transition(event: JournalEvent, change: RecordChange) -> tuple[str,
         return None
     if old.text_fields() != vote.before_text or new.text_fields() != vote.after_text:
         return None
+    if vote.digest != new.text_digest():
+        return None
+    return _checked_transition(event, old, new)
+
+
+def _checked_transition(event: JournalEvent, old: Decision, new: Decision) -> tuple[str, str] | None:
     if any(old.text_fields()[k] != new.text_fields()[k] for k in ("alternatives", "consequences")):
         return None
     binding = correction.parse_binding(event.note)
     assessment = correction.assess(old, new)
     if (binding is None or binding[1:] != (old.text_digest(), new.text_digest())
             or binding[0] != frozenset(c.name for c in assessment.changes)
-            or vote.digest != new.text_digest() or assessment.guarded):
+            or assessment.guarded):
         return None
     return old.text_digest(), new.text_digest()
+
+
+def _legacy_transition(event: JournalEvent, change: RecordChange, new: Decision,
+                       versions: dict[int, set[str]], lookup: SnapshotLookup) -> tuple[str, str] | None:
+    """Replay a pre-binding correction only with a unique, recoverable accepted input."""
+    if (not event.note.startswith("wording-only: ")
+            or not change.before_status == change.after_status == new.status == "accepted"
+            or change.before_revision is None or change.after_revision != new.revision
+            or new.revision != change.before_revision + 1):
+        return None
+    inputs = versions.get(change.before_revision, set())
+    if len(inputs) != 1:
+        return None
+    old = lookup(new.id, next(iter(inputs)))
+    if old is None or old.id != new.id or old.status != "accepted" or old.revision != change.before_revision:
+        return None
+    return _checked_transition(event, old, new)
 
 
 def bound_approvals(decision: Decision, history: list[JournalEvent],
@@ -95,12 +118,25 @@ def bound_approvals(decision: Decision, history: list[JournalEvent],
     person's vote. Retain separate bindings for divergent branch versions.
     """
     proofs: dict[tuple[str, datetime], set[str]] = defaultdict(set)
+
+    def carry(transition: tuple[str, str] | None) -> None:
+        if transition is not None:
+            old, new = transition
+            for digests in proofs.values():
+                if old in digests:
+                    digests.add(new)
+
     current_hash = None
+    accepted_versions: dict[int, set[str]] = defaultdict(set)
     for event in history:
-        if event.schema_version == "1.0" or event.actor.kind != "human" or event.action not in APPROVING:
+        if event.schema_version == "1.0":
             continue
         change = next((c for c in event.changes if c.kind == "decision" and c.record_id == decision.id), None)
         if change is None or change.after_status not in ("proposed", "accepted") or not change.after_hash:
+            continue
+        if change.after_status == "accepted" and change.after_revision is not None:
+            accepted_versions[change.after_revision].add(change.after_hash)
+        if event.actor.kind != "human" or event.action not in APPROVING:
             continue
         label = event.actor.label()
         if change.vote is not None:
@@ -108,12 +144,7 @@ def bound_approvals(decision: Decision, history: list[JournalEvent],
             # A bulk event can be slightly later than its common signoff time.
             if vote.at > event.timestamp:
                 continue
-            transition = _wording_transition(event, change)
-            if transition is not None:
-                old, new = transition
-                for digests in proofs.values():
-                    if old in digests:
-                        digests.add(new)
+            carry(_wording_transition(event, change))
             proofs[label, vote.at].add(vote.digest)
             continue
         # Legacy 1.1: recover the precise historical output; never use current
@@ -130,6 +161,8 @@ def bound_approvals(decision: Decision, history: list[JournalEvent],
         if signoff is not None and signoff.at <= event.timestamp:
             digest = historical.text_digest()
             if signoff.content_hash in (None, digest):
+                if lookup is not None and event.action == "correct":
+                    carry(_legacy_transition(event, change, historical, accepted_versions, lookup))
                 proofs[label, signoff.at].add(digest)
     digest = decision.text_digest()
     return {s.by.lower() for s in decision.approvals

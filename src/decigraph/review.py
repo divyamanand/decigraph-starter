@@ -9,6 +9,7 @@ from __future__ import annotations
 import dataclasses
 import json
 import re
+import sys
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Callable
@@ -2283,7 +2284,7 @@ def to_markdown(report: ReviewReport, *, fail_on: str = "conflicts", max_files: 
     existing = [finding for finding in report.findings
                 if not finding.new and finding.level in ("conflict", "error", "warning")]
     shown = report.findings if show_existing else [finding for finding in report.findings if finding.new or finding not in existing]
-    row_cap = len(report.findings) + len(report.changes) + 1 if show_all else max_rows
+    row_cap = sys.maxsize if show_all else max_rows
     conflict_rows = [finding for finding in shown if finding.level == "conflict"]
     if conflict_rows:
         lines += ["### Conflicting decisions", "", "| Decision | Conflicts with | Introduced here |", "|---|---|---|"]

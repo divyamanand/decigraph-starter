@@ -223,3 +223,24 @@ def test_the_driver_command_exits_nonzero_on_a_real_conflict(tmp_path, repo):
     ours.write_text(decision_text(commits=["a1"]), encoding="utf-8")
     theirs.write_text(decision_text().replace("Use PostgreSQL", "Use MySQL"), encoding="utf-8")
     assert merge_driver.run(str(base), str(ours), str(theirs), ".decisions/decisions/dec_" + "b" * 32 + ".md") == 1
+
+
+def test_merge_preserves_opposing_notes_and_deduplicates_whole_entries():
+    from decigraph.repositories.markdown import parse_markdown
+    yes, no = decision_text(notes="ready"), decision_text(notes="not ready")
+    merged = merge_driver.merge_decisions(yes, no)
+    assert merged == merge_driver.merge_decisions(no, yes)
+    assert parse_markdown(merged).implementation.notes == "not ready\n\nready"
+    assert merge_driver.merge_decisions(merged, yes) == merged
+
+
+@pytest.mark.parametrize("field", ["parents", "earlier", "combined"])
+def test_driver_discards_malformed_previous_note(tmp_path, field):
+    base = tmp_path / ".decisions"
+    notes = base / merge_driver.NOTES_DIR
+    notes.mkdir(parents=True)
+    first, second, result = ["sha256:" + c * 64 for c in "abc"]
+    old = {"result": first, "parents": [second], field: [{}]}
+    (notes / "dec_x.json").write_text(json.dumps(old), encoding="utf-8")
+    merge_driver._leave_note(Path(".decisions/decisions/dec_x.md"), result, [first, second], tmp_path)
+    assert merge_driver.read_note(base, "dec_x")["parents"] == [first, second]

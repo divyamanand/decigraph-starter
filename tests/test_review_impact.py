@@ -85,3 +85,16 @@ def test_acceptance_rechecks_existing_retired_prerequisite():
     edges = {'dep': edge('a', 'b')}
     assert review_impact(before, edges, after, edges).unavailable_dependencies == [
         {'decision_id': 'a', 'target_id': 'b', 'edge_id': 'dep', 'target_status': 'deprecated'}]
+
+
+def test_show_all_includes_every_impact_row_even_with_few_findings():
+    from decigraph.review import ReviewReport, to_markdown
+
+    before = {name: record() for name in ("store", "api", "batch", "web")}
+    after = {**before, "store": record("deprecated")}
+    links = {name: edge(name, "store") for name in ("api", "batch", "web")}
+    report = ReviewReport("main", "HEAD", impact=review_impact(before, links, after, links))
+    assert to_markdown(report, max_rows=1).count("Revalidate explicit dependency:") == 1
+    full = to_markdown(report, show_all=True)
+    assert full.count("Revalidate explicit dependency:") == 3
+    assert "more; use --format json" not in full

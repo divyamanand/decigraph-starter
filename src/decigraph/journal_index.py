@@ -24,9 +24,9 @@ import tempfile
 from pathlib import Path
 
 from decigraph import index_cache
-from decigraph.integrity import file_hash
+from decigraph.integrity import content_hash
 
-_FORMAT = 1
+_FORMAT = 2  # Older indexes could mark unreadable events as indexed.
 
 
 def for_directory(journal_dir: Path) -> "JournalIndex | None":
@@ -97,17 +97,23 @@ class JournalIndex:
             event = json.loads((self.journal_dir / name).read_text(encoding="utf-8"))
             ids = event.get("decision_ids") or []
             changes = event.get("changes") or []
+        except OSError:
+            # Never publish a complete directory listing with a missing head.
+            # The repository retries by scanning the journal directly.
+            raise
         except Exception:
             return                                          # unparseable: skipped, the verifier reports it
-        if ids and isinstance(ids[0], str) and name > self.heads.get(ids[0], ""):
+        if isinstance(ids, list) and ids and isinstance(ids[0], str) and name > self.heads.get(ids[0], ""):
             self.heads[ids[0]] = name
+        if not isinstance(changes, list):
+            return
         for change in changes:
             try:
                 if change.get("kind") == "decision" and change.get("after_hash"):
                     current = self.recorded.get(change["record_id"])
                     if current is None or name > current[0]:
                         self.recorded[change["record_id"]] = [name, change["after_hash"]]
-            except (AttributeError, KeyError):
+            except (AttributeError, KeyError, TypeError):
                 continue
 
     def refresh(self) -> None:
@@ -151,9 +157,10 @@ class JournalIndex:
                 return True, None                           # the listing covers every file: no event yet
             path = self.journal_dir / name
             try:
-                ids = json.loads(path.read_text(encoding="utf-8")).get("decision_ids") or []
-                if ids and ids[0] == decision_id:
-                    return True, file_hash(path)
+                text = path.read_text(encoding="utf-8")
+                ids = json.loads(text).get("decision_ids")
+                if isinstance(ids, list) and ids and ids[0] == decision_id:
+                    return True, content_hash(text)
             except Exception:
                 pass
         return False, None
