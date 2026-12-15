@@ -89,9 +89,9 @@ def test_valid_forks_and_duplicate_identity_cannot_prove_ancestry(n,data):
         expected.add(group[pos].event.event_id)
         pos=parents[pos]
     lookup={v.file_hash:v for v in group}
-    assert kept_event_ids(group,[tip],lookup,{},"merge")==expected
+    assert kept_event_ids(group,[tip],lookup,{})==expected
     forged=verify.HashedEvent(tip.event.model_copy(update={"event_id":group[0].event.event_id}),tip.file_hash)
-    assert not kept_event_ids([*group[:-1],forged],[forged],{**lookup,forged.file_hash:forged},{},"merge")
+    assert not kept_event_ids([*group[:-1],forged],[forged],{**lookup,forged.file_hash:forged},{})
 
 @given(st.integers(2,6), st.data())
 def test_rollback_failure_reports_precisely_unrestored_file(n,data):

@@ -1,7 +1,7 @@
 from copy import deepcopy
 from hypothesis import given, strategies as st
 import pytest
-from decigraph.graph.engine import (relationship_projection, cycle_path, closing_cycle_path,
+from decigraph.graph.engine import (relationship_projection, closing_cycle_path,
                                     cyclic_components, dependency_order)
 from decigraph.graph.impact import analyze_impact
 from decigraph.graph.validation import GraphValidator
@@ -22,11 +22,8 @@ def test_cycle_and_candidate_against_fixed_point(case, data):
     nodes, pairs = case
     g = projection(nodes, pairs)
     expected = cyclic_edges(pairs)
-    path = cycle_path(g)
-    assert (path is not None) == bool(expected)
-    if path:
-        witness(path, pairs)
     groups = list(cyclic_components(g))
+    assert bool(groups) == bool(expected)
     assert {pair for _, edges, _ in groups for pair in edges} == expected
     for _, _, cycle in groups:
         witness(cycle, pairs)
@@ -40,7 +37,6 @@ def test_cycle_and_candidate_against_fixed_point(case, data):
     shuffled = data.draw(st.permutations(sorted(pairs)))
     shuffled_nodes = data.draw(st.permutations(nodes))
     other = projection(shuffled_nodes, shuffled)
-    assert cycle_path(other) == path
     assert list(cyclic_components(other)) == groups
 
 @given(graphs(loops=True), st.data())
