@@ -12,7 +12,7 @@ import pytest
 from decigraph import Decision, DecisionService, Scope, anchor, authorship, review
 from decigraph.cli import main
 from decigraph.service import Actor
-from conftest import git
+from conftest import git, gpg_path
 from forge import hash_of, write_event
 from test_authorship_identity import commit, make_project
 
@@ -86,26 +86,30 @@ def test_signature_time_is_read_from_the_gpg_status_line():
 
 @pytest.fixture
 def signed_world(git_repo, monkeypatch):
-    home = Path(tempfile.mkdtemp(prefix="dg-ae4-", dir="/tmp"))
+    home = Path(tempfile.mkdtemp(prefix="dg-ae4-", dir="/tmp" if Path("/tmp").is_dir() else None))
 
     def run(*args):
-        return subprocess.run(["gpg", "--homedir", str(home), "--batch", "--yes", *args], check=True,
-                              capture_output=True, text=True)
-    run("--passphrase", "", "--quick-generate-key", "Asha Rao <asha@example.com>", "ed25519", "sign", "never")
+        result = subprocess.run(["gpg", "--homedir", gpg_path(home), "--batch", "--yes", "--no-tty",
+                                 "--pinentry-mode", "loopback", *args], capture_output=True, text=True,
+                                stdin=subprocess.DEVNULL, timeout=90)
+        assert result.returncode == 0, result.stderr
+        return result
+    run("--passphrase=", "--quick-generate-key", "Asha Rao <asha@example.com>", "ed25519", "sign", "never")
     fingerprint = next(line.split(":")[9] for line in run("--list-keys", "--with-colons").stdout.splitlines()
                        if line.startswith("fpr:"))
     git(git_repo, "config", "user.signingkey", fingerprint)
+    git(git_repo, "config", "gpg.program", Path(shutil.which("gpg")).as_posix())
     git(git_repo, "config", "gpg.format", "openpgp")
-    monkeypatch.setenv("GNUPGHOME", str(home))
+    monkeypatch.setenv("GNUPGHOME", gpg_path(home))
     yield git_repo, fingerprint
-    subprocess.run(["gpgconf", "--homedir", str(home), "--kill", "all"], capture_output=True)
+    subprocess.run(["gpgconf", "--homedir", gpg_path(home), "--kill", "all"], capture_output=True, timeout=30)
     shutil.rmtree(home, ignore_errors=True)
 
 
 def signed_commit(repo, env=None):
     git(repo, "add", "-A")
     subprocess.run(["git", "-C", str(repo), "-c", "commit.gpgsign=true", "commit", "-q", "-S", "-m", "signed",
-                    "--allow-empty"], check=True, capture_output=True, env={**os.environ, **(env or {})})
+                    "--allow-empty"], check=True, capture_output=True, timeout=90, env={**os.environ, **(env or {})})
 
 
 def signed_project(repo, fingerprint):

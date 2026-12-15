@@ -11,7 +11,7 @@ import yaml
 from decigraph import review
 from decigraph.cli import main
 from decigraph.service import Actor
-from conftest import git
+from conftest import git, git_bash, git_bash_path, gpg_path
 from test_authorship_identity import commit, make_project
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -77,21 +77,24 @@ def test_doctor_explains_an_unsigned_head(git_repo, capsys):
 # ------------------------------------------------------------------ real GnuPG on a stock runner
 
 def _gpg(home, *args):
-    return subprocess.run(["gpg", "--homedir", str(home), "--batch", "--yes", *args], check=True,
-                          capture_output=True, text=True)
+    result = subprocess.run(["gpg", "--homedir", gpg_path(home), "--batch", "--yes", "--no-tty",
+                             "--pinentry-mode", "loopback", *args], capture_output=True, text=True,
+                            stdin=subprocess.DEVNULL, timeout=90)
+    assert result.returncode == 0, result.stderr
+    return result
 
 
 def _kill_agent(home):
-    subprocess.run(["gpgconf", "--homedir", str(home), "--kill", "all"], capture_output=True)
+    subprocess.run(["gpgconf", "--homedir", gpg_path(home), "--kill", "all"], capture_output=True, timeout=30)
     shutil.rmtree(home, ignore_errors=True)
 
 
 @pytest.fixture
 def gpg_world(git_repo, monkeypatch):
     """Asha's key signs her commit; a second, empty keyring plays the stock CI runner."""
-    author_home = Path(tempfile.mkdtemp(prefix="dg-a-", dir="/tmp"))
-    runner_home = Path(tempfile.mkdtemp(prefix="dg-r-", dir="/tmp"))
-    _gpg(author_home, "--passphrase", "", "--quick-generate-key", "Asha Rao <asha@example.com>",
+    author_home = Path(tempfile.mkdtemp(prefix="dg-a-", dir="/tmp" if Path("/tmp").is_dir() else None))
+    runner_home = Path(tempfile.mkdtemp(prefix="dg-r-", dir="/tmp" if Path("/tmp").is_dir() else None))
+    _gpg(author_home, "--passphrase=", "--quick-generate-key", "Asha Rao <asha@example.com>",
          "ed25519", "sign", "never")
     listing = _gpg(author_home, "--list-keys", "--with-colons").stdout
     fingerprint = next(line.split(":")[9] for line in listing.splitlines() if line.startswith("fpr:"))
@@ -100,14 +103,15 @@ def gpg_world(git_repo, monkeypatch):
     keys.mkdir(parents=True)
     (keys / "asha.asc").write_text(public, encoding="utf-8")
     git(git_repo, "config", "user.signingkey", fingerprint)
+    git(git_repo, "config", "gpg.program", Path(shutil.which("gpg")).as_posix())
     git(git_repo, "config", "gpg.format", "openpgp")       # the machine's global config may say ssh
-    monkeypatch.setenv("GNUPGHOME", str(author_home))
+    monkeypatch.setenv("GNUPGHOME", gpg_path(author_home))
     service, pg = make_project(
         git_repo, f"require_signed_commits: true\nsigning_keys:\n  asha@example.com: [{fingerprint.lower()}]\n")
     service.comment(pg.id, actor=ASHA, text="signed work")
     git(git_repo, "add", "-A")
     git(git_repo, "-c", "commit.gpgsign=true", "commit", "-q", "-S", "-m", "signed")
-    monkeypatch.setenv("GNUPGHOME", str(runner_home))      # from here on: the stock runner
+    monkeypatch.setenv("GNUPGHOME", gpg_path(runner_home))      # from here on: the stock runner
     yield git_repo, fingerprint, runner_home
     _kill_agent(author_home)
     _kill_agent(runner_home)
@@ -118,7 +122,7 @@ def codes(report):
 
 
 def run_script(repo, *args):
-    return subprocess.run(["bash", str(SCRIPT), *args], cwd=repo, capture_output=True, text=True)
+    return subprocess.run([git_bash(), git_bash_path(SCRIPT), *args], cwd=repo, capture_output=True, text=True, timeout=90)
 
 
 @needs_gpg
@@ -151,9 +155,9 @@ def test_the_import_script_makes_a_signed_commit_pass_review(gpg_world, capsys):
 @needs_gpg
 def test_the_script_reads_keys_from_the_base_branch_not_the_pull_request(gpg_world):
     repo, fingerprint, home = gpg_world
-    mallory = Path(tempfile.mkdtemp(prefix="dg-m-", dir="/tmp"))
+    mallory = Path(tempfile.mkdtemp(prefix="dg-m-", dir="/tmp" if Path("/tmp").is_dir() else None))
     try:
-        _gpg(mallory, "--passphrase", "", "--quick-generate-key", "Mallory <m@evil.test>", "ed25519", "sign", "never")
+        _gpg(mallory, "--passphrase=", "--quick-generate-key", "Mallory <m@evil.test>", "ed25519", "sign", "never")
         (repo / ".decisions" / "keys" / "mallory.asc").write_text(
             _gpg(mallory, "--armor", "--export", "m@evil.test").stdout, encoding="utf-8")
         git(repo, "add", "-A")

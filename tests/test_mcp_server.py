@@ -31,7 +31,8 @@ def test_tools_are_listed_with_read_only_hints():
     tools = {tool.name: tool for tool in asyncio.run(go())}
     assert {"decisions_for_path", "search_decisions", "get_decision", "propose_decision", "accept_decision",
             "supersede_decision", "amend_decision", "link_decisions", "unlink_decisions",
-            "record_implementation", "comment_on_decision", "decision_overview", "review_changes"} == set(tools)
+            "record_implementation", "comment_on_decision", "decision_overview", "review_changes", "decision_impact"} == set(tools)
+    assert tools["decision_impact"].annotations.read_only_hint is True
     assert tools["search_decisions"].annotations.read_only_hint is True
     assert tools["propose_decision"].annotations.read_only_hint is False
     # No tool lets an agent do what only a person may do.
@@ -126,3 +127,14 @@ def test_supersede_amend_comment_and_implementation(repo):
     assert [d["title"] for d in call("search_decisions", query="postgres")["decisions"]] == ["Use PostgreSQL"]
     with pytest.raises(ToolError, match="does not exist"):
         call("get_decision", id="dec_ffffffff")
+
+
+def test_decision_impact_read_only(repo):
+    DecisionService(repo)
+    store = call("propose_decision", title="Database", summary="Store records")["decisions"][0]["id"]
+    api = call("propose_decision", title="API", summary="Uses database", depends_on=[store])["decisions"][0]["id"]
+    result = call("decision_impact", id=store, operation="remove", explain_id=api)
+    assert result["directly_affected"] == [api]
+    assert result["explanation"]["downstream_before"] == [api, store]
+    assert result["explanation"]["downstream_after"] is None
+    assert call("get_decision", id=store)["decision"]["id"] == store

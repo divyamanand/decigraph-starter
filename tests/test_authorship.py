@@ -121,8 +121,8 @@ def test_shallow_clone_is_a_warning_not_an_error(project, tmp_path):
     service.comment(pg.id, actor=BEN, text="by ben")
     commit(repo, "x", author=("Ben Okoro", "ben@example.com"))
     clone = tmp_path / "shallow"
-    subprocess.run(["git", "clone", "-q", "--depth", "1", "--no-single-branch", f"file://{repo}", str(clone)],
-                   check=True, capture_output=True)
+    subprocess.run(["git", "clone", "-q", "--depth", "1", "--no-single-branch", repo.resolve().as_uri(), str(clone)],
+                   check=True, capture_output=True, timeout=90)
     git(clone, "checkout", "-q", "feature")
     git(clone, "config", "user.email", "z@example.com")
     git(clone, "config", "user.name", "Z")

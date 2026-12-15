@@ -3,6 +3,7 @@ import json
 
 import pytest
 from decigraph.cli import main
+from decigraph.repositories.markdown import parse_markdown
 from forge import write_event
 from test_clean_workflows import build_feature_branch, cli  # noqa: F401  (fixture and builder)
 
@@ -43,11 +44,17 @@ def test_untouched_history_verifies_with_zero_findings(repo, capsys):
 
 def test_hand_edited_decision_fails(repo, capsys):
     path = decisions(repo)[0]
+    original = parse_markdown(path.read_text(encoding="utf-8"))
     path.write_text(path.read_text(encoding="utf-8").replace("title:", "title: X", 1), encoding="utf-8")
     code, data = verify_json(capsys)
     codes = {i["code"] for i in data["issues"]}
-    # Which decision sorts first is random; only one that was approved also breaks its approval binding.
-    assert code == 1 and "hash_mismatch" in codes and codes <= {"approval_hash_mismatch", "hash_mismatch"}
+    # Which decision sorts first is random. Every accepted human vote also loses its text provenance.
+    expected = {"hash_mismatch"}
+    if original.approvals:
+        expected.add("approval_hash_mismatch")
+        if original.status == "accepted":
+            expected.update({"approval_provenance_missing", "accepted_without_quorum"})
+    assert code == 1 and codes == expected
     assert all(i["decision_ids"] == [path.stem] for i in data["issues"])
 
 

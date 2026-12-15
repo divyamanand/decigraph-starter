@@ -65,3 +65,14 @@ def test_unknown_reference_uncommitted_lines_and_untracked_files(git_repo):
     fresh = trace.trace_file(service, "new.py")
     assert not fresh.tracked and fresh.segments == [] and [a.decision.id for a in fresh.file_decisions] == [d.id]
     assert serialize.file_trace(fresh)["segments"] == []
+
+
+def test_preloaded_trace_does_not_fingerprint_path_index(git_repo, monkeypatch):
+    from decigraph import path_index
+    service = DecisionService(git_repo)
+    decision = accepted(service, "Database", paths=["src/db"])
+    def unexpected_scan(*args):
+        raise AssertionError("A preloaded trace must not scan the path index")
+    monkeypatch.setattr(path_index, "fingerprint", unexpected_scan)
+    result = trace.trace_file(service, "src/db/file.py")
+    assert [item.decision.id for item in result.file_decisions] == [decision.id]

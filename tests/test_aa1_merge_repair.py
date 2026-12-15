@@ -11,7 +11,7 @@ import pytest
 from decigraph import Decision, DecisionService, repair, review as review_module
 from decigraph.cli import main
 from decigraph.service import Actor
-from conftest import git
+from conftest import git, merge_driver_command
 
 SRC = str(Path(__file__).resolve().parents[1] / "src")
 ASHA = Actor.human("asha@example.com", name="Asha Rao")
@@ -23,7 +23,7 @@ def setup_repo(git_repo, monkeypatch, config=""):
     monkeypatch.setenv("PYTHONPATH", SRC)
     monkeypatch.chdir(git_repo)
     assert main(["init"]) == 0
-    git(git_repo, "config", "merge.decigraph.driver", f"{sys.executable} -m decigraph merge-driver %O %A %B %P")
+    git(git_repo, "config", "merge.decigraph.driver", merge_driver_command())
     if config:
         (git_repo / ".decisions" / "config.yaml").write_text(config, encoding="utf-8")
     ticks = count()

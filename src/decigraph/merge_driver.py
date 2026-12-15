@@ -22,6 +22,7 @@ run ``decigraph repair``: it recognises the driver's result (the driver leaves a
 from __future__ import annotations
 
 import json
+import re
 import subprocess
 from pathlib import Path
 
@@ -42,9 +43,11 @@ _APPROVAL_FIELDS = {"approvals", "status", "decided_by", "decided_at", "approval
 
 def _join_notes(a: str, b: str) -> str:
     a, b = a.strip(), b.strip()
-    if a == b or not b or b in a:
+    # Deduplicate complete entries only. "not ready" does not include a
+    # separate contribution saying "ready".
+    if not b or f"\n\n{b}\n\n" in f"\n\n{a}\n\n":
         return a
-    if not a or a in b:
+    if not a or f"\n\n{a}\n\n" in f"\n\n{b}\n\n":
         return b
     return "\n\n".join(sorted((a, b)))
 
@@ -230,7 +233,24 @@ def read_note(base_dir: Path, decision_id: str) -> dict | None:
         payload = json.loads((Path(base_dir) / NOTES_DIR / f"{decision_id}.json").read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return None
-    return payload if isinstance(payload, dict) else None
+    if not isinstance(payload, dict) or not note_parent_hashes(payload):
+        return None
+    combined = payload.get("combined", [])
+    if not isinstance(combined, list) or not all(isinstance(kind, str) for kind in combined):
+        return None
+    return payload
+
+
+def note_parent_hashes(note: dict) -> list[str]:
+    """Untrusted local note candidates, including previously repaired intermediate versions."""
+    result = set()
+    for key in ("parents", "earlier"):
+        values = note.get(key, [])
+        if not isinstance(values, list) or any(not isinstance(v, str) or not re.fullmatch(r"sha256:[0-9a-f]{64}", v)
+                                               for v in values):
+            return []
+        result.update(values)
+    return sorted(result)
 
 
 def unrepaired_parents(base_dir: Path, decision_hashes: dict[str, str]) -> dict[str, list[str]]:
@@ -242,7 +262,7 @@ def unrepaired_parents(base_dir: Path, decision_hashes: dict[str, str]) -> dict[
     for decision_id, current in decision_hashes.items():
         note = read_note(base_dir, decision_id)
         if note and note.get("result") == current and note.get("parents"):
-            found[decision_id] = list(note["parents"])
+            found[decision_id] = note_parent_hashes(note)
     return found
 
 

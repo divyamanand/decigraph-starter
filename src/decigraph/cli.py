@@ -15,12 +15,13 @@ from typing import Any, Callable
 from pydantic import ValidationError
 
 from decigraph import (__version__, doctor as doctor_module, merge_driver, meta_files, export, gitio, overlap, quorum as quorum_module,
-                       review as review_module, serialize, trace)
-from decigraph import candidates, importer
+                       serialize, trace)
+from decigraph import importer
 from decigraph import verify as verify_module
 from decigraph.diagnose import describe_validation_error
 from decigraph.identity import current_actor, explain_actor
 from decigraph.repositories.errors import RepositoryError
+from decigraph.review_policy import FAIL_LEVELS
 from decigraph.schema import Alternative, Decision, DecisionQuery, Scope
 from decigraph.service import DecisionService, ServiceError
 from decigraph.service.policy import CONFIG_FILENAME
@@ -119,7 +120,7 @@ def person(label: str | None) -> str:
     return f"{identifier} (agent)" if kind == "agent" else identifier or label
 
 
-_LOCAL_READS = frozenset({"cmd_show", "cmd_why", "cmd_status", "cmd_list", "cmd_search"})
+_LOCAL_READS = frozenset({"cmd_impact", "cmd_show", "cmd_why", "cmd_status", "cmd_list", "cmd_search"})
 
 
 def emit(args: argparse.Namespace, data: Any, text: str) -> None:
@@ -483,6 +484,7 @@ def _accepted_now(service) -> list:
 
 
 def _retired_now(service) -> list:
+    from decigraph import candidates
     rows = service.rows_with_status(candidates.RETIRED_STATUSES)
     skip = service.non_merit_rejections(row.id for row in rows if row.status == "rejected")    # a duplicate/withdrawn reject is no retired choice
     return [row for row in rows if row.id not in skip]
@@ -498,11 +500,13 @@ def _read_heading(*, recorded: bool) -> str:
 
 
 def _coverage_for(service, decisions: list):
+    from decigraph import candidates
     return candidates.covering_accepted(decisions, _accepted_now(service), retired=_retired_now(service))
 
 
 def _read_before_signing(service, result) -> tuple[dict, list[str]]:
     """AD1: the other accepted decisions that cover the accepted decision's scope or topic (a person reads them; no wording check)."""
+    from decigraph import candidates
     chosen = [d for d in result.decisions if d.status == "accepted"]
     entry = _coverage_for(service, chosen).get(chosen[0].id) if chosen else None
     data = {"read_before_signing": candidates.cover_json(entry) if entry else [],
@@ -519,6 +523,7 @@ def _interactive(args: argparse.Namespace) -> bool:
 def _screen_single_accept(args: argparse.Namespace, reference: str) -> None:
     """H77: a single accept gets the screen a bulk accept gets (the propose-time detector, so the two agree), and where a
     person is at the terminal the covering list comes BEFORE the accept is recorded."""
+    from decigraph import candidates
     service = open_service(args)
     try:
         decision = service.get_light(reference)
@@ -623,6 +628,7 @@ CONFLICT_CHECK_MAX = 10_000   # above this many chosen decisions the conflict lo
 def _clash_pairs(ready: list, accepted: list, linked: set) -> dict:
     """The screen a bulk accept and a single accept share: each proposal in ``ready`` as if accepted, against ``accepted`` (and
     each other), by the candidate check. Returns {proposal id: SkippedDecision naming both decisions}."""
+    from decigraph import candidates
     from decigraph.service.results import SkippedDecision
     pretend = [d.model_copy(update={"status": "accepted"}) for d in ready]
     pool = {d.id: d for d in accepted}
@@ -647,7 +653,7 @@ def _clash_pairs(ready: list, accepted: list, linked: set) -> dict:
 def _hold_back_conflicts(service, proposals: list, *, include_legacy: bool) -> tuple[list, int]:
     """H62: chosen proposals that the candidate check flags against an accepted decision (or each other), so a bulk
     accept does not sign off contradictions silently. Returns (skipped entries, number of decisions not checked)."""
-    from decigraph import candidates, importer
+    from decigraph import importer
     from decigraph.service.results import SkippedDecision
     ready = [d for d in proposals if include_legacy or importer.legacy_skip_reason(d) is None]
     if not ready:
@@ -664,6 +670,7 @@ COVER_LISTED_DECISIONS = 8      # decisions whose covering decisions the text su
 
 
 def _report_sign_off(args: argparse.Namespace, result, unchecked: int = 0, service=None) -> None:
+    from decigraph import candidates
     accepted = [d for d in result.decisions if d.status == "accepted"]
     waiting = [d for d in result.decisions if d.status != "accepted"]
     groups: dict[str, list] = {}
@@ -1125,6 +1132,7 @@ def capped_lines(entries: list[tuple[str, str]], cap: int = ISSUE_CAP) -> list[s
 
 
 def cmd_validate(args: argparse.Namespace) -> None:
+    from decigraph import review as review_module
     service = open_service(args)
     report = service.validate(check_files=True)
     from decigraph.graph.merge import MergeAnalyzer
@@ -1140,15 +1148,22 @@ def cmd_validate(args: argparse.Namespace) -> None:
               for decision, text in reachability.decision_problems(service.policy(), service._load()[0])]
     shown = [*report.issues, *conflicts, *config_warnings, *stuck, *(overlaps if args.overlaps else [])]
     state = review_module.worktree_state(service.repository_root, DIRECTORY)
+    from decigraph import approval_evidence, merge_driver
+    from decigraph.merge_evidence import MergeEvidence
+    lookup = approval_evidence.snapshot_lookup(service.repository_root, DIRECTORY, states=(state,))
     integrity = verify_module.verify_history(
         state.hashed_events(), state.decision_hashes,
         {identifier: item.title for identifier, item in state.decisions.items()}, state.unreadable, sorted(state.stray),
         service.policy().clock_skew,
-        statuses={identifier: getattr(item.status, "value", item.status) for identifier, item in state.decisions.items()})
+        statuses={identifier: getattr(item.status, "value", item.status) for identifier, item in state.decisions.items()},
+        merge_parents=merge_driver.unrepaired_parents(service.base_dir, state.decision_hashes),
+        evidence=MergeEvidence(lookup, service.policy().required_approvals,
+                               historical_policy=lambda: quorum_module.policy_history(service.repository_root, DIRECTORY)))
     quorum = quorum_module.check_accepted(state.decisions, state.events, service.policy(),
                                           required_at=quorum_module.required_history(service.repository_root, DIRECTORY),
                                           policy_at=quorum_module.policy_history(
-                                              service.repository_root, DIRECTORY, defaults_before_first=True))
+                                              service.repository_root, DIRECTORY, defaults_before_first=True),
+                                          approval_lookup=lookup)
     integrity.issues.extend(quorum.issues)
     integrity.issues.extend(verify_module.edge_issues(
         state.edges, state.edge_hashes, state.hashed_events(),
@@ -1176,6 +1191,7 @@ def cmd_validate(args: argparse.Namespace) -> None:
 
 
 def cmd_verify(args: argparse.Namespace) -> None:
+    from decigraph import review as review_module
     root = find_root(args.root)
     if not (root / DIRECTORY).is_dir():
         raise CliError(f"No decisions in {root} yet. Run: decigraph init")
@@ -1187,6 +1203,7 @@ def cmd_verify(args: argparse.Namespace) -> None:
 
 
 def cmd_repair(args: argparse.Namespace) -> None:
+    from decigraph import review as review_module
     from decigraph import repair as repair_module
     from decigraph.service.policy import DecisionPolicy
     root = find_root(args.root)
@@ -1377,6 +1394,7 @@ def running_in_ci() -> bool:
 
 
 def cmd_review(args: argparse.Namespace) -> None:
+    from decigraph import review as review_module
     root = find_root(args.root)
     if not gitio.is_repository(root):
         raise CliError(f"{root} is not a Git repository")
@@ -1427,6 +1445,7 @@ def cmd_audit(args: argparse.Namespace) -> None:
 
 
 def cmd_anchor(args: argparse.Namespace) -> None:
+    from decigraph import review as review_module
     from decigraph import anchor as anchor_module
     root = find_root(args.root)
     if not (root / DIRECTORY).is_dir():
@@ -1495,11 +1514,14 @@ def _journal_committed(root: Path, ref: str | None) -> bool:
 def cmd_export(args: argparse.Namespace) -> None:
     service = open_service(args)
     if args.format == "madr":
+        if args.impact is not None:
+            raise CliError("--impact is supported only for JSON and HTML graph exports")
         written = export.export_madr(service, args.out or "docs/decisions")
         emit(args, {"files": [str(path) for path in written]}, f"Wrote {len(written)} MADR files to {args.out or 'docs/decisions'}")
         return
-    content = (json.dumps(export.graph_payload(service), ensure_ascii=False, indent=2) + "\n"
-               if args.format == "json" else export.to_html(service))
+    payload = export.graph_payload(service, impact_id=args.impact)
+    content = (json.dumps(payload, ensure_ascii=False, indent=2) + "\n"
+               if args.format == "json" else export.to_html(service, payload))
     if args.out:
         Path(args.out).parent.mkdir(parents=True, exist_ok=True)
         Path(args.out).write_text(content, encoding="utf-8", newline="\n")
@@ -1508,11 +1530,49 @@ def cmd_export(args: argparse.Namespace) -> None:
         sys.stdout.write(content)
 
 
+def cmd_impact(args: argparse.Namespace) -> None:
+    service = open_service(args)
+    report = service.impact(args.id, operation=args.operation, replacement_id=args.replacement,
+                            proposed_paths=args.scope_path, proposed_components=args.scope_component,
+                            proposed_dependencies=[] if args.clear_dependencies else args.dependency)
+    data = report.to_json()
+    lines = [f"Impact of {report.operation}: {report.subject_id}"]
+    for key in ("directly_affected", "transitively_affected", "upstream_dependencies",
+                "revalidation_required", "no_identified_impact", "potentially_affected_paths",
+                "potentially_affected_components"):
+        items = data[key]
+        lines.append(f"{key.replace('_', ' ').capitalize()} ({len(items)}):")
+        lines.extend(f"  {item}" for item in items[:20])
+        if len(items) > 20:
+            lines.append("  ... use --json for all entries")
+    for invalidation in report.invalidated_explicit_requirements:
+        lines.append(f"Invalidated dependency: {invalidation['decision_id']} -> {invalidation['missing_target']}")
+    for identifier, status in report.proposed_status_changes.items():
+        lines.append(f"Hypothetical lifecycle: {identifier} -> {status or 'removed'}")
+    if report.supersession:
+        for item in report.supersession.dependency_revalidations[:20]:
+            lines.append(f"Revalidate {item['decision_id']} dependency on {item['old_target']}"
+                         + (" (rewiring to replacement would create a cycle)" if item['rewire_would_cycle'] else ""))
+    lines.extend(f"Simulation: {issue}" for issue in report.simulation_issues)
+    if args.explain:
+        identifier = service.get(args.explain).id
+        data["explanation"] = {
+            "downstream_before": report.dependency_path(identifier),
+            "upstream_before": report.dependency_path(identifier, upstream=True),
+            "downstream_after": report.dependency_path(identifier, proposed=True),
+            "upstream_after": report.dependency_path(identifier, upstream=True, proposed=True),
+            "simulation_cycle": report.simulation_cycle_path(identifier),
+        }
+        lines.extend(f"{key}: {' -> '.join(path) if path else 'no path'}"
+                     for key, path in data["explanation"].items())
+    emit(args, data, "\n".join(lines))
+
+
 def cmd_graph(args: argparse.Namespace) -> None:
     service = open_service(args)
     out = Path(args.out) if args.out else service.base_dir / "graph" / "index" / "graph.html"
     out.parent.mkdir(parents=True, exist_ok=True)
-    out.write_text(export.to_html(service), encoding="utf-8", newline="\n")
+    out.write_text(export.to_html(service, export.graph_payload(service, impact_id=args.impact)), encoding="utf-8", newline="\n")
     if not args.no_open:
         webbrowser.open(out.resolve().as_uri())
     emit(args, {"file": str(out)}, f"Wrote {out}")
@@ -1795,7 +1855,7 @@ def build_parser() -> argparse.ArgumentParser:
         if name == "review":
             sub.add_argument("--head", help="commit to review (default: the working tree)")
             sub.add_argument("--format", choices=("markdown", "github", "json"), default="markdown")
-            sub.add_argument("--fail-on", choices=tuple(review_module.FAIL_LEVELS), default="conflicts")
+            sub.add_argument("--fail-on", choices=tuple(FAIL_LEVELS), default="conflicts")
             sub.add_argument("--markdown-out", metavar="FILE", help="also write the Markdown report here")
             sub.add_argument("--show-existing", action="store_true",
                              help="list problems that were already on the base in full (default: folded away)")
@@ -1822,8 +1882,21 @@ def build_parser() -> argparse.ArgumentParser:
     sub = add("export", cmd_export, "Export decisions as MADR files, JSON or a standalone HTML graph")
     sub.add_argument("format", choices=("madr", "json", "html"))
     sub.add_argument("--out", "-o")
+    sub.add_argument("--impact", metavar="ID", help="include an impact overlay for a decision")
+
+    sub = add("impact", cmd_impact, "Simulate decision impact without changing records")
+    sub.add_argument("id")
+    sub.add_argument("--operation", choices=("change", "remove", "supersede"), default="change")
+    sub.add_argument("--replacement", metavar="ID")
+    sub.add_argument("--scope-path", action="append")
+    sub.add_argument("--scope-component", action="append")
+    deps = sub.add_mutually_exclusive_group()
+    deps.add_argument("--dependency", action="append")
+    deps.add_argument("--clear-dependencies", action="store_true")
+    sub.add_argument("--explain", metavar="ID")
 
     sub = add("graph", cmd_graph, "Open the decision graph in your browser")
+    sub.add_argument("--impact", metavar="ID", help="highlight decisions affected by a change")
     sub.add_argument("--out", "-o")
     sub.add_argument("--no-open", action="store_true")
 
@@ -1838,7 +1911,7 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-_NO_DRIVER_HINT = frozenset({"cmd_init", "cmd_doctor", "cmd_merge_driver", "cmd_whoami", "cmd_list", "cmd_show", "cmd_log",
+_NO_DRIVER_HINT = frozenset({"cmd_impact", "cmd_init", "cmd_doctor", "cmd_merge_driver", "cmd_whoami", "cmd_list", "cmd_show", "cmd_log",
                              "cmd_who", "cmd_why", "cmd_validate", "cmd_verify", "cmd_status", "cmd_review", "cmd_export",
                              "cmd_graph", "cmd_hook", "cmd_mcp", "cmd_migrate"})
 

@@ -112,4 +112,6 @@ def test_validate_summary_counts_integrity_errors(git_repo, monkeypatch, capsys)
     assert data["counts"]["errors"] >= len([i for i in data["verify"]["issues"] if i["level"] == "error"]) >= 1
     main(["validate"])
     text = capsys.readouterr().out
-    assert text.strip().splitlines()[-1].startswith("1 error,")
+    assert {i["code"] for i in data["verify"]["issues"] if i["level"] == "error"} == {
+        "hash_mismatch", "approval_provenance_missing", "accepted_without_quorum"}
+    assert text.strip().splitlines()[-1].startswith(f"{data['counts']['errors']} errors,")

@@ -54,3 +54,53 @@ def test_html_export_embeds_the_data_safely(tmp_path):
     html = export.to_html(service)
     assert "/*__DECIGRAPH_DATA__*/null" not in html and "Use PostgreSQL for orders" in html
     assert "</script><script>alert(1)" not in html
+
+
+def test_graph_impact_export_has_same_core_witness(tmp_path):
+    service, old, new = build(tmp_path)
+    dependent = service.propose(Decision(title="Consumer", summary="Uses the database"), actor=ASHA).decisions[0]
+    service.link(dependent.id, "depends_on", new.id, actor=ASHA)
+    result = export.graph_payload(service, impact_id=new.id)
+    assert result["impact"] == service.impact(new.id).to_json()
+    assert result["impact"]["dependency_next_hop"][dependent.id] == new.id
+    assert "impact" not in export.graph_payload(service)
+    assert "Decision impact" in export.to_html(service, result)
+
+
+def test_export_uses_one_snapshot_and_excludes_concurrent_writer(tmp_path, monkeypatch):
+    from threading import Event, Thread
+    service = DecisionService(tmp_path)
+    proposed = service.propose(Decision(title='Example', summary='s'), actor=ASHA).decisions[0]
+    original = service._load
+    started, finished = Event(), Event()
+    def writer():
+        started.set()
+        DecisionService(tmp_path).accept(proposed.id, actor=BEN)
+        finished.set()
+    thread = Thread(target=writer)
+    calls = []
+    def load():
+        calls.append(1)
+        snapshot = original()
+        thread.start()
+        assert started.wait(5)
+        assert not finished.wait(.1), 'writer crossed the locked snapshot boundary'
+        return snapshot
+    monkeypatch.setattr(service, '_load', load)
+    try:
+        data = export.graph_payload(service, impact_id=proposed.id)
+    finally:
+        thread.join(timeout=5)
+    assert finished.is_set() and calls == [1]
+    assert data['nodes'][0]['status'] == data['impact']['statuses'][proposed.id] == 'proposed'
+    assert [e['action'] for e in data['nodes'][0]['history']] == ['propose']
+    assert DecisionService(tmp_path).get(proposed.id).status == 'accepted'
+
+
+def test_export_surfaces_journal_mismatch(tmp_path):
+    service, _, new = build(tmp_path)
+    path = service.decisions.path_for(new.id)
+    path.write_text(path.read_text(encoding='utf-8').replace('Use PostgreSQL for orders', 'Forbid PostgreSQL for orders'),
+                    encoding='utf-8')
+    data = export.graph_payload(service, impact_id=new.id)
+    assert any(i['code'] == 'journal_mismatch' and i['decision_ids'] == [new.id] for i in data['issues'])

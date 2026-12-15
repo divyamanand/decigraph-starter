@@ -14,6 +14,9 @@ export default function globalSetup() {
   run([path.join(root, 'demo', 'build_demo.py'), work]);
   const shop = path.join(work, 'shop-api');
   run(['-m', 'decigraph', 'export', 'html', '-o', path.join(work, 'main.html'), '--root', shop]);
+  const graph = JSON.parse(run(['-m', 'decigraph', 'export', 'json', '--root', shop]));
+  const subject = graph.nodes.find((node: { title: string }) => node.title === 'Use PostgreSQL for orders and payments');
+  run(['-m', 'decigraph', 'export', 'html', '--impact', subject.id, '-o', path.join(work, 'impact.html'), '--root', shop]);
   execFileSync('git', ['-C', shop, 'checkout', '-q', 'feature/carts-in-redis']);
   run(['-m', 'decigraph', 'export', 'html', '-o', path.join(work, 'branch.html'), '--root', shop]);
   execFileSync('git', ['-C', shop, 'checkout', '-q', 'main']);

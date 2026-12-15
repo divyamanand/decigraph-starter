@@ -39,8 +39,9 @@ describe('DeciGraph extension', () => {
 
   it('groups decisions with what needs the reader first', () => {
     const groups = api.groups().map((group) => [group.label, group.items.map((item) => item.title)]);
-    assert.deepEqual(groups[0], ['Waiting for you', ['Offer GraphQL next to REST']]);
-    assert.deepEqual(groups[1], ['Agent decisions to confirm', ['Retry payment provider calls with backoff']]);
+    // The current reader sponsors the GraphQL proposal. It is not awaiting their approval.
+    assert.deepEqual(groups[0], ['Agent decisions to confirm', ['Retry payment provider calls with backoff']]);
+    assert.deepEqual(groups[1], ['Proposed, waiting for others', ['Offer GraphQL next to REST']]);
     assert.deepEqual(groups.slice(2).map((group) => group[0]), ['Accepted', 'Rejected', 'Superseded']);
   });
 
@@ -79,22 +80,37 @@ describe('DeciGraph extension', () => {
     assert.equal(api.graphOpen(), true);
   });
 
+  it('loads, clears, and recovers a failed impact selection through the graph receiver', async () => {
+    const id = api.groups()[0].items[0].id;
+    await api.graphMessage({ type: 'impact', id });
+    const impacted = api.graphResponse() as any;
+    assert.equal(impacted.type, 'data');
+    assert.equal(impacted.payload.impact.subject_id, id);
+    await api.graphMessage({ type: 'clearImpact' });
+    assert.equal((api.graphResponse() as any).payload.impact, undefined);
+    await api.graphMessage({ type: 'impact', id: 'dec_' + 'f'.repeat(32) });
+    const recovered = api.graphResponse() as any;
+    assert.equal(recovered.type, 'data');
+    assert.equal(recovered.payload.impact, undefined);
+    assert.ok(recovered.payload.nodes.length);
+  });
+
   it('confirms an agent decision as the person, and the views follow', async () => {
-    const retry = api.groups()[1].items[0];
+    const retry = api.groups().find((group) => group.label === 'Agent decisions to confirm')!.items[0];
     assert.equal(await vscode.commands.executeCommand('decigraph.confirm', retry.id), true);
     const shown = cli('show', retry.id);
     assert.equal(shown.decision.approval.confirmed_by, 'human:ben@shop.example');
-    assert.deepEqual(api.groups().map((group) => group.label), ['Waiting for you', 'Accepted', 'Rejected', 'Superseded']);
+    assert.deepEqual(api.groups().map((group) => group.label), ['Proposed, waiting for others', 'Accepted', 'Rejected', 'Superseded']);
     assert.equal(await api.annotation(payments, 14), 'Decision: Retry payment provider calls with backoff · Ben Okoro');
   });
 
   it('accepts, rejects and proposes through commands', async () => {
-    const graphql = api.groups()[0].items[0];
+    const graphql = api.groups().find((group) => group.label === 'Proposed, waiting for others')!.items[0];
     assert.equal(await vscode.commands.executeCommand('decigraph.reject', graphql.id, 'A screens endpoint covers it'), true);
     assert.equal(cli('show', graphql.id).decision.status, 'rejected');
     assert.equal(await vscode.commands.executeCommand('decigraph.propose', { title: 'Log in JSON', summary: 'All services log JSON lines.', path: 'src/shop' }), true);
     const proposed = api.groups()[0];
-    assert.deepEqual([proposed.label, proposed.items.map((item) => item.title)], ['Waiting for you', ['Log in JSON']]);
+    assert.deepEqual([proposed.label, proposed.items.map((item) => item.title)], ['Proposed, waiting for others', ['Log in JSON']]);
     assert.equal(await vscode.commands.executeCommand('decigraph.accept', proposed.items[0].id), true);
     assert.equal(cli('show', proposed.items[0].id).decision.decided_by, 'human:ben@shop.example');
     await until(() => vscode.commands.executeCommand<vscode.CodeLens[]>('vscode.executeCodeLensProvider', payments, 5),

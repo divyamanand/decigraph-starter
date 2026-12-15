@@ -138,3 +138,28 @@ def test_supersede_failure_mid_commit_restores_everything(service, make_decision
         service.supersede(old.id, make_decision("Use PostgreSQL"), actor=human)
     monkeypatch.setattr(m.os, "replace", real)
     assert repo_snapshot(service.repository_root) == before
+
+
+def test_impact_leaves_authoritative_records_unchanged(service, make_decision, human):
+    a, b, c = propose_many(service, make_decision, human, "ABC")
+    service.link(b.id, "depends_on", a.id, actor=human)
+    service.link(c.id, "depends_on", b.id, actor=human)
+    before = repo_snapshot(service.repository_root)
+    result = service.impact(a.id, operation="remove")
+    assert result.directly_affected == [b.id]
+    assert result.transitively_affected == [c.id]
+    assert result.dependency_path(c.id) == [c.id, b.id, a.id]
+    assert result.invalidated_explicit_requirements[0]["decision_id"] == b.id
+    assert repo_snapshot(service.repository_root) == before
+
+
+def test_supersession_impact_projects_lifecycle_without_approval_or_writes(service, make_decision, human):
+    old = accepted(service, make_decision, human, "Old database")
+    new, consumer = propose_many(service, make_decision, human, "NC")
+    service.link(consumer.id, "depends_on", old.id, actor=human)
+    before = repo_snapshot(service.repository_root)
+    result = service.impact(old.id, operation="supersede", replacement_id=new.id)
+    assert result.proposed_status_changes == {old.id: "superseded", new.id: "accepted"}
+    assert result.supersession.approval_required
+    assert result.supersession.dependency_revalidations[0]["decision_id"] == consumer.id
+    assert repo_snapshot(service.repository_root) == before

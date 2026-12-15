@@ -139,3 +139,24 @@ def test_approval_count_message_says_how_many_more_are_needed(git_repo):
     result = service.correct(d.id, actor=ASHA, reason="clarify", summary=SUMMARY.replace("Use Postgres", "Do not use Postgres"))
     text = " ".join(w.message for w in result.warnings)
     assert "1 more" in text and "requires 1" in text and "second person" in text
+
+
+def test_legacy_wording_correction_replays_only_with_exact_historical_text(git_repo):
+    """Schema 1.1 corrections before VoteBinding still have the binding note and journal hashes."""
+    import json
+    import subprocess
+
+    service, d = build(git_repo, TWO)
+    result = service.correct(d.id, actor=ASHA, reason="punctuation", summary=SUMMARY + "...")
+    path = service.journal.path_for(result.event)
+    event = json.loads(path.read_text(encoding="utf-8"))
+    del event["changes"][0]["vote"]
+    path.write_text(json.dumps(event, sort_keys=True, indent=2) + "\n", encoding="utf-8")
+    commit(git_repo, "legacy wording correction")
+    assert problems(review.review(git_repo, "main", "HEAD")) == []
+    clone = git_repo.parent / (git_repo.name + "-fresh")
+    subprocess.run(["git", "clone", "-q", str(git_repo), str(clone)], check=True, capture_output=True)
+    assert review.verify_worktree(clone).ok
+    state = review.worktree_state(clone)
+    missing = quorum_module.check_accepted(state.decisions, state.events, service.policy())
+    assert {issue.code for issue in missing.errors} == {"approval_provenance_missing", "accepted_without_quorum"}

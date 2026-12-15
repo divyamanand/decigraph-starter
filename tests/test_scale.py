@@ -102,7 +102,7 @@ def test_hand_edits_are_never_hidden_by_the_cache(scaled, monkeypatch, tmp_path)
         code, text = run_cli(root, "verify", "--json")
         data = json.loads(text)
         assert code == 1 and not data["ok"]
-        assert [i["code"] for i in data["issues"]] == ["hash_mismatch"]
+        assert [i["code"] for i in data["issues"]] == ["hash_mismatch", "approval_provenance_missing", "accepted_without_quorum"]
         assert "FORGED" in (DecisionService(root).get(victim).summary)
 
 
@@ -267,7 +267,7 @@ def timed(command: list[str], cwd: Path, stdin: str | None = None) -> float:
     done = subprocess.run([sys.executable, "-m", "decigraph", *command], cwd=cwd, env=env, input=stdin,
                           capture_output=True, text=True)
     elapsed = time.perf_counter() - start
-    assert done.returncode in (0, 1), done.stderr
+    assert done.returncode == 0 and done.stdout.strip() and not done.stderr.strip(), done.stderr + done.stdout
     return elapsed
 
 

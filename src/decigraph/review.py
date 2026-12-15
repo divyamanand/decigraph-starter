@@ -9,6 +9,7 @@ from __future__ import annotations
 import dataclasses
 import json
 import re
+import sys
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Callable
@@ -19,22 +20,16 @@ from decigraph.integrity import content_hash
 from decigraph.diagnose import has_conflict_markers, unreadable_reason
 from decigraph import paths as scope_paths
 from decigraph.graph.merge import MergeAnalyzer
+from decigraph.graph.engine import relationship_projection, connected_groups
+from decigraph.graph.review_impact import ReviewImpact, review_impact
 from decigraph.graph.models import Edge
 from decigraph.graph.validation import GraphValidator
 from decigraph.repositories.markdown import parse_markdown
+from decigraph.review_policy import FAIL_LEVELS
 from decigraph.schema import Decision
 from decigraph.service.errors import InvalidConfig, PolicyViolation
 from decigraph.service.journal import JournalEvent
 from decigraph.service.policy import CONFIG_FILENAME, RETIRE_VOTE, DecisionPolicy, union_scope
-
-FAIL_LEVELS = {
-    "never": (),
-    "errors": ("error",),
-    "conflicts": ("error", "conflict"),
-    "warnings": ("error", "conflict", "warning"),
-    # Every error and every new conflict, plus only the warnings listed in TAMPER_CODE_DOCS (see below).
-    "tamper": ("error", "conflict"),
-}
 
 # The one place that defines which warnings `--fail-on tamper` treats as tampering. Anything not listed
 # here (notably an agent-accepted decision nobody has confirmed yet) stays a plain warning.
@@ -125,6 +120,7 @@ class ReviewReport:
     merge_base: str | None = None
     # For every decision accepted in this change: the other accepted decisions covering its scope or topic (a person reads them).
     covering: list[candidates.Covering] = field(default_factory=list)
+    impact: ReviewImpact | None = None
 
     def count(self, level: str, *, new_only: bool = True) -> int:
         return sum(1 for finding in self.findings if finding.level == level and (finding.new or not new_only))
@@ -208,7 +204,7 @@ def verify_worktree(root: str | Path, directory: str = ".decisions") -> verify.V
     """Whole-history integrity check of the records on disk (see decigraph.verify)."""
     state = worktree_state(root, directory)
     titles = {identifier: decision.title for identifier, decision in state.decisions.items()}
-    from decigraph import merge_driver, quorum
+    from decigraph import approval_evidence, merge_driver, quorum
     from decigraph.service.policy import DecisionPolicy
     config_problem = None
     try:
@@ -216,10 +212,14 @@ def verify_worktree(root: str | Path, directory: str = ".decisions") -> verify.V
     except Exception as error:
         policy = DecisionPolicy()
         config_problem = f"{directory}/{CONFIG_FILENAME} cannot be used: {error}"
+    from decigraph.merge_evidence import MergeEvidence
+    lookup = approval_evidence.snapshot_lookup(root, directory, states=(state,))
+    evidence = MergeEvidence(lookup, policy.required_approvals,
+                             historical_policy=lambda: quorum.policy_history(root, directory))
     result = verify.verify_history(state.hashed_events(), state.decision_hashes, titles, state.unreadable,
                                    sorted(state.stray), policy.clock_skew,
                                    merge_parents=merge_driver.unrepaired_parents(Path(root) / directory, state.decision_hashes),
-                                   statuses=_statuses(state))
+                                   statuses=_statuses(state), evidence=evidence)
     for path in state.conflicted:
         result.issues.append(verify.Issue("conflict_markers", "error", verify.conflict_message(path), path=path))
     for event_id, paths in sorted(state.duplicate_events.items()):
@@ -229,7 +229,8 @@ def verify_worktree(root: str | Path, directory: str = ".decisions") -> verify.V
     # H23: the quorum cross-check (approvals vs journal, approvers, no self-approval, agent-accept ban).
     result.issues.extend(quorum.check_accepted(
         state.decisions, state.events, policy, required_at=quorum.required_history(root, directory),
-        policy_at=quorum.policy_history(root, directory, defaults_before_first=True)).issues)
+        policy_at=quorum.policy_history(root, directory, defaults_before_first=True),
+        approval_lookup=lookup).issues)
     result.issues.extend(verify.edge_issues(state.edges, state.edge_hashes, state.hashed_events(), titles))
     result.issues.extend(replay_issues(root, directory, state, policy))
     if config_problem:
@@ -679,13 +680,13 @@ def _tip_policy_findings(root: Path, base: str, base_commit: str, shallow: bool,
 
 
 def _quorum_findings(root: Path, base_commit: str, directory: str, policy: DecisionPolicy, before: State,
-                     after: State, new_events: list[JournalEvent]) -> list[Finding]:
+                     after: State, new_events: list[JournalEvent], head: str | None = None) -> list[Finding]:
     """H23: every touched accepted decision is cross-checked against its own journal and the base policy.
 
     A decision file written already accepted (forged approvals, a hand-edited propose event) has hashes that
     match and no approve event, so the hash checks pass; only this comparison catches it.
     """
-    from decigraph import quorum
+    from decigraph import approval_evidence, quorum
     touched = {identifier for identifier, digest in after.decision_hashes.items()
                if before.decision_hashes.get(identifier) != digest}
     touched |= {decision_id for event in new_events for decision_id in event.decision_ids}
@@ -698,7 +699,8 @@ def _quorum_findings(root: Path, base_commit: str, directory: str, policy: Decis
                                    required_at=quorum.required_history(root, directory, base_commit),
                                    policy_at=quorum.policy_history(root, directory, base_commit,
                                                                    defaults_before_first=True),
-                                   strict=newly, only=touched)
+                                   strict=newly, only=touched, approval_lookup=approval_evidence.snapshot_lookup(
+                                       root, directory, head or "HEAD", states=(before, after)))
     return [Finding(issue.code, issue.level, issue.message, issue.decision_ids) for issue in result.issues]
 
 
@@ -1194,7 +1196,7 @@ def _record_findings(identifier: str, decision: Decision, previous: Decision | N
                      new_events: list[verify.HashedEvent], current_hash: str | None, directory: str,
                      all_events: list[verify.HashedEvent] | None = None, changed: bool = True,
                      groups: dict[str, list[verify.HashedEvent]] | None = None,
-                     indexes: tuple[dict, dict] | None = None) -> list[Finding]:
+                     indexes: tuple[dict, dict] | None = None, *, evidence=None) -> list[Finding]:
     """A decision file changed (or got new events) in this review: the newest event that wrote it must vouch for it.
 
     "Newest" is judged over ALL events of the merged tree, exactly as ``verify`` does, so the two always agree:
@@ -1224,10 +1226,10 @@ def _record_findings(identifier: str, decision: Decision, previous: Decision | N
     if status in ("ok", "mismatch"):
         group = (groups if groups is not None else verify.group_by_primary(pool)).get(identifier, [])
         new_ids = {item.event.event_id for item in new_events}
-        for item in (verify.dropped_changes(group, identifier, current_hash) if verify.has_fork(group) else []):
+        for item in (verify.dropped_changes(group, identifier, current_hash, evidence=evidence) if verify.has_fork(group) else []):
             found.append(Finding("merge_dropped_change", "warning", verify.dropped_message(decision.title, item),
                                  (identifier,), path, new=item.event.event_id in new_ids or changed))
-        for item in (verify.dropped_changes(group, identifier, current_hash, recorded=True) if verify.has_fork(group) else []):
+        for item in (verify.dropped_changes(group, identifier, current_hash, recorded=True, evidence=evidence) if verify.has_fork(group) else []):
             found.append(Finding("merge_dropped_change_recorded", "info",
                                  verify.recorded_dropped_message(decision.title, item), (identifier,), path))
     return found
@@ -1437,33 +1439,21 @@ def _cluster_candidate_findings(items, before: State) -> list[Finding]:
         return old is None or old.status != "accepted"
 
     pair_codes = (candidates.CONFLICT_CODE, candidates.TRIAGE_CODE)
-    parent: dict[str, str] = {}
-
-    def find(node: str) -> str:
-        while parent[node] != node:
-            parent[node] = parent[parent[node]]
-            node = parent[node]
-        return node
-
     pairs = [item for item in items if item.code in pair_codes and len(item.decision_ids) == 2
              and all(fresh(identifier) for identifier in item.decision_ids)]
-    for item in pairs:
-        for identifier in item.decision_ids:
-            parent.setdefault(identifier, identifier)
-        parent[find(item.decision_ids[0])] = find(item.decision_ids[1])
-    members: dict[str, set[str]] = {}
-    for identifier in parent:
-        members.setdefault(find(identifier), set()).add(identifier)
+    groups = (connected_groups(relationship_projection((), (tuple(item.decision_ids) for item in pairs), directed=False))
+              if pairs else [])
+    root_for = {identifier: group[0] for group in groups for identifier in group}
     pair_count: dict[str, int] = {}
     for item in pairs:
-        root = find(item.decision_ids[0])
+        root = root_for[item.decision_ids[0]]
         pair_count[root] = pair_count.get(root, 0) + 1
     # a tree of pairs (one new decision against several) is not a template flood: needs at least as many pairs as decisions
-    clusters = {root: ids for root, ids in members.items()
-                if len(ids) >= CLUSTER_MIN_DECISIONS and pair_count.get(root, 0) >= len(ids)}
+    clusters = {group[0] for group in groups
+                if len(group) >= CLUSTER_MIN_DECISIONS and pair_count.get(group[0], 0) >= len(group)}
     clustered: dict[tuple[str, str], list] = {}
     for item in pairs:
-        root = find(item.decision_ids[0])
+        root = root_for[item.decision_ids[0]]
         if root in clusters:
             clustered.setdefault((root, item.code), []).append(item)
     absorbed = {id(item) for group in clustered.values() for item in group}
@@ -1574,7 +1564,7 @@ def _bulk_waiver_findings(new_events: list[JournalEvent]) -> list[Finding]:
     return found
 
 
-def _merge_choice_findings(after: State, new_events: list[JournalEvent], titles: dict[str, str]) -> list[Finding]:
+def _merge_choice_findings(after: State, new_events: list[JournalEvent], titles: dict[str, str], *, evidence=None) -> list[Finding]:
     """What a ``decigraph repair`` in this change recorded, visible in the PR comment (warnings, not just info).
 
     ``rejection_overridden``: a person kept a file over another person's reject (``--keep-over-rejection``); the
@@ -1605,7 +1595,7 @@ def _merge_choice_findings(after: State, new_events: list[JournalEvent], titles:
         current = after.decision_hashes.get(identifier)
         if "dropped" not in (event.note or "") or not verify.has_fork(group):
             continue
-        dropped = [item for item in verify.dropped_changes(group, identifier, current, recorded=True)
+        dropped = [item for item in verify.dropped_changes(group, identifier, current, recorded=True, evidence=evidence)
                    if item.event.action in ("accept", "deprecate", "implement", "supersede")
                    or (item.event.action == "reject" and not overridden)]
         if dropped:
@@ -1998,6 +1988,17 @@ def review(root: str | Path, base: str, head: str | None = None, *, directory: s
         return ", ".join(names[:3]) + (f" and {len(names) - 3} more" if len(names) > 3 else "")
 
     policy, policy_findings = _policy_findings(root, base_commit, head, directory, platform)
+    from decigraph.approval_evidence import snapshot_lookup
+    from decigraph.merge_evidence import MergeEvidence
+    from decigraph import quorum
+    evidence = MergeEvidence(snapshot_lookup(root, directory, head or "HEAD", states=(before, after)),
+                             policy.required_approvals, historical_policy=lambda: quorum.policy_history(root, directory, base_commit),
+                             new_events={event.event_id for event in new_events})
+    touched_merges = {identifier for identifier, digest in after.decision_hashes.items()
+                      if before.decision_hashes.get(identifier) != digest}
+    touched_merges.update(identifier for event in new_events for identifier in event.decision_ids)
+    merge_ids = {event.event_id for event in after.events if event.action == verify.MERGE
+                 and event.decision_ids and event.decision_ids[0] in touched_merges}
     policy_unsigned = _policy_history_findings(root, base_commit, head, directory, policy, policy_findings)
     report.findings.extend(policy_findings)
     report.findings.extend(policy_unsigned)
@@ -2013,12 +2014,12 @@ def review(root: str | Path, base: str, head: str | None = None, *, directory: s
                                    f"'{report.titles.get(issue.decision_ids[0], issue.decision_ids[0])}': {issue.message}",
                                    issue.decision_ids)
                            for issue in [*verify.check_relinks(after.hashed_events(), {e.event_id for e in new_events}),
-                                         *verify.check_merges(after.hashed_events(), {e.event_id for e in new_events})])
+                                         *verify.check_merges(after.hashed_events(), merge_ids, evidence=evidence)])
     report.findings.extend(_regression_findings(before, after, report.titles))
-    report.findings.extend(_merge_choice_findings(after, new_events, report.titles))
+    report.findings.extend(_merge_choice_findings(after, new_events, report.titles, evidence=evidence))
     report.findings.extend(_retired_quorum_findings(policy, before, after, new_events))
     report.findings.extend(_policy_violations(policy, new_events, after, before))
-    report.findings.extend(_quorum_findings(root, base_commit, directory, policy, before, after, new_events))
+    report.findings.extend(_quorum_findings(root, base_commit, directory, policy, before, after, new_events, head))
     report.findings.extend(_path_violations(policy, new_events, after, before))
     report.findings.extend(_tip_policy_findings(root, base, base_commit, shallow, directory, policy, new_events,
                                                 after, before, report.findings))
@@ -2087,7 +2088,7 @@ def review(root: str | Path, base: str, head: str | None = None, *, directory: s
             continue
         report.findings.extend(_record_findings(
             identifier, after.decisions[identifier], before.decisions.get(identifier), new_hashed,
-            after.decision_hashes.get(identifier), directory, all_after, changed, groups, (new_index, all_index)))
+            after.decision_hashes.get(identifier), directory, all_after, changed, groups, (new_index, all_index), evidence=evidence))
     for identifier, decision in before.decisions.items():
         if identifier not in after.decisions:
             report.changes.append(DecisionChange(decision, "removed", decision.status, None, "not recorded"))
@@ -2109,6 +2110,7 @@ def review(root: str | Path, base: str, head: str | None = None, *, directory: s
                 + ". Deprecate or supersede decisions instead so their history is kept.",
                 (identifier,), shown))
     report.touched = set(touched)
+    report.impact = review_impact(before.decisions, before.edges, after.decisions, after.edges)
     report.edges_added = [edge for identifier, edge in after.edges.items() if identifier not in before.edges]
     report.edges_removed = [edge for identifier, edge in before.edges.items() if identifier not in after.edges]
     changed_edges = {identifier for identifier in after.edges
@@ -2140,14 +2142,26 @@ def review(root: str | Path, base: str, head: str | None = None, *, directory: s
                                                       overlaps=False if many else touched)
     if many:       # H62: thousands of changed decisions: summarise overlap per component instead of listing every pair
         report.findings.extend(_overlap_summaries(after.decisions, touched))
-    known = {(issue.code, issue.decision_ids, issue.edge_id) for issue in before_report.issues}
+    new_errors = set(after_analysis.validation.new_errors_since(before_report))
+    old_cycle_edges = {edge_id for issue in before_report.errors for edge_id in issue.cycle_edge_ids}
     for issue in after_analysis.validation.errors:
         message = issue.message
         if issue.cycle_path:
             message += ": " + " -> ".join(
                 f"'{report.titles.get(identifier, identifier)}'" for identifier in issue.cycle_path)
+        if issue.cycle_edge_ids:
+            introduced = sorted(set(issue.cycle_edge_ids) - old_cycle_edges)
+            if introduced:
+                descriptions = []
+                for edge_id in introduced[:10]:
+                    edge = after.edges[edge_id]
+                    descriptions.append(f"'{report.titles.get(edge.source_id, edge.source_id)}' -> "
+                                        f"'{report.titles.get(edge.target_id, edge.target_id)}'")
+                message += "; newly cyclic edges: " + ", ".join(descriptions)
+                if len(introduced) > 10:
+                    message += f" (+{len(introduced) - 10} more)"
         report.findings.append(Finding(issue.code, "error", message, issue.decision_ids,
-                                       new=(issue.code, issue.decision_ids, issue.edge_id) not in known))
+                                       new=issue in new_errors))
     for issue in after_analysis.validation.warnings:
         if issue.code == "unconfirmed_agent_decision" and set(issue.decision_ids) & touched:
             title = report.titles.get(issue.decision_ids[0], issue.decision_ids[0])
@@ -2270,7 +2284,7 @@ def to_markdown(report: ReviewReport, *, fail_on: str = "conflicts", max_files: 
     existing = [finding for finding in report.findings
                 if not finding.new and finding.level in ("conflict", "error", "warning")]
     shown = report.findings if show_existing else [finding for finding in report.findings if finding.new or finding not in existing]
-    row_cap = len(report.findings) + len(report.changes) + 1 if show_all else max_rows
+    row_cap = sys.maxsize if show_all else max_rows
     conflict_rows = [finding for finding in shown if finding.level == "conflict"]
     if conflict_rows:
         lines += ["### Conflicting decisions", "", "| Decision | Conflicts with | Introduced here |", "|---|---|---|"]
@@ -2294,6 +2308,28 @@ def to_markdown(report: ReviewReport, *, fail_on: str = "conflicts", max_files: 
             lines += ["", _more(problem_rows, row_cap, "problems"),
                       f"More than {row_cap} problems: " + ", ".join(
                           f"{code}: {count}" for code, count in sorted(totals.items(), key=lambda pair: (-pair[1], pair[0])))]
+        lines.append("")
+
+    impact = report.impact
+    if impact and (impact.dependent_revalidation or impact.conflict_revalidation or impact.unavailable_dependencies):
+        lines += ["### Decision impact (review candidates, not proven contradictions)", "",
+                  f"{len(impact.dependent_revalidation)} dependent decision(s) and "
+                  f"{len(impact.conflict_revalidation)} conflict endpoint(s) require revalidation.", ""]
+        for identifier in impact.dependent_revalidation[:row_cap]:
+            path = impact.path(identifier, after=True) or impact.path(identifier, after=False)
+            witness = " -> ".join(_name(report, item) for item in path[:8]) if path else "changed dependency"
+            if path and len(path) > 8:
+                witness += f" ... ({len(path)} decisions)"
+            lines.append(f"- {_cell(_name(report, identifier))}: {_cell(witness)}")
+        if len(impact.dependent_revalidation) > row_cap:
+            lines.append(f"... {len(impact.dependent_revalidation) - row_cap} more; use --format json.")
+        for identifier in impact.conflict_revalidation[:row_cap]:
+            lines.append(f"- Revalidate conflict endpoint: {_cell(_name(report, identifier))}")
+        for item in impact.unavailable_dependencies[:row_cap]:
+            lines.append(f"- Revalidate explicit dependency: {_cell(_name(report, item['decision_id']))} -> "
+                         f"{_cell(_name(report, item['target_id']))} ({_cell(item['target_status'])})")
+        if impact.potentially_affected_paths:
+            lines.append("- Potential code scopes: " + _cell(", ".join(impact.potentially_affected_paths[:row_cap])))
         lines.append("")
 
     if report.corrections:
@@ -2423,6 +2459,7 @@ def to_json(report: ReviewReport, *, fail_on: str = "conflicts") -> dict:
         "base": report.base,
         "head": report.head,
         "shallow_history": report.shallow,
+        "impact": report.impact.to_json() if report.impact else None,
         "failed": report.failed(fail_on),
         "counts": {level: report.count(level) for level in ("error", "conflict", "warning", "info")},
         "findings": [{"code": f.code, "level": f.level, "message": f.message, "decision_ids": list(f.decision_ids),

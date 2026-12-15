@@ -41,3 +41,85 @@ def test_unparseable_files_are_all_reported(tmp_path):
     with pytest.raises(RepositoryUnreadable) as info:
         repo.list_all()
     assert set(info.value.paths) == {bad1, bad2}
+
+
+@pytest.mark.parametrize("bulk", [False, True])
+def test_transient_read_error_never_caches_missing_head(tmp_path, monkeypatch, bulk):
+    from pathlib import Path
+    from decigraph.integrity import file_hash
+
+    repo = JournalRepository(tmp_path / ".decisions")
+    first = event()
+    path = repo.path_for(first)
+    path.write_text(serialize_event(first), encoding="utf-8")
+    expected = file_hash(path)
+    decision_id = first.decision_ids[0]
+    original = Path.read_text
+    failures = 1
+
+    def interrupted_read(self, *args, **kwargs):
+        nonlocal failures
+        if self == path and failures:
+            failures -= 1
+            raise OSError("interrupted journal read")
+        return original(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "read_text", interrupted_read)
+    if bulk:
+        assert repo.previous_hashes([decision_id]) == {decision_id: expected}
+    else:
+        assert repo.previous_hash(decision_id) == expected
+    assert failures == 0
+    assert repo.previous_hash(decision_id) == expected
+
+
+@pytest.mark.parametrize("cache_disabled", ["0", "1"])
+def test_persistent_io_error_cannot_start_another_chain(tmp_path, monkeypatch, cache_disabled):
+    from pathlib import Path
+    monkeypatch.setenv("DECIGRAPH_NO_CACHE", cache_disabled)
+    repo = JournalRepository(tmp_path / ".decisions")
+    first = event()
+    path = repo.path_for(first)
+    path.write_text(serialize_event(first), encoding="utf-8")
+    original = Path.read_text
+
+    def failed_read(self, *args, **kwargs):
+        if self == path:
+            raise OSError("unreadable journal")
+        return original(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "read_text", failed_read)
+    with pytest.raises(RepositoryUnreadable) as error:
+        repo.previous_hash(first.decision_ids[0])
+    assert error.value.paths == [path]
+
+
+@pytest.mark.parametrize("malformed", [
+    '{"decision_ids": 1}',
+    '{"decision_ids": {"bad": 1}}',
+    '{"changes": 1}',
+    '{"changes": [{"kind": "decision", "record_id": [], "after_hash": "x"}]}',
+])
+def test_malformed_metadata_does_not_prevent_head_lookup(tmp_path, malformed):
+    from decigraph.integrity import file_hash
+
+    repo = JournalRepository(tmp_path / ".decisions")
+    first = event()
+    path = repo.path_for(first)
+    path.write_text(serialize_event(first), encoding="utf-8")
+    (repo.storage_dir / "zzz.json").write_text(malformed, encoding="utf-8")
+    assert repo.previous_hash(first.decision_ids[0]) == file_hash(path)
+    with pytest.raises(RepositoryUnreadable):
+        repo.list_all()
+
+
+def test_journal_directory_failure_is_not_empty_history(tmp_path):
+    repo = JournalRepository(tmp_path / ".decisions")
+    assert repo.list_all() == []
+    assert repo.previous_hash("new") is None
+    repo.storage_dir.rmdir()
+    with pytest.raises(RepositoryUnreadable) as error:
+        repo.list_all()
+    assert error.value.paths == [repo.storage_dir]
+    with pytest.raises(RepositoryUnreadable):
+        repo.previous_hash("new")

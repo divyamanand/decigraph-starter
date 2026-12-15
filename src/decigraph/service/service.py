@@ -13,6 +13,8 @@ from decigraph import gitio, importer, index_cache, meta_index, overlap, path_in
 from decigraph.diagnose import describe_validation_error, unreadable_reason
 from decigraph.integrity import content_hash
 from decigraph.graph.builder import GraphBuilder
+from decigraph.graph.engine import incident_records, record_projections
+from decigraph.graph.impact import ImpactReport, Operation, analyze_impact
 from decigraph.graph.models import Edge
 from decigraph.graph.relationships import RelationType, relationship_spec
 from decigraph.graph.repository import JSONEdgeRepository, serialize_edge
@@ -26,7 +28,7 @@ from decigraph.service.errors import (
     GraphRuleViolation, InvalidAction, NotFound, PolicyViolation, RepositoryUnreadable,
 )
 from decigraph.service.lazy_graph import LazyGraph
-from decigraph.service.journal import JournalEvent, JournalRepository, RecordChange, serialize_event
+from decigraph.service.journal import JournalEvent, JournalRepository, RecordChange, VoteBinding, serialize_event
 from decigraph.service.lock import ActionLock
 from decigraph.service.policy import RETIRE_VOTE, DecisionPolicy, union_scope
 from decigraph.service.results import (
@@ -881,7 +883,8 @@ class DecisionService:
         found = self._applicable_fast(path) if wanted == {"accepted"} and decisions is None else None
         if found is None:
             own_load = decisions is None
-            tree = path_index.fingerprint(self.decisions.storage_dir)     # before reading, so a change meanwhile shows
+            tree = (path_index.fingerprint(self.decisions.storage_dir)
+                    if own_load and wanted == {"accepted"} else None)
             if own_load:
                 decisions, _ = self._load()
             found = []
@@ -919,6 +922,27 @@ class DecisionService:
             return None
         return found
 
+    def impact(self, decision_id: str, *, operation: Operation = "change", replacement_id: str | None = None,
+               proposed_paths: list[str] | None = None, proposed_components: list[str] | None = None,
+               proposed_dependencies: list[str] | None = None) -> ImpactReport:
+        """Read-only impact simulation; does not authorize or persist changes."""
+        with self._lock:
+            decisions, edges = self._load()
+            subject = self._require(decisions, decision_id)
+            replacement = self._require(decisions, replacement_id).id if replacement_id is not None else None
+            scope = None
+            if proposed_paths is not None or proposed_components is not None:
+                data = subject.scope.model_dump(mode="python")
+                if proposed_paths is not None:
+                    data["paths"] = proposed_paths
+                if proposed_components is not None:
+                    data["components"] = proposed_components
+                scope = Scope.model_validate(data)
+            dependencies = ([self._require(decisions, item).id for item in proposed_dependencies]
+                            if proposed_dependencies is not None else None)
+            return analyze_impact(decisions, edges, subject.id, operation=operation, replacement_id=replacement,
+                                  proposed_scope=scope, proposed_dependencies=dependencies)
+
     def related(self, decision_id: str, *, relation: RelationType | str | None = None,
                 direction: str = "both") -> list[RelatedDecision]:
         """Neighbours of a decision, described from that decision's point of view."""
@@ -929,9 +953,8 @@ class DecisionService:
         decision_id = self._require(decisions, decision_id).id
         by_id = {decision.id: decision for decision in decisions}
         found: list[RelatedDecision] = []
-        for edge in edges:
-            if decision_id not in (edge.source_id, edge.target_id) or (wanted and edge.relation != wanted):
-                continue
+        projections = record_projections((), (edge for edge in edges if wanted is None or edge.relation == wanted))
+        for edge in incident_records(projections, decision_id, relation=wanted):
             other = by_id.get(edge.target_id if edge.source_id == decision_id else edge.source_id)
             if other is None:
                 continue  # dangling edge: reported by validate(), not shown as a neighbour
@@ -1123,6 +1146,19 @@ class DecisionService:
         a broken journal chain), so validate and verify cannot disagree.
         """
         decisions, edges = self._load()
+        report = self._validate_snapshot(decisions, edges, check_files=check_files)
+        if check_integrity:
+            from decigraph import review as review_module
+            result = review_module.verify_worktree(self.repository_root, self.base_dir.name)
+            report.issues.extend(ValidationIssue(issue.code, issue.level, issue.message, tuple(issue.decision_ids))
+                                 for issue in result.issues)
+            if check_files:
+                report.issues.sort(key=lambda item: (item.severity, item.code, item.edge_id or "", item.decision_ids))
+        return report
+
+    def _validate_snapshot(self, decisions: list[Decision], edges: list[Edge], *,
+                           check_files: bool = False) -> ValidationReport:
+        """Validate already captured canonical records without another storage read."""
         report = self._validator.validate(decisions, edges)
         for duplicate, twin in overlap.duplicate_pairs(decisions):
             report.issues.append(ValidationIssue(
@@ -1130,11 +1166,6 @@ class DecisionService:
                 f"Decision '{duplicate.title}' ({duplicate.short_id}) has the same title as accepted decision "
                 f"{twin.short_id} and an overlapping scope; consider supersede or comment",
                 (duplicate.id, twin.id)))
-        if check_integrity:
-            from decigraph import review as review_module
-            result = review_module.verify_worktree(self.repository_root, self.base_dir.name)
-            report.issues.extend(ValidationIssue(issue.code, issue.level, issue.message, tuple(issue.decision_ids))
-                                 for issue in result.issues)
         if check_files:
             report.issues.extend(self._freshness_issues(decisions, self._clock().date()))
             report.issues.sort(key=lambda item: (item.severity, item.code, item.edge_id or "", item.decision_ids))
@@ -1654,8 +1685,7 @@ class DecisionService:
         before_report = self._validator.validate(list(old_decisions.values()), before.edges, known_ids=before.ids)
         after_report = self._validator.validate(list(new_decisions.values()), list(new_edges.values()),
                                                 known_ids=before.ids | set(new_decisions))
-        known_errors = {_issue_key(issue) for issue in before_report.errors}
-        new_errors = [issue for issue in after_report.errors if _issue_key(issue) not in known_errors]
+        new_errors = after_report.new_errors_since(before_report)
         if new_errors:
             raise GraphRuleViolation(
                 f"{action} refused: " + "; ".join(issue.message for issue in new_errors), new_errors)
@@ -1669,11 +1699,20 @@ class DecisionService:
         changes: list[RecordChange] = []
         for decision in put_decisions:
             previous = old_decisions.get(decision.id)
+            vote = None
+            if actor.kind == "human" and action in {"approve", "accept", "correct", "supersede"}:
+                signoff = next((s for s in decision.approvals if s.by.lower() == actor.label() and s.at == now), None)
+                if signoff is not None and decision.status in {"proposed", "accepted"}:
+                    wording = action == "correct" and previous is not None and previous.status == decision.status == "accepted" \
+                        and note.startswith("wording-only: ")
+                    vote = VoteBinding(digest=decision.text_digest(), at=signoff.at,
+                                       before_text=previous.text_fields() if wording else None,
+                                       after_text=decision.text_fields() if wording else None)
             changes.append(RecordChange(
                 record_id=decision.id, kind="decision", change="updated" if previous else "created",
                 before_revision=previous.revision if previous else None, after_revision=decision.revision,
                 before_status=previous.status if previous else None, after_status=decision.status,
-                after_hash=content_hash(decision_texts[decision.id]),
+                after_hash=content_hash(decision_texts[decision.id]), vote=vote,
             ))
         for edge in put_edges:
             changes.append(RecordChange(record_id=edge.edge_id, kind="edge",

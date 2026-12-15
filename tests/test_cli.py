@@ -197,3 +197,33 @@ def test_no_command_prints_help_and_version(cli, capsys):
     with pytest.raises(SystemExit):
         main(["--version"])
     assert capsys.readouterr().out.startswith("decigraph ")
+
+
+def test_impact_simulation(cli):
+    cli("init")
+    store = propose(cli, "Database")
+    api = propose(cli, "API")
+    cli("link", api, "depends_on", store)
+    store_id = cli.json("show", store)["decision"]["id"]
+    api_id = cli.json("show", api)["decision"]["id"]
+    result = cli.json("impact", store, "--operation", "remove", "--explain", api)
+    assert result["directly_affected"] == [api_id]
+    assert result["explanation"]["downstream_before"] == [api_id, store_id]
+    assert result["explanation"]["downstream_after"] is None
+    assert cli.json("show", store)["decision"]["id"] == store_id
+
+
+def test_read_only_cli_does_not_eagerly_import_review_engine(cli):
+    import os
+    from pathlib import Path
+    import subprocess
+    import sys
+
+    cli("init")
+    propose(cli, "Database", "--path", "src/db")
+    source = Path(__file__).resolve().parents[1] / "src"
+    code = ("import sys; from decigraph.cli import main; "
+            "assert main(['why', 'src/db/file.py', '--json']) == 0; "
+            "assert not {'decigraph.review', 'decigraph.candidates', 'networkx'} & sys.modules.keys()")
+    subprocess.run([sys.executable, "-c", code], cwd=cli.repo,
+                   env={**os.environ, "PYTHONPATH": str(source)}, check=True, capture_output=True, text=True)

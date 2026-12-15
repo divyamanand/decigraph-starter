@@ -115,7 +115,8 @@ def test_hand_edits_deletions_and_conflict_markers_are_reported(project):
     pg_file.write_text(pg_file.read_text(encoding="utf-8").replace("title: Use PostgreSQL", "title: Use Postgres 17"), encoding="utf-8")
     service.decisions.path_for(rest.id).unlink()
     report = review.review(repo, "main")
-    assert codes(report, "warning") == [] and codes(report, "error") == ["accepted_content_changed", "approval_content_changed", "decision_removed", "unjournaled_change"]
+    assert codes(report, "warning") == [] and codes(report, "error") == ["accepted_content_changed", "accepted_without_quorum", "approval_content_changed",
+                                                               "approval_provenance_missing", "decision_removed", "unjournaled_change"]
     assert {c.change for c in report.changes} == {"changed", "removed"}
     assert next(f for f in report.findings if f.code == "unjournaled_change").path.endswith(pg.id + ".md")
 
@@ -169,3 +170,54 @@ def test_agent_cannot_unlink_conflict_so_removal_never_vanishes_silently(project
     assert set(removed[0].decision_ids) == {mongo.id, pg.id}
     assert "accepted_decisions_conflict" not in codes(report) and report.failed("warnings")
     assert not report.failed("conflicts")
+
+
+def test_pr_review_reports_impact_of_retired_dependency(project):
+    repo, service, pg, rest = project
+    git(repo, "checkout", "-q", "main")
+    service.link(rest.id, "depends_on", pg.id, actor=ASHA)
+    commit(repo, "Record dependency")
+    git(repo, "checkout", "-q", "-b", "impact")
+    replacement = accepted(service, "Replacement database", paths=["src/db"])
+    service.supersede(pg.id, replacement.id, actor=ASHA)
+    report = review.review(repo, "main")
+    assert rest.id in report.impact.dependent_revalidation
+    assert report.impact.path(rest.id, after=True) == [rest.id, pg.id]
+    assert report.impact.unavailable_dependencies[0]["target_status"] == "superseded"
+    assert "Decision impact" in review.to_markdown(report)
+    assert rest.id in review.to_json(report)["impact"]["dependent_revalidation"]
+
+
+def test_pr_review_detects_new_cycle_despite_existing_cycle(project):
+    from decigraph import Edge
+    repo, service, pg, rest = project
+    git(repo, "checkout", "-q", "main")
+    a = accepted(service, "First independent choice")
+    b = accepted(service, "Second independent choice")
+    for source, target in ((pg, rest), (rest, pg)):
+        service.edges.create(Edge.create(source.id, "depends_on", target.id))
+    commit(repo, "Existing invalid cycle")
+    git(repo, "checkout", "-q", "-b", "new-cycle")
+    for source, target in ((a, b), (b, a)):
+        service.edges.create(Edge.create(source.id, "depends_on", target.id))
+    report = review.review(repo, "main")
+    cycles = [finding for finding in report.findings if finding.code == "depends_on_cycle"]
+    assert len(cycles) == 2
+    assert {frozenset(finding.decision_ids) for finding in cycles if finding.new} == {frozenset((a.id, b.id))}
+    assert report.failed("errors")
+
+
+def test_pr_review_detects_new_cycle_edge_within_existing_component(project):
+    from decigraph import Edge
+    repo, service, pg, rest = project
+    git(repo, "checkout", "-q", "main")
+    third = accepted(service, "Third choice")
+    for source, target in ((pg, rest), (rest, third), (third, pg)):
+        service.edges.create(Edge.create(source.id, "depends_on", target.id))
+    commit(repo, "Existing cyclic component")
+    git(repo, "checkout", "-q", "-b", "new-chord")
+    service.edges.create(Edge.create(pg.id, "depends_on", third.id))
+    report = review.review(repo, "main")
+    cycles = [finding for finding in report.findings if finding.code == "depends_on_cycle"]
+    assert len(cycles) == 1 and cycles[0].new
+    assert "newly cyclic edges" in cycles[0].message

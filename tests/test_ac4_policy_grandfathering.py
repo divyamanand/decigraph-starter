@@ -125,3 +125,31 @@ def test_review_of_a_comment_on_an_old_decision_passes_after_the_tightening(git_
     commit(git_repo, "comment")
     report = review.review(git_repo, "main", "HEAD")
     assert not [f for f in report.findings if f.code in ("accepted_without_quorum", "policy_violation")], report.findings
+
+
+def test_tightening_both_rules_counts_one_grandfathered_decision(git_repo, monkeypatch, capsys):
+    monkeypatch.chdir(git_repo)
+    config(git_repo, "allow_self_approval: true\n")
+    commit(git_repo, "init", when=NOW - timedelta(days=9))
+    self_accept(git_repo, NOW - timedelta(days=5))
+    commit(git_repo, "accept", when=NOW - timedelta(days=5))
+    config(git_repo, TIGHT + "required_approvals: 2\n")
+    commit(git_repo, "tighten", when=NOW - timedelta(days=1))
+    code, data = validate(capsys)
+    assert code == 0, data
+    assert data["quorum"]["grandfathered"] == 1
+
+
+def test_history_uses_the_project_policy_once_from_a_nested_root(git_repo):
+    from decigraph.quorum import policy_history, required_history
+
+    project = git_repo / "project"
+    other = project / "project"
+    other.mkdir(parents=True)
+    config(project, TIGHT + "required_approvals: 2\n")
+    commit(git_repo, "project policy", NOW - timedelta(days=5))
+    config(other, "allow_self_approval: true\n")
+    commit(git_repo, "unrelated policy", NOW - timedelta(days=1))
+    accepted_at = NOW - timedelta(days=3)
+    assert required_history(project)(accepted_at) == 2
+    assert policy_history(project)(accepted_at).allow_self_approval is False

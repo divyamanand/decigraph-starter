@@ -149,8 +149,8 @@ def test_bare_review_says_so_when_history_cannot_attribute(git_repo, tmp_path):
     service.comment(pg.id, actor=BEN, text="b")
     commit(git_repo, "x", author=("Ben Okoro", "ben@example.com"))
     clone = tmp_path / "shallow"
-    subprocess.run(["git", "clone", "-q", "--depth", "1", "--no-single-branch", f"file://{git_repo}", str(clone)],
-                   check=True, capture_output=True)
+    subprocess.run(["git", "clone", "-q", "--depth", "1", "--no-single-branch", git_repo.resolve().as_uri(), str(clone)],
+                   check=True, capture_output=True, timeout=90)
     git(clone, "checkout", "-q", "feature")
     report = review.review(clone, "origin/main")
     assert ("actor_unchecked", "warning") in found(report)

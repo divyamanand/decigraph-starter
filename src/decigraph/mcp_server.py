@@ -196,6 +196,33 @@ def get_decision(
 
 
 @mcp.tool(annotations=READ_ONLY)
+def decision_impact(id: str, operation: Literal["change", "remove", "supersede"] = "change",
+                    replacement_id: str | None = None, proposed_paths: list[str] | None = None,
+                    proposed_components: list[str] | None = None, proposed_dependencies: list[str] | None = None,
+                    explain_id: str | None = None) -> dict[str, Any]:
+    """Simulate a decision change without writing records. Reachability is not proof of contradiction.
+    Pass an empty proposed_dependencies list to remove all outgoing dependencies in the simulation.
+    """
+    def run():
+        service = _service()
+        report = service.impact(id, operation=operation, replacement_id=replacement_id,
+                                proposed_paths=proposed_paths, proposed_components=proposed_components,
+                                proposed_dependencies=proposed_dependencies)
+        data = report.to_json()
+        if explain_id is not None:
+            identifier = service.get(explain_id).id
+            data["explanation"] = {
+                "downstream_before": report.dependency_path(identifier),
+                "upstream_before": report.dependency_path(identifier, upstream=True),
+                "downstream_after": report.dependency_path(identifier, proposed=True),
+                "upstream_after": report.dependency_path(identifier, upstream=True, proposed=True),
+                "simulation_cycle": report.simulation_cycle_path(identifier),
+            }
+        return _with_warnings(data, service)
+    return _guard(run)
+
+
+@mcp.tool(annotations=READ_ONLY)
 def decision_overview() -> dict[str, Any]:
     """Where things stand: counts, proposals waiting for a person, agent decisions awaiting confirmation, problems."""
     def run():

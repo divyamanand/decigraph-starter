@@ -83,9 +83,9 @@ class MetaIndex:
             fd, temp = tempfile.mkstemp(prefix=".meta.", suffix=".tmp", dir=self.file.parent)
             try:
                 with os.fdopen(fd, "w", encoding="utf-8") as handle:
-                    json.dump({"format": _FORMAT, "fingerprint": index_cache._fingerprint(),
-                               "dir": str(self.storage_dir), "rows": rows}, handle, separators=(",", ":"),
-                              ensure_ascii=False)
+                    payload = {"format": _FORMAT, "fingerprint": index_cache._fingerprint(),
+                               "dir": str(self.storage_dir), "rows": rows}
+                    handle.write(json.dumps(payload, separators=(",", ":"), ensure_ascii=False))
                 os.replace(temp, self.file)
             except BaseException:
                 try:

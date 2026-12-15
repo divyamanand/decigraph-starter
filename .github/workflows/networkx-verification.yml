@@ -1,0 +1,219 @@
+name: Phase 1 verification
+
+on:
+  push:
+    branches: ["feat/networkx-graph-engine"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: phase1-verification-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  resolver:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Resolve dependencies with uv
+        run: |
+          set -euo pipefail
+          python -m pip install uv==0.10.0
+          uv --version
+          uv lock
+          uv lock --check
+          sha256sum uv.lock
+          mkdir -p "$RUNNER_TEMP/resolved"
+          cp uv.lock "$RUNNER_TEMP/resolved/uv.lock"
+          git diff -- uv.lock | tee "$RUNNER_TEMP/resolved/resolver.diff"
+          git diff --exit-code -- uv.lock
+      - name: Upload resolver output
+        uses: actions/upload-artifact@v4
+        with:
+          name: phase1-resolver
+          path: ${{ runner.temp }}/resolved/
+      - name: Full checkout bundle for offline verification
+        run: git bundle create "$RUNNER_TEMP/phase1.bundle" --all
+      - uses: actions/upload-artifact@v4
+        with:
+          name: phase1-checkout
+          path: ${{ runner.temp }}/phase1.bundle
+
+  regression:
+    needs: resolver
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/download-artifact@v4
+        with:
+          name: phase1-resolver
+          path: .resolved
+      - name: Install resolved lock
+        run: |
+          set -euo pipefail
+          cp .resolved/uv.lock uv.lock
+          python -m pip install uv==0.10.0
+          uv sync --locked --extra dev
+          .venv/bin/python -c 'import sys, networkx; print(sys.version, networkx.__version__)'
+      - name: Full regression suite
+        run: |
+          set -o pipefail
+          .venv/bin/python -m pytest -q --junitxml=candidate-full.xml 2>&1 | tee candidate-full.log
+      - name: Upload regression evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: phase1-regression
+          path: |
+            candidate-full.xml
+            candidate-full.log
+          if-no-files-found: warn
+
+  scale:
+    needs: resolver
+    # Public-repository standard runners only; no paid or self-hosted capacity.
+    # Predeclare both lanes; a favorable result on one cannot excuse the other.
+    name: scale (${{ matrix.arch }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x64
+            runner: ubuntu-24.04
+            artifact_suffix: ""
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+            artifact_suffix: "-arm64"
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: candidate
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: c8220208af057fa4218d3c2dce4acf9be910216e
+          path: baseline
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12.16"
+      - uses: actions/download-artifact@v4
+        with:
+          name: phase1-resolver
+          path: candidate/.resolved
+      - name: Install identical runtime for both revisions
+        id: runtime
+        working-directory: candidate
+        run: |
+          set -euo pipefail
+          cp .resolved/uv.lock uv.lock
+          python -m pip install uv==0.10.0
+          uv sync --locked --extra dev --python "$(command -v python)"
+          .venv/bin/python -c 'import sys, networkx; print(sys.version, networkx.__version__)'
+      - name: Compare baseline and candidate end-to-end scale
+        shell: bash
+        run: |
+          set -uo pipefail
+          root="$PWD"
+          export PYTHONPATH="$root/candidate/scripts"
+          status=0
+          for iteration in 1 2 3; do
+            order=(baseline candidate)
+            if [ "$iteration" = 2 ]; then order=(candidate baseline); fi
+            for checkout in "${order[@]}"; do
+              prefix="$root/$checkout-scale-$iteration"
+              (
+                cd "$root/$checkout"
+                "$root/candidate/.venv/bin/python" "$root/candidate/scripts/benchmark_host.py" "$prefix" \
+                  -p scale_evidence -m scale -s -q tests/test_scale.py \
+                  --junitxml="$prefix.xml"
+              ) 2>&1 | tee "$prefix.log" || status=1
+            done
+          done
+          python "$root/candidate/scripts/summarize_scale.py" "$root" | tee "$root/scale-summary.json" || status=1
+          python candidate/scripts/benchmark_host.py --report scale | tee scale-qualification.json || status=1
+          exit "$status"
+      - name: Upload scale evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: phase1-scale${{ matrix.artifact_suffix }}
+          path: |
+            scale-qualification.json
+            baseline-scale-*
+            candidate-scale-*
+            scale-summary.json
+          if-no-files-found: warn
+      # Both suites must run on the same VM. Hosted jobs with the same
+      # image can receive different CPU families and storage performance.
+      - name: Configure isolated Git identity for scale fixtures
+        id: identity
+        if: "!cancelled() && steps.runtime.outcome == 'success'"
+        shell: bash
+        run: |
+          set -euo pipefail
+          export GIT_CONFIG_GLOBAL="$RUNNER_TEMP/phase1-scale.gitconfig"
+          git config --global user.name "Asha Rao"
+          git config --global user.email "asha@example.com"
+          git config --global commit.gpgsign false
+          echo "GIT_CONFIG_GLOBAL=$GIT_CONFIG_GLOBAL" >> "$GITHUB_ENV"
+          # The AC6 scale fixtures create independent repos and rely on a
+          # default test identity, unlike the ordinary git_repo fixture.
+          probe="$(mktemp -d "$RUNNER_TEMP/phase1-git-probe.XXXXXX")"
+          trap 'rm -rf "$probe"' EXIT
+          git -C "$probe" init -q -b main
+          git -C "$probe" var GIT_AUTHOR_IDENT
+          git -C "$probe" var GIT_COMMITTER_IDENT
+          git -C "$probe" commit --allow-empty -m "Scale fixture identity preflight"
+          git -C "$probe" log -1 --format='%an <%ae> / %cn <%ce>'
+      - name: Compare original supplemental scale cases on the same runner
+        # A primary budget miss must fail the job and still leave all eight
+        # supplemental results available for diagnosis.
+        if: "!cancelled() && steps.identity.outcome == 'success'"
+        shell: bash
+        run: |
+          set -uo pipefail
+          root="$PWD"
+          status=0
+          export PYTHONPATH="$root/candidate/scripts"
+          for checkout in baseline candidate; do
+            prefix="$root/$checkout-supplemental"
+            (
+              cd "$root/$checkout"
+              "$root/candidate/.venv/bin/python" "$root/candidate/scripts/benchmark_host.py" "$prefix" \
+                -p scale_evidence -m scale -s -q \
+                tests/test_status_scale.py tests/test_ac6_bulk_scale.py tests/test_z6_bulk_import.py \
+                --junitxml="$prefix.xml"
+            ) 2>&1 | tee "$prefix.log" || status=1
+          done
+          python candidate/scripts/benchmark_host.py --report supplemental | tee supplemental-qualification.json || status=1
+          exit "$status"
+      - name: Upload supplemental scale evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: phase1-supplemental-scale${{ matrix.artifact_suffix }}
+          path: |
+            supplemental-qualification.json
+            baseline-supplemental-*
+            baseline-supplemental.*
+            candidate-supplemental-*
+            candidate-supplemental.*
+          if-no-files-found: warn
