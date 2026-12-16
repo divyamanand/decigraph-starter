@@ -123,3 +123,52 @@ def test_supersede_binds_both_decision_histories(git_repo, monkeypatch, disable_
     new_comment = earlier.comment(new.id, actor=AUTHOR, text="Replacement").event
     assert old_comment.prev_hash == new_comment.prev_hash == digest
     assert review.verify_worktree(git_repo).ok
+
+
+@pytest.mark.parametrize("fork_replacement", [False, True])
+def test_supersede_refuses_fork_on_either_record_without_partial_write(git_repo, fork_replacement):
+    from decigraph.service.errors import InvalidAction
+    from decigraph.service.journal import JournalEvent, serialize_event
+
+    svc = DecisionService(git_repo, clock=lambda: T0)
+    old = svc.propose(Decision(title="Old storage", summary="S"), actor=AUTHOR).decisions[0]
+    old_tip = svc.accept(old.id, actor=APPROVER).event
+    new = svc.propose(Decision(title="Replacement", summary="S"), actor=AUTHOR).decisions[0]
+    new_tip = svc.accept(new.id, actor=APPROVER).event
+    identifier, tip = (new.id, new_tip) if fork_replacement else (old.id, old_tip)
+    svc.comment(identifier, actor=AUTHOR, text="First branch")
+    other = JournalEvent(timestamp=T0, actor=AUTHOR, action="comment",
+                         decision_ids=[identifier], note="Other branch",
+                         prev_hash=file_hash(svc.journal.path_for(tip)))
+    svc.journal.path_for(other).write_text(serialize_event(other), encoding="utf-8")
+    base = git_repo / ".decisions"
+    def snapshot():
+        return {p.relative_to(base): p.read_bytes()
+                for directory in ("journal", "decisions", "graph/edges")
+                for p in (base / directory).glob("*") if p.is_file()}
+    before = snapshot()
+    with pytest.raises(InvalidAction, match="ambiguous"):
+        svc.supersede(old.id, new.id, actor=APPROVER)
+    assert snapshot() == before
+
+
+def test_supersede_wrong_stream_parent_is_not_valid_ancestry(git_repo):
+    from decigraph.service.errors import InvalidAction
+    from decigraph.service.journal import serialize_event
+
+    svc = DecisionService(git_repo, clock=lambda: T0)
+    old = svc.propose(Decision(title="Old storage", summary="S"), actor=AUTHOR).decisions[0]
+    old_tip = svc.accept(old.id, actor=APPROVER).event
+    new = svc.propose(Decision(title="Replacement", summary="S"), actor=AUTHOR).decisions[0]
+    new_tip = svc.accept(new.id, actor=APPROVER).event
+    joined = svc.supersede(old.id, new.id, actor=APPROVER).event
+    # Both references resolve to real events, but the secondary parent belongs
+    # to the wrong record. The verifier and the next write must reject it.
+    primary = joined.decision_ids[0]
+    secondary = next(identifier for identifier in joined.decision_ids if identifier != primary)
+    changed = {**joined.stream_parents, secondary: joined.stream_parents[primary]}
+    forged = joined.model_copy(update={"stream_parents": changed})
+    svc.journal.path_for(joined).write_text(serialize_event(forged), encoding="utf-8")
+    assert any(issue.code == "chain_broken" for issue in review.verify_worktree(git_repo).issues)
+    with pytest.raises(InvalidAction, match="outside stream"):
+        svc.journal.previous_hash(secondary)
