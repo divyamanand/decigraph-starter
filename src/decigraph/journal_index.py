@@ -141,7 +141,7 @@ class JournalIndex:
 
     # ---------------------------------------------------------------------- queries
 
-    def refresh_causal(self) -> None:
+    def refresh_causal(self, *, include_recorded: bool = False) -> None:
         """Reconstruct write authority from event bytes, not persisted metadata.
 
         Keep the existing advisory index available for its other callers during
@@ -157,7 +157,8 @@ class JournalIndex:
             candidates = graph.heads(stream)
             if len(candidates) == 1:
                 heads[stream] = paths[next(iter(candidates))].name
-        recorded = authoritative_record_entries(self.journal_dir, (graph, paths))
+        recorded = (authoritative_record_entries(self.journal_dir, (graph, paths))
+                    if include_recorded else self.recorded)
         if heads != self.heads or recorded != self.recorded:
             self.heads = heads
             self.recorded = recorded
@@ -179,12 +180,12 @@ class JournalIndex:
 
     def mismatched(self, hashes: dict[str, str]) -> list[str]:
         """Compare with the unique causal writer, never a filename-selected cache entry."""
-        self.refresh_causal()
+        self.refresh_causal(include_recorded=True)
         return [identifier for identifier, current in hashes.items()
                 if identifier in self.recorded and self.recorded[identifier][1] != current]
 
     def recorded_hash(self, decision_id: str) -> str | None:
         """Return the unique causal writer's hash; ambiguous branches are not evidence."""
-        self.refresh_causal()
+        self.refresh_causal(include_recorded=True)
         entry = self.recorded.get(decision_id)
         return entry[1] if entry else None
