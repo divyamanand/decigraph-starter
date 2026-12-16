@@ -154,6 +154,7 @@ def read_causal_snapshot(journal_dir: Path) -> tuple[CausalJournal, dict[str, Pa
         raise RepositoryUnreadable([journal_dir]) from error
     nodes: list[CausalEvent] = []
     by_hash: dict[str, Path] = {}
+    parsed: dict[str, JournalEvent] = {}
     unreadable: dict[Path, str] = {}
     for path in paths:
         try:
@@ -167,12 +168,49 @@ def read_causal_snapshot(journal_dir: Path) -> tuple[CausalJournal, dict[str, Pa
                    if event.decision_ids else {})
         nodes.append(CausalEvent(digest, event.event_id, parents))
         by_hash[digest] = path
+        parsed[digest] = event
     if unreadable:
         raise RepositoryUnreadable(list(unreadable), unreadable)
     try:
-        return CausalJournal(nodes), by_hash
+        graph = CausalJournal(nodes)
     except CausalHistoryError as error:
         raise InvalidAction(f"Cannot extend journal: {error}") from error
+    # A structurally valid join is not automatically an authorized resolution.
+    # Recheck its record evidence before it can become a write predecessor.
+    if any(event.join_parents is not None for event in parsed.values()):
+        from decigraph import verify, quorum, review
+        from decigraph.approval_evidence import snapshot_lookup
+        from decigraph.merge_evidence import MergeEvidence
+        from decigraph.service.policy import DecisionPolicy
+        from decigraph.graph.journal import HashLineage
+
+        hashed = [verify.HashedEvent(event, digest) for digest, event in parsed.items()]
+        explicit = {event.event_id for event in parsed.values() if event.join_parents is not None}
+        issues = verify.check_relinks(hashed, only=explicit)
+        base = journal_dir.parent
+        root, directory = base.parent, base.name
+        policy = DecisionPolicy.load(base)
+        if any(event.action == verify.MERGE and event.event_id in explicit for event in parsed.values()):
+            state = review.worktree_state(root, directory)
+            evidence = MergeEvidence(snapshot_lookup(root, directory, states=(state,)),
+                                     policy.required_approvals,
+                                     historical_policy=lambda: quorum.policy_history(root, directory))
+            issues.extend(verify.check_merges(hashed, only=explicit, evidence=evidence))
+        if issues:
+            raise InvalidAction("Cannot extend journal: " + "; ".join(issue.message for issue in issues))
+        lineage = HashLineage({item.file_hash: item for item in hashed})
+        for event in parsed.values():
+            if event.join_parents is None or event.action != verify.RELINK:
+                continue
+            primary = event.decision_ids[0]
+            statuses = {verify._nearest_write(lineage, lineage.by_hash[parent], primary).after_status
+                        for parent in event.join_parents}
+            if len(statuses) > 1:
+                # A resolution between different lifecycle outcomes is a
+                # governance action. Historical policy is read from Git.
+                policy_at = quorum.policy_history(root, directory)(event.timestamp)
+                (policy_at or policy).check("approve", event.actor)
+    return graph, by_hash
 
 
 def unique_causal_head(graph: CausalJournal, decision_id: str) -> str | None:
