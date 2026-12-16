@@ -184,3 +184,36 @@ def test_repair_rejects_duplicate_plan_items_without_writing(git_repo):
     with pytest.raises(InvalidAction, match="duplicate"):
         repair.apply(git_repo, [item, item], ASHA, DecisionPolicy.load(base))
     assert {p.name: p.read_bytes() for p in (base / "journal").glob("*.json")} == before
+
+
+def test_repair_joins_exact_tips_and_allows_later_write(git_repo):
+    from decigraph import repair
+    from decigraph.integrity import file_hash
+    from decigraph.service.errors import InvalidAction
+    from decigraph.service.policy import DecisionPolicy
+
+    pg = merged_after_accept_vs_reject(git_repo, "accept")
+    svc = DecisionService(git_repo)
+    with pytest.raises(InvalidAction, match="ambiguous"):
+        svc.journal.previous_hash(pg.id)
+    base = git_repo / ".decisions"
+    items = repair.plan(git_repo, keep_over_rejection=(pg.id,))
+    item = next(item for item in items if item.action == "relink")
+    # Derive the expected frontier from raw event bytes, independently of the
+    # production graph and regardless of timestamps.
+    rows = [(file_hash(p), json.loads(p.read_text(encoding="utf-8")))
+            for p in (base / "journal").glob("*.json")]
+    hashes = {digest for digest, event in rows if event["decision_ids"] == [pg.id]}
+    followed = {event["prev_hash"] for _, event in rows if event["prev_hash"]}
+    expected = hashes - followed
+    assert len(expected) == 2
+    [joined] = repair.apply(git_repo, items, ASHA, DecisionPolicy.load(base))
+    assert set(joined.join_parents) == expected
+    assert joined.prev_hash in expected
+    joined_hash = file_hash(svc.journal.path_for(joined))
+    assert svc.journal.previous_hash(pg.id) == joined_hash
+    assert svc.journal.scan_previous_hash(pg.id) == joined_hash
+    comment = svc.comment(pg.id, actor=ASHA, text="After repair").event
+    assert comment.prev_hash == joined_hash
+    assert review.verify_worktree(git_repo).ok
+    assert repair.plan(git_repo, acknowledge=True) == []
