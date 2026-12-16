@@ -147,7 +147,11 @@ def test_a_relink_naming_a_file_no_branch_wrote_is_an_error(git_repo, monkeypatc
     pg = merged_after_accept_vs_reject(git_repo, "reject")
     path = git_repo / ".decisions" / "decisions" / f"{pg.id}.md"
     path.write_text(path.read_text(encoding="utf-8").replace("Use PostgreSQL", "Use PostgreSQL always"), encoding="utf-8")
+    # A forger bypasses the service and chooses a specific sibling explicitly.
+    journal = DecisionService(git_repo).journal
+    parent = next(e for e in journal.list_all() if e.action == "reject")
     write_event(git_repo, pg.id, after_hash=hash_of(path), action="relink", actor=ASHA,
+                prev_hash=hash_of(journal.path_for(parent)),
                 before_status="rejected", after_status="rejected")
     commit(git_repo, "forged repair")
     assert ("relink_unjustified", "error") in codes(review.review(git_repo, "main", "HEAD"), *GRAPH)
