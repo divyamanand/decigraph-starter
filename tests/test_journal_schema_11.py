@@ -43,7 +43,7 @@ def test_1_1_round_trips(tmp_path):
     assert loaded.prev_hash == first and loaded.changes[0].after_hash == second_hash
 
 
-@pytest.mark.parametrize("version", ["2.0", "1.2", "0.9", "1", "banana", ""])
+@pytest.mark.parametrize("version", ["2.0", "1.3", "0.9", "1", "banana", ""])
 def test_unknown_version_rejected_clearly(version, tmp_path):
     with pytest.raises(ValidationError, match="unsupported journal schema version"):
         make(version)
@@ -61,3 +61,8 @@ def test_malformed_hashes_rejected(bad):
         make(prev_hash=bad)
     with pytest.raises(ValidationError):
         make(after_hash=bad)
+
+
+def test_resolution_schema_requires_explicit_join():
+    with pytest.raises(ValidationError, match="resolution must name"):
+        make("1.2")
