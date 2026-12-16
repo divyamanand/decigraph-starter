@@ -1202,6 +1202,25 @@ def cmd_verify(args: argparse.Namespace) -> None:
         raise SystemExit(1)
 
 
+def cmd_verify_constraints(args: argparse.Namespace) -> None:
+    from decigraph.formal_io import focus_result, read_snapshot, result_exit_code
+    from decigraph.formal_solver import verify_constraints
+    snapshot = read_snapshot(args.snapshot)
+    result = focus_result(snapshot, verify_constraints(snapshot, timeout_ms=args.timeout_ms), args.decision)
+    emit(args, result, json.dumps(result, indent=2))
+    raise SystemExit(result_exit_code(result))
+
+
+def cmd_simulate_constraints(args: argparse.Namespace) -> None:
+    from decigraph.formal_io import read_snapshot, result_exit_code
+    from decigraph.formal_simulation import compare_snapshots
+    result = compare_snapshots(read_snapshot(args.base_snapshot), read_snapshot(args.proposal),
+                               timeout_ms=args.timeout_ms, max_checks=args.max_checks)
+    emit(args, result, json.dumps(result, indent=2))
+    code = result_exit_code(result["proposed"])
+    raise SystemExit(2 if code == 0 and not result["comparison_complete"] else code)
+
+
 def cmd_repair(args: argparse.Namespace) -> None:
     from decigraph import review as review_module
     from decigraph import repair as repair_module
@@ -1652,6 +1671,17 @@ def build_parser() -> argparse.ArgumentParser:
     sub.add_argument("--allow-agent-accept", action="store_true",
                      help="let agents accept decisions on their own (default for new repositories: agents may only propose)")
     sub.add_argument("--no-agent-accept", action="store_true", help=argparse.SUPPRESS)   # the default now; kept for old scripts
+
+    sub = add("verify-constraints", cmd_verify_constraints, "Verify a supplied formal JSON snapshot (read-only)")
+    sub.add_argument("--snapshot", required=True, metavar="FILE")
+    sub.add_argument("--decision", help="Focus report on a decision; still verify the full snapshot")
+    sub.add_argument("--timeout-ms", type=int, default=5000)
+
+    sub = add("simulate-constraints", cmd_simulate_constraints, "Compare supplied formal snapshots (read-only)")
+    sub.add_argument("--base-snapshot", required=True, metavar="FILE")
+    sub.add_argument("--proposal", required=True, metavar="FILE")
+    sub.add_argument("--timeout-ms", type=int, default=5000)
+    sub.add_argument("--max-checks", type=int, default=64)
 
     add("whoami", cmd_whoami, "Show who decigraph thinks you are")
 
