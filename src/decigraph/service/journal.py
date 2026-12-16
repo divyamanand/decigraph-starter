@@ -24,7 +24,7 @@ import uuid
 from collections.abc import Iterable
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Annotated, Literal
+from typing import TYPE_CHECKING, Annotated, Literal
 
 from pydantic import Field, field_validator, model_validator
 
@@ -32,7 +32,8 @@ from decigraph.integrity import content_hash
 from decigraph.schema import StrictModel
 from decigraph.service.actors import Actor
 from decigraph.service.errors import InvalidAction, RepositoryUnreadable
-from decigraph.graph.causal_journal import CausalEvent, CausalHistoryError, CausalJournal
+if TYPE_CHECKING:
+    from decigraph.graph.causal_journal import CausalJournal
 
 # Version written into new events. 1.1 adds the optional hash fields below, which
 # the service fills in on every new event.
@@ -148,6 +149,7 @@ def read_causal_snapshot(journal_dir: Path) -> tuple[CausalJournal, dict[str, Pa
     proof integration are separate steps. Invalid files cannot be skipped when
     authorizing a new predecessor.
     """
+    from decigraph.graph.causal_journal import CausalEvent, CausalHistoryError, CausalJournal
     try:
         paths = sorted(path for path in journal_dir.iterdir() if path.name.endswith(".json"))
     except OSError as error:
@@ -214,6 +216,7 @@ def read_causal_snapshot(journal_dir: Path) -> tuple[CausalJournal, dict[str, Pa
 
 
 def unique_causal_head(graph: CausalJournal, decision_id: str) -> str | None:
+    from decigraph.graph.causal_journal import CausalHistoryError
     try:
         return graph.unique_head(decision_id)
     except CausalHistoryError as error:
