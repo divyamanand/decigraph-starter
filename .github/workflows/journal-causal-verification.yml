@@ -31,9 +31,14 @@ jobs:
       - name: Causal journal regressions
         if: always() && !cancelled()
         run: uv run --locked --extra dev pytest tests/test_journal_causal_ordering.py -vv --tb=short --junitxml=causal-journal.xml
+      - name: Repair and journal integration regressions
+        if: always() && !cancelled()
+        run: uv run --locked --extra dev pytest tests/test_repair.py tests/test_service_journal.py -q --tb=short --junitxml=repair-journal.xml
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: causal-journal-evidence
-          path: causal-journal.xml
+          path: |
+            causal-journal.xml
+            repair-journal.xml
           if-no-files-found: warn
