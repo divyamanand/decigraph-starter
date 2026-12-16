@@ -10,8 +10,7 @@ new (they are read and added), and any removed or modified file makes it rebuild
 
 Safety rules (advisory speed-up only, never a verdict):
 
-* A head taken from the index is always confirmed by reading that one event file (it must exist and still name the
-  decision as its primary decision) and its hash is computed from the file bytes, never taken from the index.
+* Write predecessors are reconstructed from all authoritative event bytes; persisted heads cannot authorize a write.
 * Anything that does not add up (missing file, wrong decision, unreadable index) falls back to the full scan.
 * ``DECIGRAPH_NO_CACHE=1`` disables the index; the scan is then used every time.
 * Integrity verdicts (verify, validate, review) never use this module; they read the files.
@@ -45,6 +44,7 @@ class JournalIndex:
         self.recorded: dict[str, list[str]] = {}     # decision id -> [event file name, after_hash] of its newest writer
         self.dirty = False
         self.loaded = False
+        self._causal_graph = None
 
     # ------------------------------------------------------------------ persistence
 
@@ -141,29 +141,39 @@ class JournalIndex:
 
     # ---------------------------------------------------------------------- queries
 
-    def previous_hash(self, decision_id: str, *, refresh: bool = True) -> tuple[bool, str | None]:
-        """(trusted, hash): the head hash after confirming it against its file. trusted=False means: scan instead.
+    def refresh_causal(self) -> None:
+        """Reconstruct write authority from event bytes, not persisted metadata.
 
-        ``refresh=False`` skips the directory listing the first time (the caller has just refreshed: bulk writers ask for
-        thousands of heads in a row and must not list the whole folder each time, H62)."""
-        for attempt in (0, 1):
-            if attempt == 0:
-                if refresh or not self.loaded:
-                    self.refresh()
-            else:
-                self.rebuild()
-            name = self.heads.get(decision_id)
-            if name is None:
-                return True, None                           # the listing covers every file: no event yet
-            path = self.journal_dir / name
-            try:
-                text = path.read_text(encoding="utf-8")
-                ids = json.loads(text).get("decision_ids")
-                if isinstance(ids, list) and ids and ids[0] == decision_id:
-                    return True, content_hash(text)
-            except Exception:
-                pass
-        return False, None
+        Keep the existing advisory index available for its other callers during
+        migration. Its cached heads are overwritten from this fresh snapshot;
+        they are never used to authorize a predecessor.
+        """
+        from decigraph.service.journal import read_causal_snapshot
+        self._causal_graph = None
+        self.refresh()
+        graph, paths = read_causal_snapshot(self.journal_dir)
+        heads = {}
+        for stream in graph.streams():
+            candidates = graph.heads(stream)
+            if len(candidates) == 1:
+                heads[stream] = paths[next(iter(candidates))].name
+        if heads != self.heads:
+            self.heads = heads
+            self.dirty = True
+        if self.dirty:
+            self._save()
+        self._causal_graph = graph
+
+    def previous_hash(self, decision_id: str, *, refresh: bool = True) -> tuple[bool, str | None]:
+        """Resolve a head from a fresh, authoritative snapshot.
+
+        refresh=False is reserved for a batch under the action lock after
+        refresh_causal; no persisted cache field can authorize a write.
+        """
+        from decigraph.service.journal import unique_causal_head
+        if refresh or self._causal_graph is None:
+            self.refresh_causal()
+        return True, unique_causal_head(self._causal_graph, decision_id)
 
     def mismatched(self, hashes: dict[str, str]) -> list[str]:
         """Decision ids whose file hash differs from the hash their newest writing event recorded.
