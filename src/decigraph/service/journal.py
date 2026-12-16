@@ -220,6 +220,34 @@ def unique_causal_head(graph: CausalJournal, decision_id: str) -> str | None:
         raise InvalidAction(f"Cannot extend journal: {error}") from error
 
 
+def authoritative_record_entries(journal_dir: Path, snapshot=None) -> dict[str, list[str]]:
+    """Unique maximal writer per decision, using the same authority in cache and scan modes.
+
+    An incomparable pair of writers is ambiguous even when one has a later
+    filename. Do not grant a record-hash or rejection exemption on that basis.
+    """
+    graph, paths = snapshot if snapshot is not None else read_causal_snapshot(journal_dir)
+    writers: dict[str, dict[str, str]] = {}
+    for digest, path in paths.items():
+        try:
+            text = path.read_text(encoding="utf-8")
+            if content_hash(text) != digest:
+                raise ValueError("event changed during causal snapshot")
+            event = JournalEvent.model_validate_json(text)
+        except Exception as error:
+            raise RepositoryUnreadable([path], {path: str(error)}) from error
+        for change in event.changes:
+            if change.kind == "decision" and change.after_hash:
+                writers.setdefault(change.record_id, {})[digest] = change.after_hash
+    entries = {}
+    for identifier, by_hash in writers.items():
+        heads = graph.maximal_hashes(by_hash)
+        if len(heads) == 1:
+            head = next(iter(heads))
+            entries[identifier] = [paths[head].name, by_hash[head]]
+    return entries
+
+
 class JournalRepository:
     """Reads journal events and names their files; writing goes through the unit of work."""
 
@@ -240,16 +268,18 @@ class JournalRepository:
 
     def list_all(self) -> list[JournalEvent]:
         """All events, oldest first. Raises RepositoryUnreadable naming every bad file."""
-        events: list[JournalEvent] = []
+        from decigraph.verify import HashedEvent, ordered
+        events: list[HashedEvent] = []
         unreadable: list[Path] = []
         for path in self._event_paths():
             try:
-                events.append(JournalEvent.model_validate(json.loads(path.read_text(encoding="utf-8"))))
+                text = path.read_text(encoding="utf-8")
+                events.append(HashedEvent(JournalEvent.model_validate_json(text), content_hash(text)))
             except Exception:
                 unreadable.append(path)
         if unreadable:
             raise RepositoryUnreadable(unreadable)
-        return events
+        return [item.event for item in ordered(events)]
 
     def previous_hash(self, decision_id: str) -> str | None:
         """Return a unique causal head, independently of the event's date or ID."""
@@ -290,16 +320,8 @@ class JournalRepository:
                 return index.mismatched(hashes)
             except OSError:
                 pass
-        newest: dict[str, str] = {}                        # newest event (by file name) that wrote each decision
-        for path in self._event_paths():
-            try:
-                changes = json.loads(path.read_text(encoding="utf-8")).get("changes") or []
-                for change in changes:
-                    if change.get("kind") == "decision" and change.get("after_hash"):
-                        newest[change["record_id"]] = change["after_hash"]
-            except Exception:
-                continue
-        return [item for item, current in hashes.items() if item in newest and newest[item] != current]
+        entries = authoritative_record_entries(self.storage_dir)
+        return [item for item, current in hashes.items() if item in entries and entries[item][1] != current]
 
     def scan_previous_hash(self, decision_id: str) -> str | None:
         """Resolve the head from the graph reconstructed from authoritative event files."""
