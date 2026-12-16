@@ -101,10 +101,7 @@ def plan(root: str | Path, directory: str = ".decisions", *, acknowledge: bool =
     events = state.hashed_events()
     items: list[RepairItem] = []
     index = verify.changes_index(events)
-    by_primary: dict[str, list[verify.HashedEvent]] = {}
-    for item in verify.ordered(events):
-        if item.primary:
-            by_primary.setdefault(item.primary, []).append(item)
+    by_primary = verify.group_by_primary(events)
     for decision_id in sorted(state.decisions):
         current = state.decision_hashes.get(decision_id)
         if verify.check_merges(by_primary.get(decision_id, []), evidence=evidence):
@@ -131,7 +128,7 @@ def plan(root: str | Path, directory: str = ".decisions", *, acknowledge: bool =
         title = decision.title
         group = by_primary.get(decision_id, [])
         ordinary = [item for item in group if item.event.action != verify.RELINK]
-        followed = {parent for item in ordinary for parent in item.event.causal_parents()}
+        followed = {parent for item in ordinary for parent in item.event.parents_for(decision_id)}
         tips = verify.fork_tips(group, decision_id)
         leaves: dict[str, str | None] = {hash_: tip.status for hash_, tip in tips.items()}
         leaf_events: dict[str, str] = {hash_: tip.event_hash for hash_, tip in tips.items()}
@@ -282,7 +279,7 @@ def apply(root: str | Path, items: list[RepairItem], actor: Actor, policy: Decis
                 raise InvalidAction(f"repair requires multiple causal heads for {item.decision_id}")
             group = groups.get(item.decision_id, [])
             by_hash = {entry.file_hash: entry for entry in group}
-            lineage = HashLineage(by_hash)
+            lineage = HashLineage(by_hash, stream=item.decision_id)
             # Use the exact event head, not the newest filename or the newest
             # record writer. A comment can be the true tip of a branch.
             candidates = {head: verify._nearest_write(lineage, by_hash.get(head), item.decision_id)
