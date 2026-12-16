@@ -26,7 +26,10 @@ jobs:
           python -m pip install uv==0.10.0
           uv lock --check
           uv sync --locked --extra dev
+      - name: Independent causal topology properties
+        run: uv run --locked --extra dev pytest tests/property/test_causal_journal.py -q --hypothesis-show-statistics
       - name: Causal journal regressions
+        if: always() && !cancelled()
         run: uv run --locked --extra dev pytest tests/test_journal_causal_ordering.py -vv --tb=short --junitxml=causal-journal.xml
       - uses: actions/upload-artifact@v4
         if: always()
