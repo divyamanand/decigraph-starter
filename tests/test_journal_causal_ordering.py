@@ -97,3 +97,29 @@ def test_record_hash_lookup_uses_causal_writer(git_repo, monkeypatch, disable_ca
     assert svc.journal.mismatched({DECISION: current}) == []
     assert svc.journal.mismatched({DECISION: old}) == [DECISION]
     assert [event.event_id for event in svc.journal.list_all()] == [first.event_id, second.event_id]
+
+
+@pytest.mark.parametrize("disable_cache", ["0", "1"])
+@pytest.mark.parametrize("existing_replacement", [False, True])
+def test_supersede_binds_both_decision_histories(git_repo, monkeypatch, disable_cache, existing_replacement):
+    monkeypatch.setenv("DECIGRAPH_NO_CACHE", disable_cache)
+    # Deliberately reset the clock at the multi-record transaction.
+    svc = DecisionService(git_repo, clock=lambda: T0)
+    old = svc.propose(Decision(title="Old storage", summary="S"), actor=AUTHOR).decisions[0]
+    accepted = svc.accept(old.id, actor=APPROVER).event
+    old_tip = file_hash(svc.journal.path_for(accepted))
+    new = Decision(title="Replacement storage", summary="S")
+    new_tip = None
+    if existing_replacement:
+        svc.propose(new, actor=AUTHOR)
+        approved = svc.accept(new.id, actor=APPROVER).event
+        new_tip = file_hash(svc.journal.path_for(approved))
+    earlier = DecisionService(git_repo, clock=lambda: T0 - timedelta(hours=1))
+    joined = earlier.supersede(old.id, new.id if existing_replacement else new, actor=APPROVER).event
+    digest = file_hash(earlier.journal.path_for(joined))
+    assert joined.stream_parents == {old.id: (old_tip,), new.id: (new_tip,) if new_tip else ()}
+    assert earlier.journal.previous_hashes([old.id, new.id]) == {old.id: digest, new.id: digest}
+    old_comment = earlier.comment(old.id, actor=AUTHOR, text="Retired").event
+    new_comment = earlier.comment(new.id, actor=AUTHOR, text="Replacement").event
+    assert old_comment.prev_hash == new_comment.prev_hash == digest
+    assert review.verify_worktree(git_repo).ok
