@@ -10,10 +10,14 @@ def item(i, parents=(), stream="decision"):
 @given(st.integers(1, 24), st.data())
 def test_graph_matches_independent_heads_and_predecessor_walk(n, data):
     parents = [()]
+    ancestry = [set()]
     for i in range(1, n):
-        # Rooted DAG; occasional multiple-parent joins.
-        parents.append(tuple(data.draw(st.sets(st.integers(0, i-1), min_size=1,
-                                               max_size=min(i, 3)))))
+        # Independently construct an antichain: a valid join never names a
+        # parent and that parent's ancestor as separate branch contributions.
+        candidates = data.draw(st.sets(st.integers(0, i-1), min_size=1, max_size=min(i, 3)))
+        row = tuple(sorted(p for p in candidates if not any(p in ancestry[q] for q in candidates)))
+        parents.append(row)
+        ancestry.append(set(row).union(*(ancestry[p] for p in row)))
     events = [item(i, p) for i, p in enumerate(parents)]
     supplied = data.draw(st.permutations(events))
     graph = CausalJournal(supplied)
@@ -59,6 +63,7 @@ def test_multiple_streams_have_distinct_parents():
     ([item(0), item(1, (0,), stream="other")], "stream"),
     ([item(0), item(1)], "root"),
     ([item(0), item(1, (0, 0))], "duplicate parent"),
+    ([item(0), item(1, (0,)), item(2, (0, 1))], "non-independent join"),
     ([item(0, (1,)), item(1, (0,))], "cycle"),
     ([CausalEvent("a", "a", {"one": ("b",), "two": ()}),
       CausalEvent("b", "b", {"one": (), "two": ("a",)})], "cycle"),
