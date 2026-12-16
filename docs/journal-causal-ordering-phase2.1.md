@@ -53,3 +53,20 @@ Production changes in this checkpoint:
 - New tests cover stale and duplicate repair plans, real Git fork repair, backward-clock repair, forged joins, incomparable parents and cached/uncached record-hash parity.
 
 **Not complete / not merge-ready:** the new implementation has not yet passed CI. Multi-record actions still use a primary-only serialized stream; cross-stream causal bindings, the remaining legacy/timestamp fallback paths, comprehensive merge/approval adversarial cases, rollback and concurrent-writer tests, and all platform/benchmark gates remain open. Local checkout is unavailable because the execution environment cannot resolve GitHub; source edits are through the GitHub connector. Do not relax existing tests or declare F1 resolved until the updated focused suite passes. Phase 03 and the development branch remain untouched.
+
+## Remediation and multi-record checkpoint
+
+Verified evidence at commit `406e6f7`:
+- Focused workflow [49799213622](https://github.com/divyamanand/decigraph-starter/actions/runs/49799213622): 12 graph tests passed, all 8 focused causal ordering tests passed, 22 repair/journal tests passed and 5 failed.
+- Full Ubuntu Python 3.12 CI [49799223577](https://github.com/divyamanand/decigraph-starter/actions/runs/49799223577): 2,520 passed, 17 failed, 9 skipped, 6 deselected, 6 xfailed. Windows shards failed; macOS job cancelled. Decision review succeeded. Do not treat the full suite as green.
+- The original F1 equal/backward-clock and poisoned-cache regression gates are green on that tested commit only.
+
+Remediation in this checkpoint:
+- Explicit acknowledgement supports identical-byte/comment-only forks without selecting a sibling by date. Unresolved forks still refuse ordinary writes.
+- Invalid retained approval history emits both a provenance failure and the accepted-without-quorum verdict.
+- Journal schema 1.3 introduces per-decision predecessor bindings for supersession (including both existing and newly created replacement decisions) and multi-record decision writes. The same event hash becomes the head of every bound stream. The service checks all involved heads under the lock before writing. Verification validates global topology and per-stream ancestry; the selected content lineage uses the stream-specific predecessor.
+- Added independent regression fixtures for clock-reset supersession, a fork on either record with no partial writes, and forged cross-stream predecessor references. Linear read-only advisory checks use a lightweight projection; ambiguous or complex histories defer to authoritative verification. Cached record entries never authorize writes.
+- Intentionally revised superseded test contracts: malformed/unbound history and ambiguous forks must reject writes; explicit repair emits one join instead of sibling merge events; local structural verification permits backwards clocks while PR anti-backdating remains enforced. Preserved adversarial intent by forging explicit bytes outside the service, and checking that a later unmodified merge cannot depend on a forged earlier join. No tests disabled or benchmark thresholds reduced.
+- Added the prior failing test modules to the focused CI workflow.
+
+Remaining gates: repeat focused and full CI on the new head; address failures rather than assume the test updates are correct. Schema 1.3 is currently used for multi-record decision writes and supersession, not all edge-only or bulk-import relationship events. Remaining legacy fork/time-dependent record-selection and approval paths require separate verification, including explicit branch retention and merge evidence. Multi-record regression tests, adversarial tests, performance and platform gates, and independent review are not yet certified. Do not merge or start Phase 03 changes here.
