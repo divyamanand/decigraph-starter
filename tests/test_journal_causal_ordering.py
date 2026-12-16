@@ -83,3 +83,17 @@ def test_cache_cannot_authorize_wrong_head(git_repo, monkeypatch, poison):
     third = svc.comment(DECISION, actor=AUTHOR, text="After cached history").event
     assert third.prev_hash == expected
     assert review.verify_worktree(git_repo).ok
+
+
+@pytest.mark.parametrize("disable_cache", ["0", "1"])
+def test_record_hash_lookup_uses_causal_writer(git_repo, monkeypatch, disable_cache):
+    monkeypatch.setenv("DECIGRAPH_NO_CACHE", disable_cache)
+    svc = make_service(git_repo, monkeypatch, [T0, T0 - timedelta(minutes=10)])
+    first = propose(svc)
+    second = svc.accept(DECISION, actor=APPROVER).event
+    old = next(c.after_hash for c in first.changes if c.record_id == DECISION)
+    current = next(c.after_hash for c in second.changes if c.record_id == DECISION)
+    assert old != current
+    assert svc.journal.mismatched({DECISION: current}) == []
+    assert svc.journal.mismatched({DECISION: old}) == [DECISION]
+    assert [event.event_id for event in svc.journal.list_all()] == [first.event_id, second.event_id]
