@@ -13,9 +13,8 @@ add files without touching any shared head and still merge as a plain file union
 
 The chain is verifiable per branch tip: on one branch it is linear. After a merge
 of two branches that both added events to the same decision, two events share one
-``prev_hash`` (a fork); both still resolve to an existing event, and the next
-write chains to the newest of them by file name. Verifiers must treat such forks
-as normal, not as tampering. Events written before 1.1 carry no hashes and are
+``prev_hash`` (a fork); both still resolve to an existing event, and ordinary writes must refuse an unresolved fork rather than choose a parent by
+file name. Verifiers must treat legitimate forks as normal, not as tampering. Events written before 1.1 carry no hashes and are
 tolerated; the first 1.1 event after them links to the newest one.
 """
 from __future__ import annotations
@@ -32,7 +31,8 @@ from pydantic import Field, field_validator
 from decigraph.integrity import content_hash
 from decigraph.schema import StrictModel
 from decigraph.service.actors import Actor
-from decigraph.service.errors import RepositoryUnreadable
+from decigraph.service.errors import InvalidAction, RepositoryUnreadable
+from decigraph.graph.causal_journal import CausalEvent, CausalHistoryError, CausalJournal
 
 # Version written into new events. 1.1 adds the optional hash fields below, which
 # the service fills in on every new event.
@@ -118,6 +118,48 @@ def serialize_event(event: JournalEvent) -> str:
     return json.dumps(data, ensure_ascii=False, indent=2, sort_keys=True) + "\n"
 
 
+def read_causal_snapshot(journal_dir: Path) -> tuple[CausalJournal, dict[str, Path]]:
+    """Read authoritative event bytes, never a persistent cache, for head discovery.
+
+    The existing schema has one primary stream per event. The topology supports
+    additional streams and parents; their serialized representation and merge
+    proof integration are separate steps. Invalid files cannot be skipped when
+    authorizing a new predecessor.
+    """
+    try:
+        paths = sorted(path for path in journal_dir.iterdir() if path.name.endswith(".json"))
+    except OSError as error:
+        raise RepositoryUnreadable([journal_dir]) from error
+    nodes: list[CausalEvent] = []
+    by_hash: dict[str, Path] = {}
+    unreadable: dict[Path, str] = {}
+    for path in paths:
+        try:
+            text = path.read_text(encoding="utf-8")
+            event = JournalEvent.model_validate_json(text)
+        except Exception as error:
+            unreadable[path] = str(error)
+            continue
+        digest = content_hash(text)
+        parents = ({event.decision_ids[0]: (event.prev_hash,) if event.prev_hash else ()}
+                   if event.decision_ids else {})
+        nodes.append(CausalEvent(digest, event.event_id, parents))
+        by_hash[digest] = path
+    if unreadable:
+        raise RepositoryUnreadable(list(unreadable), unreadable)
+    try:
+        return CausalJournal(nodes), by_hash
+    except CausalHistoryError as error:
+        raise InvalidAction(f"Cannot extend journal: {error}") from error
+
+
+def unique_causal_head(graph: CausalJournal, decision_id: str) -> str | None:
+    try:
+        return graph.unique_head(decision_id)
+    except CausalHistoryError as error:
+        raise InvalidAction(f"Cannot extend journal: {error}") from error
+
+
 class JournalRepository:
     """Reads journal events and names their files; writing goes through the unit of work."""
 
@@ -150,45 +192,34 @@ class JournalRepository:
         return events
 
     def previous_hash(self, decision_id: str) -> str | None:
-        """Hash of the newest existing event whose primary decision is ``decision_id``.
-
-        Files are ordered by name (UTC timestamp, then event id), the same order as
-        ``list_all``. Unparseable files are skipped here: writing must not be blocked
-        by a damaged old event, and the verifier reports it separately. Persistent
-        I/O errors raise RepositoryUnreadable to prevent a false chain root. Returns None
-        when the decision has no event yet.
-
-        Fast path: the per-record head index (``decigraph.journal_index``) names the newest event file; that
-        one file is read and hashed before use. Anything that does not add up falls back to the scan below.
-        """
+        """Return a unique causal head, independently of the event's date or ID."""
         from decigraph import journal_index
         index = journal_index.for_directory(self.storage_dir)
         if index is not None:
             try:
                 trusted, found = index.previous_hash(decision_id)
-            except OSError:
+            except (OSError, RepositoryUnreadable):
                 trusted, found = False, None
             if trusted:
                 return found
         return self.scan_previous_hash(decision_id)
 
     def previous_hashes(self, decision_ids: Iterable[str]) -> dict[str, str | None]:
-        """``previous_hash`` of many decisions with one look at the journal folder (H62: bulk accept was quadratic)."""
+        """Resolve all requested heads from a single authoritative snapshot."""
         from decigraph import journal_index
         wanted = list(dict.fromkeys(decision_ids))
+        if not wanted:
+            return {}
         index = journal_index.for_directory(self.storage_dir)
-        found: dict[str, str | None] = {}
         if index is not None:
             try:
-                index.refresh()
-                for identifier in wanted:
-                    trusted, value = index.previous_hash(identifier, refresh=False)
-                    if trusted:
-                        found[identifier] = value
-            except OSError:
-                found = {}
-        return {identifier: found[identifier] if identifier in found else self.scan_previous_hash(identifier)
-                for identifier in wanted}
+                index.refresh_causal()
+                return {identifier: index.previous_hash(identifier, refresh=False)[1]
+                        for identifier in wanted}
+            except (OSError, RepositoryUnreadable):
+                pass
+        graph, _ = read_causal_snapshot(self.storage_dir)
+        return {identifier: unique_causal_head(graph, identifier) for identifier in wanted}
 
     def mismatched(self, hashes: dict[str, str]) -> list[str]:
         """Decision ids (of ``hashes``: id -> content hash of its file now) that differ from the newest recorded hash."""
@@ -211,15 +242,6 @@ class JournalRepository:
         return [item for item, current in hashes.items() if item in newest and newest[item] != current]
 
     def scan_previous_hash(self, decision_id: str) -> str | None:
-        """``previous_hash`` by reading every event file, newest first (the reference answer)."""
-        for path in reversed(self._event_paths()):
-            try:
-                text = path.read_text(encoding="utf-8")
-                ids = json.loads(text).get("decision_ids")
-            except OSError as error:
-                raise RepositoryUnreadable([path]) from error
-            except Exception:
-                continue
-            if isinstance(ids, list) and ids and ids[0] == decision_id:
-                return content_hash(text)
-        return None
+        """Resolve the head from the graph reconstructed from authoritative event files."""
+        graph, _ = read_causal_snapshot(self.storage_dir)
+        return unique_causal_head(graph, decision_id)
