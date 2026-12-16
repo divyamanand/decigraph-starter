@@ -1,0 +1,51 @@
+# Phase 03 — Formal verification design and isolation boundary
+
+Base: bc2caaa43b37ec275e79e972f12aa4f89bdb0dbb. Experimental, not authoritative.
+Do not merge or bind formal assertions to approvals until F1 is resolved and owner authorizes the boundary.
+
+## Audit
+
+- schema.py: Decision schema 1.4, revisions, status, Scope, text_fields/text_digest and Signoff.content_hash. Preserve until approved integration.
+- service/service.py: lifecycle, policy, locks and unit of work; no changes in isolated phase.
+- graph/impact.py and graph/lifecycle.py: retain existing NetworkX impact and supersession; later use effective snapshot adapter.
+- graph/merge.py, candidates.py and overlap.py: retain heuristic and structural findings, don't use them to select the solver input.
+- review.py: worktree/ref states, journal replay and review policy. Formal contradictions will be an independent advisory finding, not a waiver or a replacement for integrity.
+- serialize.py: add formal result serialization after interfaces are reviewed.
+- verify.py, journal_index.py, service/journal.py: F1 isolation boundary; unchanged.
+- cli.py: separate verify-constraints and simulate-constraints from existing verify command.
+- mcp_server.py: follow existing READ_ONLY annotation and guard.
+- pyproject.toml: Python >=3.11, Pydantic 2, NetworkX 3.5+, Hypothesis in dev extra. Existing uv.lock remains authoritative for base dependencies.
+- .github/workflows/ci.yml: existing Python and native Windows shards, graph UI and VS Code; Phase 03 has separate experimental solver check.
+
+## Technology
+
+Z3 Python API (MIT): https://github.com/Z3Prover/z3
+Documentation: https://microsoft.github.io/z3guide/programming/Z3%20Python/Introduction/
+Candidate wheel release: https://pypi.org/project/z3-solver/5.5.0.0/ (Dec 5, 2026).
+Published Linux x64 wheel requires glibc 2.27+, ARM64 glibc 2.38+, macOS 13+, Windows x64/ARM64/32-bit wheels.
+Use a temporary explicit pin in experimental CI, then update pyproject/uv.lock with a real resolver and cross-platform checks before integration. No claim of successful resolution yet.
+
+Default fragment: quantifier-free Boolean and linear mixed integer/rational arithmetic. Fresh Z3 context per request, tracked assertions, bounded timeout and expression depth/node counts. Exact Fraction conversion; no floats, executable strings, SMT-LIB input, division operators or arbitrary nonlinear terms. Enumeration and bounded cardinality remain follow-up work. Solver timeout is not a hard process memory or wall clock sandbox: add input byte caps, worker isolation and resource budgets before exposing to untrusted callers. Incremental solving and caching are deferred.
+
+## IR and semantics
+
+formal_model.py owns an experimental version 1 input. Fully qualified symbol names are case sensitive, with no implicit aliases or scope resolution. Symbol declarations are globally unique per supplied snapshot; intentionally shared symbols express cross-scope dependencies. Numeric quantities normalize to bytes or seconds, dimensionless counts are integers; rationals are exact. Mixed numeric sorts promote to rationals; incompatible dimensions and Boolean/numeric mixing are rejected. Multiplication permits a literal coefficient only, one operand dimensionless. No arbitrary two-variable multiplication.
+
+Each constraint has a unique stable ID, source decision ID/revision, scope, description, source statement, kind and draft/reviewed metadata. Each declared decision has a coverage state. The caller owns the supplied snapshot; neither reviewed nor complete means approved or authentic. An eventual authoritative adapter must derive provenance and coverage from verified Git-tracked records, not caller assertions. An empty or partially encoded snapshot can be SAT while coverage is incomplete.
+
+All kinds are hard conjunctive assertions in this increment. A capability is not inferred from a label; a conditional requirement must contain explicit implication. Missing information remains unconstrained. The compiler sorts assertions and symbols by ID and returns one core, not all minimal cores. Solver witness values are canonical units, and model completion may assign arbitrary values to unconstrained variables.
+
+Example: declare app.replicas (int, scalar) and app.total_memory (rational, GiB).
+- D1: replicas >= 3.
+- D2: total_memory >= replicas * 2 GiB. This is a linear lower-bound formalization of a fixed minimum per replica, not a general variable-times-variable resource model.
+- D3: total_memory <= 4096 MiB.
+Every pair is SAT; the triple is UNSAT. Changing the last limit to 6 GiB yields SAT. This is expected behavior, not yet executed evidence.
+
+## Next gates
+
+1. Resolve and test candidate dependency. Complete schema coverage for enums, canonical serialization, invalid input boundaries and independent oracle tests.
+2. Add pure hypothetical snapshot comparison. A single core does not characterize all conflicts; use bounded conflict enumeration or explicitly report incomplete comparison, including when baseline is UNSAT.
+3. Add read-only CLI/MCP for supplied snapshots, then derive effective snapshots from repository records after F1 and planning approval.
+4. Bind formal representation to approval digest; ensure accepted revisions cannot silently change and agent authority is unchanged.
+5. Advisory PR reporting, full locked regression, benchmarks for 100/1000/5000 decisions and independent review.
+No independent review or performance claim yet.
