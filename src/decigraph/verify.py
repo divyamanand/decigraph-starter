@@ -662,6 +662,42 @@ def dropped_changes(group: list[HashedEvent], decision_id: str, current_hash: st
     relinked = max((item.event.timestamp for item in group if item.event.action == RELINK), default=None)
     found = [item for item in group if item.event.event_id not in keep and item.event.action in CONTENT_ACTIONS
              and (c := decision_change(item.event, decision_id)) is not None and c.after_hash]
+    if any(item.event.join_parents is not None for item in group):
+        from decigraph.graph.causal_journal import CausalHistoryError
+        try:
+            graph = causal_group(group, decision_id)
+        except CausalHistoryError:
+            return [] if recorded else found
+        explicit_relinks = [item for item in group if item.event.action == RELINK
+                            and item.event.join_parents is not None
+                            and not check_relinks(group, only={item.event.event_id})]
+        settled_ancestors = set().union(*(graph.ancestors(decision_id, item.file_hash)
+                                          for item in explicit_relinks))
+        kept_changes = [item for item in group if item.event.event_id in keep
+                        and decision_change(item.event, decision_id) is not None]
+        # Only causal descendants can supersede or re-apply a lost branch
+        # contribution; timestamps and unrelated siblings cannot do so.
+        filtered = []
+        for item in found:
+            cleared = False
+            for later in kept_changes:
+                if item.file_hash not in graph.ancestors(decision_id, later.file_hash):
+                    continue
+                change = decision_change(later.event, decision_id)
+                if (item.event.action in STATUS_ACTIONS and item.event.action != "reject"
+                        and change.after_status != change.before_status and change.after_status is not None):
+                    cleared = True
+                    break
+                if (later.event.action == item.event.action
+                        and (item.event.action != "approve" or later.event.actor.label() == item.event.actor.label())
+                        and any(join.file_hash in graph.ancestors(decision_id, later.file_hash)
+                                and item.file_hash in graph.ancestors(decision_id, join.file_hash)
+                                for join in explicit_relinks)):
+                    cleared = True
+                    break
+            if not cleared and ((item.file_hash in settled_ancestors) == recorded):
+                filtered.append(item)
+        return filtered
     # A dropped status decision is overruled (not lost) when the kept side holds a NEWER status change.
     newest_kept_status = max((item.event.timestamp for item in group if item.event.event_id in keep
                               and (c := decision_change(item.event, decision_id)) is not None
@@ -923,7 +959,17 @@ def dropped_rejection(events: list[HashedEvent], decision_id: str, index: dict[s
         record_id="", kind="decision", change="updated")).after_hash == current_hash]
     if not tips:
         return None                         # the file matches no event: hash_mismatch already reports it
-    lineage = HashLineage({item.file_hash: item for item in writers})
+    # Keep comments and other hashless events in the ancestry graph.
+    lineage = HashLineage({item.file_hash: item for item in events})
+    group = [item for item in events if item.primary == decision_id]
+    explicit = any(item.event.join_parents is not None for item in group)
+    graph = None
+    if explicit:
+        from decigraph.graph.causal_journal import CausalHistoryError
+        try:
+            graph = causal_group(group, decision_id)
+        except CausalHistoryError:
+            pass
     for item in writers:
         change = decision_change(item.event, decision_id)
         if (change is None or change.after_status != "rejected" or change.before_status not in (None, "proposed")
@@ -932,7 +978,16 @@ def dropped_rejection(events: list[HashedEvent], decision_id: str, index: dict[s
         if any(lineage.reaches(tip, item.file_hash) for tip in tips):
             continue                        # the file's own history leads through the rejection
         for later in writers:
-            if later.event.timestamp <= item.event.timestamp or later.event.actor.kind != "human":
+            if later.event.actor.kind != "human":
+                continue
+            if explicit:
+                if (graph is None or later.event.join_parents is None or later.primary != decision_id
+                        or item.primary != decision_id
+                        or item.file_hash not in graph.ancestors(decision_id, later.file_hash)
+                        or not any(lineage.reaches(tip, later.file_hash) for tip in tips)
+                        or check_relinks(group, only={later.event.event_id})):
+                    continue
+            elif later.event.timestamp <= item.event.timestamp:
                 continue
             after = decision_change(later.event, decision_id)
             if after is None:
