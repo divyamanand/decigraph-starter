@@ -26,7 +26,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Annotated, Literal
 
-from pydantic import Field, field_validator
+from pydantic import Field, field_validator, model_validator
 
 from decigraph.integrity import content_hash
 from decigraph.schema import StrictModel
@@ -38,7 +38,7 @@ from decigraph.graph.causal_journal import CausalEvent, CausalHistoryError, Caus
 # the service fills in on every new event.
 JOURNAL_SCHEMA_VERSION = "1.1"
 # Versions this code can read. Anything else is rejected, never guessed at.
-SUPPORTED_SCHEMA_VERSIONS = ("1.0", "1.1")
+SUPPORTED_SCHEMA_VERSIONS = ("1.0", "1.1", "1.2")
 
 # 'sha256:<64 hex>', the format integrity.content_hash returns.
 HashStr = Annotated[str, Field(pattern=r"^sha256:[0-9a-f]{64}$")]
@@ -92,6 +92,26 @@ class JournalEvent(StrictModel):
     # events written before 1.1. The chain is per decision, so two branches
     # never write to a shared head and merge as a plain file union.
     prev_hash: HashStr | None = None
+    # Schema 1.2 resolution: exact incomparable event tips joined by repair.
+    # prev_hash remains the selected content predecessor (not the full ancestry).
+    join_parents: tuple[HashStr, ...] | None = None
+
+    @model_validator(mode="after")
+    def validate_join(self):
+        if self.schema_version != "1.2":
+            if self.join_parents is not None:
+                raise ValueError("join_parents requires journal schema 1.2")
+            return self
+        if (self.action not in {"merge", "relink"} or len(self.decision_ids) != 1
+                or self.join_parents is None or len(self.join_parents) < 2
+                or tuple(sorted(set(self.join_parents))) != self.join_parents
+                or self.prev_hash not in self.join_parents):
+            raise ValueError("a schema 1.2 resolution must name distinct sorted parents and its selected predecessor")
+        return self
+
+    def causal_parents(self) -> tuple[str, ...]:
+        """Full causal ancestry; prev_hash alone describes the selected content lineage."""
+        return self.join_parents if self.join_parents is not None else ((self.prev_hash,) if self.prev_hash else ())
 
     @field_validator("timestamp")
     @classmethod
@@ -111,6 +131,8 @@ class JournalEvent(StrictModel):
 
 def serialize_event(event: JournalEvent) -> str:
     data = event.model_dump(mode="json")
+    if event.join_parents is None:
+        del data["join_parents"]
     # Preserve the canonical bytes of existing non-vote events.
     for change in data["changes"]:
         if change["vote"] is None:
@@ -141,7 +163,7 @@ def read_causal_snapshot(journal_dir: Path) -> tuple[CausalJournal, dict[str, Pa
             unreadable[path] = str(error)
             continue
         digest = content_hash(text)
-        parents = ({event.decision_ids[0]: (event.prev_hash,) if event.prev_hash else ()}
+        parents = ({event.decision_ids[0]: event.causal_parents()}
                    if event.decision_ids else {})
         nodes.append(CausalEvent(digest, event.event_id, parents))
         by_hash[digest] = path
