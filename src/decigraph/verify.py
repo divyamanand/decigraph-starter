@@ -46,6 +46,12 @@ class HashedEvent:
         return self.event.schema_version == "1.0"
 
 
+def causal_group(group: list[HashedEvent], primary: str):
+    from decigraph.graph.causal_journal import CausalEvent, CausalJournal
+    return CausalJournal(CausalEvent(item.file_hash, item.event.event_id,
+        {primary: item.event.causal_parents()}) for item in group)
+
+
 def ordered(events: list[HashedEvent]) -> list[HashedEvent]:
     """Causal order for unambiguous primary chains.
 
@@ -54,7 +60,7 @@ def ordered(events: list[HashedEvent]) -> list[HashedEvent]:
     be replaced with explicit multi-parent evidence before merge readiness.
     Malformed groups remain available to the diagnostics below.
     """
-    from decigraph.graph.causal_journal import CausalEvent, CausalHistoryError, CausalJournal
+    from decigraph.graph.causal_journal import CausalHistoryError
 
     result = sorted(events, key=lambda item: (item.event.timestamp, item.event.event_id))
     positions: dict[str, list[int]] = {}
@@ -66,8 +72,7 @@ def ordered(events: list[HashedEvent]) -> list[HashedEvent]:
             continue
         group = [result[index] for index in slots]
         try:
-            graph = CausalJournal(CausalEvent(item.file_hash, item.event.event_id,
-                {primary: (item.event.prev_hash,) if item.event.prev_hash else ()}) for item in group)
+            graph = causal_group(group, primary)
             if len(graph.heads(primary)) != 1:
                 continue
         except CausalHistoryError:
@@ -163,6 +168,30 @@ def check_chain(base_events: list[HashedEvent], new_events: list[HashedEvent],
             relinked[primary] = max(stamps)
     for primary, group in by_primary.items():
         if not any(item.event.event_id in new_ids for item in group):
+            continue
+        if any(item.event.join_parents is not None for item in group):
+            # Explicit joins settle a fork by topology, not by a timestamp
+            # comparison. Keep the legacy diagnostic path for old histories.
+            from decigraph.graph.causal_journal import CausalHistoryError
+            try:
+                graph = causal_group(group, primary)
+            except CausalHistoryError as error:
+                issues.append(Issue("chain_broken", "error", str(error), (primary,)))
+                continue
+            by_hash = {item.file_hash: item for item in group}
+            for item in group:
+                if item.event.event_id not in new_ids:
+                    continue
+                for parent in item.event.causal_parents():
+                    difference = by_hash[parent].event.timestamp - item.event.timestamp
+                    if enforce_clock and difference > skew:
+                        issues.append(Issue("chain_broken", "error",
+                            f"Journal event {item.event.event_id} predates a causal parent beyond allowed clock skew.", (primary,)))
+                    elif difference > timedelta(0):
+                        issues.append(_skew_issue(item.event.event_id, item, primary))
+            if len(graph.heads(primary)) > 1:
+                issues.append(Issue("chain_forked", "info",
+                    "Journal has multiple causal heads; run decigraph repair to resolve the fork.", (primary,)))
             continue
         position = {item.file_hash: index for index, item in reversed(list(enumerate(group)))}
         topology = ChainTopology(group, position)
@@ -261,7 +290,25 @@ def check_relinks(events: list[HashedEvent], only: set[str] | None = None) -> li
         for item in relinks:
             change = decision_change(item.event, primary)
             target = change.after_hash if change is not None else None
-            if len(leaf_hashes) < 2:
+            if item.event.join_parents is not None:
+                by_hash = {entry.file_hash: entry for entry in group}
+                lineage = HashLineage(by_hash)
+                versions = [_nearest_write(lineage, by_hash.get(parent), primary)
+                            for parent in item.event.join_parents]
+                selected = _nearest_write(lineage, by_hash.get(item.event.prev_hash), primary)
+                if (any(version is None for version in versions) or selected is None
+                        or target != selected.after_hash or change.after_status != selected.after_status
+                        or change.after_revision != selected.after_revision):
+                    why = "the selected parent does not prove the recorded version"
+                elif any(version.after_status != selected.after_status for version in versions) and item.event.actor.kind != "human":
+                    why = "only a human may resolve competing status outcomes"
+                elif ("rejected" in {version.after_status for version in versions}
+                      and selected.after_status in LIVE_STATUSES
+                      and not _KEPT_OVER_REJECTION.search(item.event.note or "")):
+                    why = "overruling a rejection requires an explicit recorded choice"
+                else:
+                    continue
+            elif len(leaf_hashes) < 2:
                 why = "the decision's journal chain never forked, so there was nothing to re-link"
             elif target not in leaf_hashes:
                 why = "the file it records is not the file any of the forked branches wrote"
@@ -385,6 +432,25 @@ def resolved_merge_parents(group: list[HashedEvent], decision_id: str, *, eviden
                     if len(bases) != 1 or not evidence(decision_id, tuple(claimed), next(iter(bases)), change.after_hash,
                                                        item.event, change, current=identifier == local_event_id):
                         continue
+                if item.event.join_parents is not None:
+                    # Notes cannot silently supply or discard ancestry. Each
+                    # explicitly named tip must resolve to a proved input writer.
+                    actual = set()
+                    for tip in item.event.join_parents:
+                        writer = next((ancestor for ancestor in lineage.from_record(by_hash.get(tip))
+                                       if (c := decision_change(ancestor.event, decision_id)) is not None
+                                       and c.after_hash), None)
+                        if writer is None:
+                            break
+                        actual.add(writer.event.event_id)
+                    else:
+                        if actual == set(inputs) and len(actual) == len(item.event.join_parents):
+                            parents = tuple(sorted(inputs))
+                            graph.add_edges_from((identifier, writer) for writer in parents)
+                            resolved[identifier] = parents
+                            del pending[identifier]
+                            grew = True
+                    continue
                 parents = tuple(sorted(inputs))
                 graph.add_edges_from((identifier, writer) for writer in parents)
                 resolved[identifier] = parents
@@ -461,7 +527,11 @@ def fork_tips(group: list[HashedEvent], decision_id: str) -> dict[str, Tip]:
     branch does not hide that branch's file version from a merge.
     """
     ordinary = [item for item in group if item.event.action != RELINK]
-    followed = {item.event.prev_hash for item in ordinary if item.event.prev_hash}
+    # For new resolution histories the actual open ends include settled
+    # relinks; retain the old projection only for old proof records.
+    if any(item.event.join_parents is not None for item in group):
+        ordinary = group
+    followed = {parent for item in ordinary for parent in item.event.causal_parents()}
     by_hash = {item.file_hash: item for item in ordinary}
     lineage = HashLineage(by_hash)
     tips: dict[str, Tip] = {}
@@ -489,7 +559,7 @@ def group_by_primary(events: list[HashedEvent]) -> dict[str, list[HashedEvent]]:
 
 
 def has_fork(group: list[HashedEvent]) -> bool:
-    prevs = [item.event.prev_hash for item in group if item.event.prev_hash]
+    prevs = [parent for item in group for parent in item.event.causal_parents()]
     return len(set(prevs)) < len(prevs)
 
 
