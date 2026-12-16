@@ -4,6 +4,7 @@ from __future__ import annotations
 from fractions import Fraction
 import re
 from typing import Any
+from time import perf_counter
 
 from decigraph.formal_model import Expr, Snapshot
 
@@ -102,7 +103,8 @@ class Compiler:
                 "gt": lambda: a > b, "ge": lambda: a >= b}[op](), "bool"
 
 
-def verify_constraints(snapshot: Snapshot, *, timeout_ms: int = 5000) -> dict[str, Any]:
+def verify_constraints(snapshot: Snapshot, *, timeout_ms: int = 5000,
+                       include_timings: bool = False) -> dict[str, Any]:
     """Verify supplied assertions, not their natural-language meaning or authority.
 
     Complete coverage is only a caller declaration, never an approval guarantee.
@@ -112,6 +114,7 @@ def verify_constraints(snapshot: Snapshot, *, timeout_ms: int = 5000) -> dict[st
         raise CompileError("timeout must be 1..60000 ms")
     import z3
 
+    started = perf_counter()
     ctx = z3.Context()
     compiler = Compiler(snapshot, z3, ctx)
     solver = z3.Solver(ctx=ctx)
@@ -132,7 +135,18 @@ def verify_constraints(snapshot: Snapshot, *, timeout_ms: int = 5000) -> dict[st
     result = {"coverage": "incomplete" if incomplete or drafts or not snapshot.decisions else "declared_complete",
               "unformalized_decisions": incomplete, "draft_constraints": drafts,
               "constraint_count": len(tracked), "authoritative": False}
+    compile_finished = perf_counter()
     status = solver.check()
+    solve_finished = perf_counter()
+
+    def finish(report):
+        if include_timings:
+            report["timings_ms"] = {
+                "compile": (compile_finished - started) * 1000,
+                "solve": (solve_finished - compile_finished) * 1000,
+                "explain": (perf_counter() - solve_finished) * 1000,
+            }
+        return report
     if status == z3.sat:
         model = solver.model()
         witness = {}
@@ -141,12 +155,12 @@ def verify_constraints(snapshot: Snapshot, *, timeout_ms: int = 5000) -> dict[st
             label = next((label for label, choice in compiler.enums.get(name, {}).items()
                           if value.eq(choice)), str(value))
             witness[name] = {"value": label, "dimension": dim}
-        return {**result, "status": "SAT", "witness": witness}
+        return finish({**result, "status": "SAT", "witness": witness})
     if status == z3.unsat:
         core = sorted((tracked[str(tag)] for tag in solver.unsat_core()), key=lambda c: c.id)
-        return {**result, "status": "UNSAT", "constraint_ids": [c.id for c in core],
+        return finish({**result, "status": "UNSAT", "constraint_ids": [c.id for c in core],
                 "decision_ids": sorted({c.decision_id for c in core}),
                 "core": [c.model_dump(mode="json") for c in core],
                 "explanation": "These tracked constraints cannot all hold simultaneously: "
-                               + "; ".join(f"{c.id} ({c.decision_id}): {c.description}" for c in core)}
-    return {**result, "status": "UNKNOWN", "reason": solver.reason_unknown()}
+                               + "; ".join(f"{c.id} ({c.decision_id}): {c.description}" for c in core)})
+    return finish({**result, "status": "UNKNOWN", "reason": solver.reason_unknown()})
