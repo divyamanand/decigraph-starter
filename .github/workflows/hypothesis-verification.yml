@@ -1,0 +1,122 @@
+name: Phase 2 property verification
+on:
+  push:
+    branches: ["feat/hypothesis-property-testing"]
+  workflow_dispatch:
+    inputs:
+      profile:
+        description: Property profile
+        type: choice
+        options: [ci, deep]
+        default: deep
+permissions:
+  contents: read
+concurrency:
+  group: phase2-verification-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  property:
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    env:
+      HYPOTHESIS_PROFILE: ${{ inputs.profile || (contains(github.event.head_commit.message, '[deep]') && 'deep' || 'ci') }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12.16"
+      - name: Verify committed lock and install
+        run: |
+          python -m pip install uv==0.10.0
+          uv lock --check
+          uv sync --locked --extra dev
+          mkdir -p evidence
+          cp uv.lock evidence/uv.lock
+          git diff --exit-code -- uv.lock
+          git hash-object uv.lock
+          .venv/bin/python -c 'import hypothesis; print(hypothesis.__version__)'
+      - name: Verify shrinking, fixed seed, and reproduction blob
+        run: |
+          set -o pipefail
+          .venv/bin/python scripts/check_hypothesis_reproduction.py 2>&1 | tee evidence/reproduction.log
+      - name: Fast generated tests and collection gate
+        env:
+          HYPOTHESIS_PROFILE: ci
+        run: |
+          set -o pipefail
+          .venv/bin/python -m pytest tests/property --collect-only -q | tee evidence/collection.log
+          .venv/bin/python -m pytest tests/property -q --hypothesis-show-statistics --junitxml=evidence/fast.xml 2>&1 | tee evidence/fast.log
+      - name: Deep generated tests
+        if: env.HYPOTHESIS_PROFILE == 'deep'
+        run: |
+          set -o pipefail
+          .venv/bin/python -m pytest tests/property -q --hypothesis-show-statistics --junitxml=evidence/property.xml --durations=20 2>&1 | tee evidence/property.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: phase2-property-evidence
+          path: evidence/
+          if-no-files-found: warn
+
+  paired-regression:
+    if: ${{ contains(github.event.head_commit.message, '[benchmark]') || inputs.profile == 'deep' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    env:
+      HYPOTHESIS_PROFILE: ci
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12.16"
+      - name: Set up pinned baseline and candidate
+        run: |
+          python -m pip install uv==0.10.0
+          git worktree add --detach "$RUNNER_TEMP/phase2-baseline" 65492705ae23128cc65b1eddae3d704c8031041e
+          (cd "$RUNNER_TEMP/phase2-baseline" && uv sync --locked --extra dev)
+          uv sync --locked --extra dev
+          mkdir -p paired-evidence
+      - name: Compare full-suite runtimes on same runner
+        run: |
+          set -o pipefail
+          export BASE_EVIDENCE="$GITHUB_WORKSPACE/paired-evidence"
+          (cd "$RUNNER_TEMP/phase2-baseline" && /usr/bin/time -p .venv/bin/python -m pytest -q --junitxml="$BASE_EVIDENCE/baseline.xml") 2>&1 | tee "$BASE_EVIDENCE/baseline.log"
+          /usr/bin/time -p .venv/bin/python -m pytest -q --hypothesis-show-statistics --junitxml=paired-evidence/candidate.xml 2>&1 | tee paired-evidence/candidate.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: phase2-paired-regression
+          path: paired-evidence/
+          if-no-files-found: warn
+
+  native-property:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    env:
+      HYPOTHESIS_PROFILE: ci
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Verify locked test environment
+        run: |
+          python -m pip install uv==0.10.0
+          uv lock --check
+          uv sync --locked --extra dev
+      - name: Run minimized checkout/merge counterexamples and full related properties
+        run: |
+          uv run --locked --extra dev pytest tests/property/test_merge_repair_properties.py tests/property/test_canonical_integrity.py -q --hypothesis-show-statistics --junitxml=windows-property.xml
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: windows-property-evidence
+          path: windows-property.xml
+          if-no-files-found: warn
