@@ -100,7 +100,7 @@ def test_persistent_io_error_cannot_start_another_chain(tmp_path, monkeypatch, c
     '{"changes": 1}',
     '{"changes": [{"kind": "decision", "record_id": [], "after_hash": "x"}]}',
 ])
-def test_malformed_metadata_does_not_prevent_head_lookup(tmp_path, malformed):
+def test_malformed_metadata_blocks_head_lookup(tmp_path, malformed):
     from decigraph.integrity import file_hash
 
     repo = JournalRepository(tmp_path / ".decisions")
@@ -108,7 +108,10 @@ def test_malformed_metadata_does_not_prevent_head_lookup(tmp_path, malformed):
     path = repo.path_for(first)
     path.write_text(serialize_event(first), encoding="utf-8")
     (repo.storage_dir / "zzz.json").write_text(malformed, encoding="utf-8")
-    assert repo.previous_hash(first.decision_ids[0]) == file_hash(path)
+    with pytest.raises(RepositoryUnreadable):
+        repo.previous_hash(first.decision_ids[0])
+    with pytest.raises(RepositoryUnreadable):
+        repo.scan_previous_hash(first.decision_ids[0])
     with pytest.raises(RepositoryUnreadable):
         repo.list_all()
 
