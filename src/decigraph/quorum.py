@@ -252,6 +252,8 @@ def check_accepted(decisions: dict[str, Decision], events: list[JournalEvent],
                 result.checked += 1
                 result.issues.append(Issue("approval_provenance_missing", "error",
                     f"'{decision.title}': cannot determine retained approval history: {error}", (decision_id,)))
+                result.issues.append(Issue("accepted_without_quorum", "error",
+                    f"'{decision.title}': the accepted record has no provable retained quorum", (decision_id,)))
                 continue
         if all(event.schema_version == "1.0" for event in history):
             result.unverified += 1
