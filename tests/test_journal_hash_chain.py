@@ -211,7 +211,17 @@ def test_two_branches_merge_by_file_union_and_fork_is_visible(tmp_path):
     known = {file_hash(p) for p, _ in items}
     assert all(e.prev_hash in known for _, e in items[1:])
     assert_new_events_hashed(root, set())
-    # The next write after the merge extends the newest event, giving a linear tail again.
-    clocked(root, 300).comment(dec, actor=alice, text="after merge")
-    tail = chains(root)[dec]
-    assert tail[-1][1].prev_hash == file_hash(tail[-2][0])
+    # The next write cannot choose a sibling by filename. Acknowledge both tips.
+    from decigraph import repair
+    from decigraph.service.errors import InvalidAction
+    from decigraph.service.policy import DecisionPolicy
+    import pytest
+    with pytest.raises(InvalidAction, match="ambiguous"):
+        clocked(root, 300).comment(dec, actor=alice, text="before repair")
+    expected = {file_hash(p) for p, _ in items[1:]}
+    [joined] = repair.apply(root, repair.plan(root, acknowledge=True), alice,
+                            DecisionPolicy.load(root / ".decisions"))
+    assert set(joined.join_parents) == expected
+    service = clocked(root, 300)
+    last = service.comment(dec, actor=alice, text="after merge").event
+    assert last.prev_hash == file_hash(service.journal.path_for(joined))
