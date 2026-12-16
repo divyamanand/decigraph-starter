@@ -109,10 +109,10 @@ class CausalJournal:
                 covered.update(self._graph.predecessors(node))
         return maximal
 
-    def ordered_hashes(self) -> list[str]:
+    def ordered_hashes(self, *, key=str) -> list[str]:
         """Deterministic causal presentation; incomparable events remain incomparable.
 
         Hash ordering is merely a display tie-break. It must never select a
         predecessor, settle a fork, determine the latest write or grant a vote.
         """
-        return list(nx.lexicographical_topological_sort(self._graph, key=str))
+        return list(nx.lexicographical_topological_sort(self._graph, key=key))
