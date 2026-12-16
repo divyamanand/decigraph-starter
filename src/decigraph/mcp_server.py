@@ -223,6 +223,37 @@ def decision_impact(id: str, operation: Literal["change", "remove", "supersede"]
 
 
 @mcp.tool(annotations=READ_ONLY)
+def verify_formal_constraints(snapshot_json: str, decision_id: str | None = None,
+                              timeout_ms: Annotated[int, Field(ge=1, le=60000)] = 5000) -> dict[str, Any]:
+    """Verify a caller-supplied formal snapshot, not authoritative repository decisions.
+    Return SAT/UNSAT/UNKNOWN, separate coverage, witness or attributed conflict.
+    A focused decision never restricts the constraint search.
+    """
+    from decigraph.formal_io import parse_snapshot, focus_result
+    from decigraph.formal_solver import verify_constraints
+
+    def run():
+        snapshot = parse_snapshot(snapshot_json)
+        return focus_result(snapshot, verify_constraints(snapshot, timeout_ms=timeout_ms), decision_id)
+    return _guard(run)
+
+
+@mcp.tool(annotations=READ_ONLY)
+def simulate_formal_constraints(base_snapshot_json: str, proposed_snapshot_json: str,
+                                timeout_ms: Annotated[int, Field(ge=1, le=60000)] = 5000,
+                                max_checks: Annotated[int, Field(ge=1, le=256)] = 64) -> dict[str, Any]:
+    """Compare supplied snapshots without writing any repository records.
+    Incomplete conflict enumeration never establishes absence of conflicts.
+    """
+    from decigraph.formal_io import parse_snapshot
+    from decigraph.formal_simulation import compare_snapshots
+
+    return _guard(lambda: compare_snapshots(parse_snapshot(base_snapshot_json),
+                                           parse_snapshot(proposed_snapshot_json),
+                                           timeout_ms=timeout_ms, max_checks=max_checks))
+
+
+@mcp.tool(annotations=READ_ONLY)
 def decision_overview() -> dict[str, Any]:
     """Where things stand: counts, proposals waiting for a person, agent decisions awaiting confirmation, problems."""
     def run():
