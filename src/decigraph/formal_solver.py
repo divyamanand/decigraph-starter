@@ -37,8 +37,15 @@ class Compiler:
         self.z3, self.ctx = z3, ctx
         self.symbols = {}
         self.nodes = 0
+        self.enums = {}
         for i, s in enumerate(sorted(snapshot.symbols, key=lambda s: s.name)):
             dimension, _ = UNITS[s.unit]
+            if s.sort == "enum":
+                labels = sorted(s.choices)
+                sort, values = z3.EnumSort(f"enum{i}", [f"e{i}_{j}" for j in range(len(labels))], ctx=ctx)
+                self.enums[s.name] = dict(zip(labels, values))
+                self.symbols[s.name] = (z3.Const(f"v{i}", sort), f"enum:{s.name}")
+                continue
             constructor = {"bool": z3.Bool, "int": z3.Int, "rational": z3.Real}[s.sort]
             self.symbols[s.name] = (constructor(f"v{i}", ctx=ctx), dimension if s.sort != "bool" else "bool")
 
@@ -51,6 +58,11 @@ class Compiler:
             if expr.name not in self.symbols:
                 raise CompileError(f"undeclared symbol: {expr.name}")
             return self.symbols[expr.name]
+        if op == "enum":
+            choices = self.enums.get(expr.name, {})
+            if expr.value not in choices:
+                raise CompileError(f"unknown enum literal: {expr.name}.{expr.value}")
+            return choices[expr.value], f"enum:{expr.name}"
         if op == "bool":
             return z3.BoolVal(expr.value, ctx), "bool"
         if op == "number":
@@ -68,7 +80,7 @@ class Compiler:
         if op == "mul":
             if not any(child.op == "number" for child in expr.args):
                 raise CompileError("nonlinear multiplication is unsupported")
-            if "bool" in dims or "scalar" not in dims:
+            if any(d == "bool" or d.startswith("enum:") for d in dims) or "scalar" not in dims:
                 raise CompileError("multiplication requires a scalar and numeric operands")
             return terms[0] * terms[1], dims[1] if dims[0] == "scalar" else dims[0]
         if len(set(dims)) != 1:
@@ -77,7 +89,9 @@ class Compiler:
             return terms[0] == terms[1], "bool"
         if op == "ne":
             return terms[0] != terms[1], "bool"
-        if dims[0] == "bool":
+        if op == "in":
+            return z3.Or(*(terms[0] == term for term in terms[1:])), "bool"
+        if dims[0] == "bool" or dims[0].startswith("enum:"):
             raise CompileError(f"{op} requires numeric operands")
         a, b = terms[:2]
         if op == "add":
@@ -121,8 +135,12 @@ def verify_constraints(snapshot: Snapshot, *, timeout_ms: int = 5000) -> dict[st
     status = solver.check()
     if status == z3.sat:
         model = solver.model()
-        witness = {name: {"value": str(model.eval(term, model_completion=True)), "dimension": dim}
-                   for name, (term, dim) in compiler.symbols.items()}
+        witness = {}
+        for name, (term, dim) in compiler.symbols.items():
+            value = model.eval(term, model_completion=True)
+            label = next((label for label, choice in compiler.enums.get(name, {}).items()
+                          if value.eq(choice)), str(value))
+            witness[name] = {"value": label, "dimension": dim}
         return {**result, "status": "SAT", "witness": witness}
     if status == z3.unsat:
         core = sorted((tracked[str(tag)] for tag in solver.unsat_core()), key=lambda c: c.id)
