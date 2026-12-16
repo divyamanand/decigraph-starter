@@ -1,7 +1,7 @@
 """X5: forked chains are info; `decigraph repair` re-links them; review and verify agree on merged trees."""
 import json
 import subprocess
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 import pytest
 from decigraph import Decision, DecisionService, Scope, review
@@ -186,7 +186,8 @@ def test_repair_rejects_duplicate_plan_items_without_writing(git_repo):
     assert {p.name: p.read_bytes() for p in (base / "journal").glob("*.json")} == before
 
 
-def test_repair_joins_exact_tips_and_allows_later_write(git_repo):
+@pytest.mark.parametrize("backward_clock", [False, True])
+def test_repair_joins_exact_tips_and_allows_later_write(git_repo, backward_clock):
     from decigraph import repair
     from decigraph.integrity import file_hash
     from decigraph.service.errors import InvalidAction
@@ -207,7 +208,10 @@ def test_repair_joins_exact_tips_and_allows_later_write(git_repo):
     followed = {event["prev_hash"] for _, event in rows if event["prev_hash"]}
     expected = hashes - followed
     assert len(expected) == 2
-    [joined] = repair.apply(git_repo, items, ASHA, DecisionPolicy.load(base))
+    stamp = min(event.timestamp for event in svc.journal.list_all()) - timedelta(hours=1) if backward_clock else None
+    [joined] = repair.apply(git_repo, items, ASHA, DecisionPolicy.load(base), now=stamp)
+    if stamp is not None:
+        assert joined.timestamp == stamp
     assert set(joined.join_parents) == expected
     assert joined.prev_hash in expected
     joined_hash = file_hash(svc.journal.path_for(joined))
@@ -217,3 +221,27 @@ def test_repair_joins_exact_tips_and_allows_later_write(git_repo):
     assert comment.prev_hash == joined_hash
     assert review.verify_worktree(git_repo).ok
     assert repair.plan(git_repo, acknowledge=True) == []
+
+
+def test_forged_join_cannot_authorize_next_event(git_repo):
+    from decigraph.integrity import file_hash
+    from decigraph.service.errors import InvalidAction
+    from decigraph.service.journal import JournalEvent, RecordChange, serialize_event
+
+    pg = merged_after_accept_vs_reject(git_repo, "accept")
+    svc = DecisionService(git_repo)
+    rows = [(file_hash(svc.journal.path_for(event)), event) for event in svc.journal.list_all()]
+    accepted = next((digest, event) for digest, event in rows if event.action == "accept")
+    rejected = next((digest, event) for digest, event in rows if event.action == "reject")
+    change = next(c for c in accepted[1].changes if c.record_id == pg.id)
+    forged = JournalEvent(schema_version="1.2", timestamp=datetime.now(timezone.utc),
+                          actor=ASHA, action="relink", decision_ids=[pg.id],
+                          join_parents=tuple(sorted((accepted[0], rejected[0]))),
+                          prev_hash=rejected[0],
+                          changes=[RecordChange(record_id=pg.id, kind="decision", change="updated",
+                                               after_hash=change.after_hash, after_revision=change.after_revision,
+                                               after_status=change.after_status)])
+    svc.journal.path_for(forged).write_text(serialize_event(forged), encoding="utf-8")
+    with pytest.raises(InvalidAction, match="selected parent"):
+        svc.journal.previous_hash(pg.id)
+    assert not review.verify_worktree(git_repo).ok
