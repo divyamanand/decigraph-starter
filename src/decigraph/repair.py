@@ -155,7 +155,10 @@ def plan(root: str | Path, directory: str = ".decisions", *, acknowledge: bool =
                                   default=None)
                 settled = newest_leaf is not None and any(
                     item.event.action == verify.RELINK and item.event.timestamp > newest_leaf for item in group)
-            if len(leaves) >= 2 and not settled:
+            # Two comment-only branches can share identical record bytes.
+            # The distinct event heads still require explicit acknowledgement.
+            open_heads = verify.causal_group(group, decision_id).heads(decision_id) if group else set()
+            if len(open_heads) >= 2 and current in leaves and not settled:
                 items.append(_guard_rejection(RepairItem(
                     decision_id, title, "relink",
                     "the merged branches both changed it and the file already matches the newest "
