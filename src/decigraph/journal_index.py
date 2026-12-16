@@ -180,9 +180,10 @@ class JournalIndex:
 
     def mismatched(self, hashes: dict[str, str]) -> list[str]:
         """Compare with the unique causal writer, never a filename-selected cache entry."""
-        self.refresh_causal(include_recorded=True)
+        from decigraph.service.journal import advisory_record_entries
+        recorded = advisory_record_entries(self.journal_dir)
         return [identifier for identifier, current in hashes.items()
-                if identifier in self.recorded and self.recorded[identifier][1] != current]
+                if identifier in recorded and recorded[identifier][1] != current]
 
     def recorded_hash(self, decision_id: str) -> str | None:
         """Return the unique causal writer's hash; ambiguous branches are not evidence."""
