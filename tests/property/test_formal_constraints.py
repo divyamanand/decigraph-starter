@@ -2,12 +2,12 @@
 from itertools import combinations
 
 import pytest
-from hypothesis import given, strategies as st
+from hypothesis import given, settings, strategies as st
 
 from decigraph.formal_model import Snapshot
 from decigraph.formal_solver import CompileError, verify_constraints
 
-pytest.importorskip("z3", reason="run the Phase 03 isolated solver workflow to exercise these tests")
+import z3  # Required dependency: missing solver must fail collection.
 
 
 def var(name):
@@ -165,7 +165,6 @@ def test_existing_unsat_does_not_hide_new_and_resolved_conflicts():
 
 
 def test_unknown_and_incomplete_never_exit_success(monkeypatch):
-    import z3
     from decigraph.formal_io import result_exit_code
     from decigraph.formal_simulation import compare_snapshots
     monkeypatch.setattr(z3.Solver, "check", lambda self, *args: z3.unknown)
@@ -192,9 +191,6 @@ def test_cli_full_snapshot_focus_and_no_writes(tmp_path, capsys):
     assert result["focus_decision_id"] == "d0"
     assert path.read_bytes() == before
     assert list(tmp_path.iterdir()) == [path]
-
-
-from hypothesis import settings
 
 
 @given(st.lists(st.tuples(st.sampled_from(["eq", "ne"]), st.booleans(), st.booleans()),
