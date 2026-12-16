@@ -288,6 +288,64 @@ def authoritative_record_entries(journal_dir: Path, snapshot=None) -> dict[str, 
     return entries
 
 
+def advisory_record_entries(journal_dir: Path) -> dict[str, list[str]]:
+    """Lightweight read-only comparison for ordinary linear histories.
+
+    This projection has no write or governance authority. It accepts only a
+    simple, fully connected chain per primary stream, and delegates all other
+    topologies to the authoritative graph/evidence implementation.
+    """
+    try:
+        paths = sorted(path for path in journal_dir.iterdir() if path.name.endswith(".json"))
+    except OSError as error:
+        raise RepositoryUnreadable([journal_dir]) from error
+    records: dict[str, tuple[JournalEvent, Path]] = {}
+    identities: set[str] = set()
+    roots: dict[str, str] = {}
+    children: dict[str, str] = {}
+    for path in paths:
+        try:
+            text = path.read_text(encoding="utf-8")
+            event = JournalEvent.model_validate_json(text)
+        except Exception as error:
+            raise RepositoryUnreadable([path], {path: str(error)}) from error
+        digest = content_hash(text)
+        if (event.schema_version != "1.1" or not event.decision_ids
+                or event.event_id in identities or digest in records
+                or any(change.kind == "decision" and change.record_id != event.decision_ids[0]
+                       for change in event.changes)):
+            return authoritative_record_entries(journal_dir)
+        primary = event.decision_ids[0]
+        identities.add(event.event_id)
+        records[digest] = event, path
+        if event.prev_hash is None:
+            if primary in roots:
+                return authoritative_record_entries(journal_dir)
+            roots[primary] = digest
+        else:
+            if event.prev_hash in children:
+                return authoritative_record_entries(journal_dir)
+            children[event.prev_hash] = digest
+    entries: dict[str, list[str]] = {}
+    seen: set[str] = set()
+    for primary, root in roots.items():
+        current = root
+        while current is not None:
+            if current in seen or current not in records:
+                return authoritative_record_entries(journal_dir)
+            event, path = records[current]
+            if event.decision_ids[0] != primary:
+                return authoritative_record_entries(journal_dir)
+            seen.add(current)
+            for change in event.changes:
+                if change.kind == "decision" and change.after_hash:
+                    entries[primary] = [path.name, change.after_hash]
+            current = children.get(current)
+    if len(seen) != len(records):
+        return authoritative_record_entries(journal_dir)
+    return entries
+
+
 class JournalRepository:
     """Reads journal events and names their files; writing goes through the unit of work."""
 
@@ -360,7 +418,7 @@ class JournalRepository:
                 return index.mismatched(hashes)
             except OSError:
                 pass
-        entries = authoritative_record_entries(self.storage_dir)
+        entries = advisory_record_entries(self.storage_dir)
         return [item for item, current in hashes.items() if item in entries and entries[item][1] != current]
 
     def scan_previous_hash(self, decision_id: str) -> str | None:
