@@ -62,6 +62,9 @@ class CausalJournal:
             if len(roots) != 1:
                 raise CausalHistoryError(f"stream {stream} must have exactly one root; found {sorted(roots)}")
 
+    def streams(self) -> tuple[str, ...]:
+        return tuple(sorted(self._streams))
+
     def heads(self, stream: str) -> set[str]:
         """All maximal events in this stream, not merely the newest timestamp."""
         graph = self._streams.get(stream)
