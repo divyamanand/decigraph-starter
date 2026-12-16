@@ -39,7 +39,7 @@ if TYPE_CHECKING:
 # the service fills in on every new event.
 JOURNAL_SCHEMA_VERSION = "1.1"
 # Versions this code can read. Anything else is rejected, never guessed at.
-SUPPORTED_SCHEMA_VERSIONS = ("1.0", "1.1", "1.2")
+SUPPORTED_SCHEMA_VERSIONS = ("1.0", "1.1", "1.2", "1.3")
 
 # 'sha256:<64 hex>', the format integrity.content_hash returns.
 HashStr = Annotated[str, Field(pattern=r"^sha256:[0-9a-f]{64}$")]
@@ -96,9 +96,31 @@ class JournalEvent(StrictModel):
     # Schema 1.2 resolution: exact incomparable event tips joined by repair.
     # prev_hash remains the selected content predecessor (not the full ancestry).
     join_parents: tuple[HashStr, ...] | None = None
+    # Schema 1.3 binds a single transaction to every affected decision stream.
+    stream_parents: dict[str, tuple[HashStr, ...]] | None = None
 
     @model_validator(mode="after")
     def validate_join(self):
+        if self.schema_version == "1.3":
+            if (self.join_parents is not None or self.stream_parents is None
+                    or len(self.decision_ids) < 2 or len(set(self.decision_ids)) != len(self.decision_ids)
+                    or set(self.stream_parents) != set(self.decision_ids)
+                    or any(len(parents) > 1 for parents in self.stream_parents.values())
+                    or self.action in {"merge", "relink"}):
+                raise ValueError("a schema 1.3 transaction must bind exactly its affected streams")
+            created = {c.record_id for c in self.changes if c.kind == "decision" and c.change == "created"}
+            changed = {c.record_id for c in self.changes if c.kind == "decision"}
+            if not changed <= self.stream_parents.keys():
+                raise ValueError("a schema 1.3 transaction omitted a changed record")
+            if any((not parents) != (identifier in created)
+                   for identifier, parents in self.stream_parents.items()):
+                raise ValueError("only a newly created decision may have an empty stream predecessor")
+            primary = self.stream_parents[self.decision_ids[0]]
+            if self.prev_hash != (primary[0] if primary else None):
+                raise ValueError("primary predecessor disagrees with stream binding")
+            return self
+        if self.stream_parents is not None:
+            raise ValueError("stream_parents requires journal schema 1.3")
         if self.schema_version != "1.2":
             if self.join_parents is not None:
                 raise ValueError("join_parents requires journal schema 1.2")
@@ -113,6 +135,20 @@ class JournalEvent(StrictModel):
     def causal_parents(self) -> tuple[str, ...]:
         """Full causal ancestry; prev_hash alone describes the selected content lineage."""
         return self.join_parents if self.join_parents is not None else ((self.prev_hash,) if self.prev_hash else ())
+
+    def stream_bindings(self) -> dict[str, tuple[str, ...]]:
+        if self.stream_parents is not None:
+            return self.stream_parents
+        return {self.decision_ids[0]: self.causal_parents()} if self.decision_ids else {}
+
+    def parents_for(self, decision_id: str) -> tuple[str, ...]:
+        return self.stream_bindings().get(decision_id, ())
+
+    def content_parent(self, decision_id: str | None = None) -> str | None:
+        if decision_id is None or self.decision_ids[:1] == [decision_id]:
+            return self.prev_hash
+        parents = self.parents_for(decision_id)
+        return parents[0] if parents else None
 
     @field_validator("timestamp")
     @classmethod
@@ -134,6 +170,8 @@ def serialize_event(event: JournalEvent) -> str:
     data = event.model_dump(mode="json")
     if event.join_parents is None:
         del data["join_parents"]
+    if event.stream_parents is None:
+        del data["stream_parents"]
     # Preserve the canonical bytes of existing non-vote events.
     for change in data["changes"]:
         if change["vote"] is None:
@@ -166,8 +204,7 @@ def read_causal_snapshot(journal_dir: Path) -> tuple[CausalJournal, dict[str, Pa
             unreadable[path] = str(error)
             continue
         digest = content_hash(text)
-        parents = ({event.decision_ids[0]: event.causal_parents()}
-                   if event.decision_ids else {})
+        parents = event.stream_bindings()
         nodes.append(CausalEvent(digest, event.event_id, parents))
         by_hash[digest] = path
         parsed[digest] = event
@@ -200,11 +237,11 @@ def read_causal_snapshot(journal_dir: Path) -> tuple[CausalJournal, dict[str, Pa
             issues.extend(verify.check_merges(hashed, only=explicit, evidence=evidence))
         if issues:
             raise InvalidAction("Cannot extend journal: " + "; ".join(issue.message for issue in issues))
-        lineage = HashLineage({item.file_hash: item for item in hashed})
         for event in parsed.values():
             if event.join_parents is None or event.action != verify.RELINK:
                 continue
             primary = event.decision_ids[0]
+            lineage = HashLineage({item.file_hash: item for item in hashed}, stream=primary)
             statuses = {verify._nearest_write(lineage, lineage.by_hash[parent], primary).after_status
                         for parent in event.join_parents}
             if len(statuses) > 1:
