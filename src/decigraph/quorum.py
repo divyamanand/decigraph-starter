@@ -195,14 +195,22 @@ def check_accepted(decisions: dict[str, Decision], events: list[JournalEvent],
                    strict: frozenset[str] | set[str] = frozenset(),
                    only: set[str] | None = None,
                    policy_at: Callable[[datetime], DecisionPolicy | None] | None = None,
-                   approval_lookup: SnapshotLookup | None = None) -> QuorumResult:
+                   approval_lookup: SnapshotLookup | None = None,
+                   event_hashes: dict[str, str] | None = None) -> QuorumResult:
     """``only`` limits the check to those decision ids (review: the decisions this change touches).
     ``strict`` ids are never grandfathered (decisions this change accepts).
     ``policy_at`` (H60) gives the committed policy in force at a moment: an approval that counted under the rules in
     force when the decision was accepted keeps counting after allow_self_approval / approvers are tightened."""
     result = QuorumResult()
     by_decision: dict[str, list[JournalEvent]] = {}
-    for event in sorted(events, key=lambda e: (e.timestamp, e.event_id)):
+    if event_hashes is not None:
+        from decigraph.verify import HashedEvent, ordered
+        history_order = [item.event for item in ordered(
+            [HashedEvent(event, event_hashes[event.event_id]) for event in events])]
+    else:
+        # Callers without exact journal bytes cannot reconstruct hash ancestry.
+        history_order = sorted(events, key=lambda e: (e.timestamp, e.event_id))
+    for event in history_order:
         for decision_id in {c.record_id for c in event.changes if c.kind == "decision"} | set(event.decision_ids):
             by_decision.setdefault(decision_id, []).append(event)
 
