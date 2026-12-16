@@ -148,7 +148,7 @@ class JournalIndex:
         migration. Its cached heads are overwritten from this fresh snapshot;
         they are never used to authorize a predecessor.
         """
-        from decigraph.service.journal import read_causal_snapshot
+        from decigraph.service.journal import authoritative_record_entries, read_causal_snapshot
         self._causal_graph = None
         self.refresh()
         graph, paths = read_causal_snapshot(self.journal_dir)
@@ -157,8 +157,10 @@ class JournalIndex:
             candidates = graph.heads(stream)
             if len(candidates) == 1:
                 heads[stream] = paths[next(iter(candidates))].name
-        if heads != self.heads:
+        recorded = authoritative_record_entries(self.journal_dir, (graph, paths))
+        if heads != self.heads or recorded != self.recorded:
             self.heads = heads
+            self.recorded = recorded
             self.dirty = True
         if self.dirty:
             self._save()
@@ -176,35 +178,13 @@ class JournalIndex:
         return True, unique_causal_head(self._causal_graph, decision_id)
 
     def mismatched(self, hashes: dict[str, str]) -> list[str]:
-        """Decision ids whose file hash differs from the hash their newest writing event recorded.
-
-        The comparison is made in memory against the index; only a difference is confirmed by reading that event.
-        """
-        self.refresh()
-        found = []
-        for decision_id, current in hashes.items():
-            entry = self.recorded.get(decision_id)
-            if entry is None or entry[1] == current:
-                continue
-            confirmed = self.recorded_hash(decision_id)
-            if confirmed is not None and confirmed != current:
-                found.append(decision_id)
-        return found
+        """Compare with the unique causal writer, never a filename-selected cache entry."""
+        self.refresh_causal()
+        return [identifier for identifier, current in hashes.items()
+                if identifier in self.recorded and self.recorded[identifier][1] != current]
 
     def recorded_hash(self, decision_id: str) -> str | None:
-        """The after_hash of the newest event that wrote the decision's file, confirmed against that event file."""
-        self.refresh()
-        entry = self.recorded.get(decision_id)
-        if entry is None:
-            return None
-        try:
-            event = json.loads((self.journal_dir / entry[0]).read_text(encoding="utf-8"))
-            for change in event.get("changes") or []:
-                if change.get("kind") == "decision" and change.get("record_id") == decision_id \
-                        and change.get("after_hash") == entry[1]:
-                    return entry[1]
-        except Exception:
-            pass
-        self.rebuild()
+        """Return the unique causal writer's hash; ambiguous branches are not evidence."""
+        self.refresh_causal()
         entry = self.recorded.get(decision_id)
         return entry[1] if entry else None
