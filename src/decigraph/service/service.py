@@ -1735,10 +1735,25 @@ class DecisionService:
                     decision_ids=[decision.id], note=note, prev_hash=heads[decision.id],
                     changes=[change for change in changes if change.record_id == decision.id]))
         else:
+            # Supersession is one indivisible transaction involving the retired
+            # and replacement decisions. Its primary alone cannot capture both
+            # histories. Other multi-record decision transactions use the same
+            # explicit binding; ordinary edge-only events retain their format.
+            bind_streams = len(decision_ids) > 1 and (action == "supersede" or len(put_decisions) > 1)
+            heads = self.journal.previous_hashes(decision_ids if bind_streams else decision_ids[:1])
+            if bind_streams:
+                created = {change.record_id for change in changes
+                           if change.kind == "decision" and change.change == "created"}
+                for identifier, head in heads.items():
+                    if (head is None) != (identifier in created):
+                        raise InvalidAction(f"Cannot bind supersession stream {identifier}: missing or unexpected history")
             events.append(JournalEvent(
+                **({"schema_version": "1.3",
+                    "stream_parents": {identifier: (head,) if head else () for identifier, head in heads.items()}}
+                   if bind_streams else {}),
                 timestamp=now, actor=actor, action=action, decision_ids=decision_ids,
                 edge_ids=[edge.edge_id for edge in touched_edges], changes=changes, note=note,
-                prev_hash=self.journal.previous_hash(decision_ids[0]) if decision_ids else None,
+                prev_hash=heads.get(decision_ids[0]) if decision_ids else None,
             ))
         event = events[-1]
 
