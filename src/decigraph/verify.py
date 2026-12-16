@@ -263,8 +263,8 @@ def check_chain(base_events: list[HashedEvent], new_events: list[HashedEvent],
 def _skew_issue(name: str, item: HashedEvent, primary: str) -> Issue:
     return Issue(
         "event_clock_skew", "info",
-        f"Journal event {name} ({item.event.action}) is dated slightly before the event it follows, within the "
-        "clock-skew tolerance (policy clock_skew_tolerance_minutes). Colleagues' clocks differ; not an error.",
+        f"Journal event {name} ({item.event.action}) is dated before a causal predecessor. "
+        "Local ancestry is hash-based; PR review separately enforces the configured clock-skew policy.",
         (primary,))
 
 
