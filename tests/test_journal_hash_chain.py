@@ -29,8 +29,7 @@ def clocked(root, offset=0):
 def event_files(root):
     """(path, event) for every journal event, oldest first."""
     repo = JournalRepository(Path(root) / ".decisions")
-    paths = sorted(repo.storage_dir.glob("*.json"))
-    return list(zip(paths, repo.list_all()))
+    return [(repo.path_for(event), event) for event in repo.list_all()]
 
 
 def record_path(root, change):
@@ -44,7 +43,8 @@ def chains(root):
     """primary decision id -> [(path, event)] in order, as a verifier reading this tree would group them."""
     grouped = {}
     for path, event in event_files(root):
-        grouped.setdefault(event.decision_ids[0], []).append((path, event))
+        for identifier in event.stream_bindings():
+            grouped.setdefault(identifier, []).append((path, event))
     return grouped
 
 
@@ -52,7 +52,7 @@ def assert_chain_ok(root):
     for primary, items in chains(root).items():
         previous = None
         for path, event in items:
-            assert event.prev_hash == previous, f"{path.name}: chain broken for {primary}"
+            assert event.content_parent(primary) == previous, f"{path.name}: chain broken for {primary}"
             previous = file_hash(path)
 
 
@@ -60,7 +60,7 @@ def assert_new_events_hashed(root, known_before):
     new = [(p, e) for p, e in event_files(root) if p.name not in known_before]
     assert new, "command wrote no event"
     for path, event in new:
-        assert event.schema_version == "1.1"
+        assert event.schema_version in {"1.1", "1.3"}
         for change in event.changes:
             if change.change == "deleted":
                 assert change.after_hash is None
@@ -106,9 +106,9 @@ def test_every_command_writes_hashes(tmp_path, svc):
     step(lambda: svc.deprecate(a, actor=alice, reason="gone"))
 
     # Per-decision chains: first event has no prev_hash, later ones link back.
-    for items in chains(tmp_path).values():
-        assert items[0][1].prev_hash is None
-        assert all(e.prev_hash is not None for _, e in items[1:])
+    for identifier, items in chains(tmp_path).items():
+        assert items[0][1].content_parent(identifier) is None
+        assert all(e.content_parent(identifier) is not None for _, e in items[1:])
     # The deletion event (unlink) carries no after_hash for the removed edge.
     unlink = [e for _, e in event_files(tmp_path) if e.action == "unlink"][0]
     assert [change.after_hash for change in unlink.changes] == [None]
