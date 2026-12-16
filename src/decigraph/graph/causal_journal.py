@@ -91,6 +91,24 @@ class CausalJournal:
             raise CausalHistoryError(f"event {event_hash} not in stream {stream}")
         return nx.ancestors(graph, event_hash)
 
+    def maximal_hashes(self, candidates: Iterable[str]) -> set[str]:
+        """Causally maximal members of a set; never choose among siblings."""
+        pending = set(candidates)
+        if not pending <= self._graph.nodes:
+            raise CausalHistoryError("unknown candidate event hash")
+        if len(pending) <= 1:
+            return pending
+        # Reverse topological propagation identifies every candidate with a
+        # candidate descendant, without pairwise path searches.
+        covered: set[str] = set()
+        maximal: set[str] = set()
+        for node in reversed(list(nx.topological_sort(self._graph))):
+            if node in pending and node not in covered:
+                maximal.add(node)
+            if node in pending or node in covered:
+                covered.update(self._graph.predecessors(node))
+        return maximal
+
     def ordered_hashes(self) -> list[str]:
         """Deterministic causal presentation; incomparable events remain incomparable.
 
