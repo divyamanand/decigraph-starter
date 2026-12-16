@@ -21,8 +21,9 @@ class Model(BaseModel):
 class Symbol(Model):
     # Fully-qualified name, e.g. payment.memory_budget.
     name: Name
-    sort: Literal["bool", "int", "rational"]
+    sort: Literal["bool", "int", "rational", "enum"]
     unit: Unit = "scalar"
+    choices: tuple[Name, ...] = Field(default=(), max_length=128)
 
     @model_validator(mode="after")
     def valid_unit(self):
@@ -30,11 +31,16 @@ class Symbol(Model):
             raise ValueError("symbol must be fully qualified")
         if self.sort != "rational" and self.unit != "scalar":
             raise ValueError("quantities require rational sort")
+        if self.sort == "enum":
+            if not self.choices or len(set(self.choices)) != len(self.choices):
+                raise ValueError("enum requires distinct choices")
+        elif self.choices:
+            raise ValueError("choices are only valid for enum symbols")
         return self
 
 
 class Expr(Model):
-    op: Literal["var", "bool", "number", "eq", "ne", "lt", "le", "gt", "ge",
+    op: Literal["var", "bool", "number", "enum", "in", "eq", "ne", "lt", "le", "gt", "ge",
                 "and", "or", "not", "implies", "add", "sub", "mul"]
     args: tuple[Expr, ...] = Field(default=(), max_length=32)
     name: Name | None = None
@@ -45,6 +51,8 @@ class Expr(Model):
     def shape(self):
         if self.op == "var":
             valid = self.name is not None and self.value is None and not self.args and self.unit == "scalar"
+        elif self.op == "enum":
+            valid = self.name is not None and type(self.value) is str and not self.args and self.unit == "scalar"
         elif self.op == "bool":
             valid = type(self.value) is bool and self.name is None and not self.args and self.unit == "scalar"
         elif self.op == "number":
@@ -52,7 +60,7 @@ class Expr(Model):
         else:
             arity = len(self.args)
             valid = self.name is None and self.value is None and self.unit == "scalar"
-            valid = valid and (arity >= 2 if self.op in ("and", "or", "add")
+            valid = valid and (arity >= 2 if self.op in ("and", "or", "add", "in")
                                else arity == (1 if self.op == "not" else 2))
         if not valid:
             raise ValueError(f"invalid operands or fields for {self.op}")
