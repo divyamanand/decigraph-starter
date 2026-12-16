@@ -1091,27 +1091,25 @@ class DecisionService:
         """Which of these rejected decisions were rejected as a duplicate or a withdrawal (``reject --duplicate-of`` /
         ``--withdrawn``): no decision against the idea, so a later proposal of it is not a revival. Reads the one event that
         wrote each rejected file (head index), or the whole journal when there is no index."""
-        import json
-        from decigraph import candidates, journal_index
-        wanted = list(dict.fromkeys(rejected_ids))
+        from decigraph import candidates
+        from decigraph.service.journal import authoritative_record_entries
+        wanted = set(rejected_ids)
         if not wanted:
             return frozenset()
-        index = journal_index.for_directory(self.journal.storage_dir)
-        events = None
-        if index is not None:
-            try:
-                index.refresh()
-                events = []
-                for identifier in wanted:
-                    entry = index.recorded.get(identifier)
-                    if entry is None:
-                        continue
-                    events.append(JournalEvent.model_validate(json.loads((self.journal.storage_dir / entry[0]).read_text(encoding="utf-8"))))
-            except (OSError, ValueError):
-                events = None
-        if events is None:
-            events = self.journal.list_all()
-        return candidates.not_on_merits(event for event in events if event.decision_ids and event.decision_ids[0] in set(wanted))
+        # A poisoned cache or two incomparable writers must not exempt a
+        # rejected decision from the revival rules.
+        entries = authoritative_record_entries(self.journal.storage_dir)
+        events = []
+        for identifier in sorted(wanted):
+            entry = entries.get(identifier)
+            if entry is not None:
+                path = self.journal.storage_dir / entry[0]
+                event = JournalEvent.model_validate_json(path.read_text(encoding="utf-8"))
+                if any(change.record_id == identifier and change.after_hash == entry[1]
+                       for change in event.changes):
+                    events.append(event)
+        return candidates.not_on_merits(event for event in events
+                                        if event.decision_ids and event.decision_ids[0] in wanted)
 
     def policy(self) -> DecisionPolicy:
         return DecisionPolicy.load(self.base_dir)
