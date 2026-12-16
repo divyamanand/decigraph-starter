@@ -58,6 +58,14 @@ class CausalJournal:
             cycle = nx.find_cycle(self._graph)
             raise CausalHistoryError("causal journal cycle: " + " -> ".join([cycle[0][0], *(b for _, b in cycle)]))
         for stream, graph in self._streams.items():
+            # A join must connect incomparable branches, not disguise two
+            # events on the same chain as independent parent contributions.
+            for node in graph:
+                parents = list(graph.predecessors(node))
+                if len(parents) > 1 and any(
+                        nx.has_path(graph, left, right) or nx.has_path(graph, right, left)
+                        for index, left in enumerate(parents) for right in parents[index + 1:]):
+                    raise CausalHistoryError(f"non-independent join parents for {node} in stream {stream}")
             roots = [node for node, degree in graph.in_degree() if degree == 0]
             if len(roots) != 1:
                 raise CausalHistoryError(f"stream {stream} must have exactly one root; found {sorted(roots)}")
