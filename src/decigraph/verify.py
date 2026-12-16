@@ -47,8 +47,35 @@ class HashedEvent:
 
 
 def ordered(events: list[HashedEvent]) -> list[HashedEvent]:
-    """Oldest first, the order of the event file names (UTC timestamp, then event id)."""
-    return sorted(events, key=lambda item: (item.event.timestamp, item.event.event_id))
+    """Causal order for unambiguous primary chains.
+
+    Interleaving between unrelated streams is for presentation only. The
+    existing fork-specific verifier is retained during the migration; it must
+    be replaced with explicit multi-parent evidence before merge readiness.
+    Malformed groups remain available to the diagnostics below.
+    """
+    from decigraph.graph.causal_journal import CausalEvent, CausalHistoryError, CausalJournal
+
+    result = sorted(events, key=lambda item: (item.event.timestamp, item.event.event_id))
+    positions: dict[str, list[int]] = {}
+    for index, item in enumerate(result):
+        if item.primary:
+            positions.setdefault(item.primary, []).append(index)
+    for primary, slots in positions.items():
+        if len(slots) < 2:
+            continue
+        group = [result[index] for index in slots]
+        try:
+            graph = CausalJournal(CausalEvent(item.file_hash, item.event.event_id,
+                {primary: (item.event.prev_hash,) if item.event.prev_hash else ()}) for item in group)
+            if len(graph.heads(primary)) != 1:
+                continue
+        except CausalHistoryError:
+            continue
+        by_hash = {item.file_hash: item for item in group}
+        for index, digest in zip(slots, graph.ordered_hashes()):
+            result[index] = by_hash[digest]
+    return result
 
 
 def decision_change(event: JournalEvent, decision_id: str) -> RecordChange | None:
@@ -98,7 +125,7 @@ DEFAULT_SKEW = timedelta(minutes=5)
 
 
 def check_chain(base_events: list[HashedEvent], new_events: list[HashedEvent],
-                skew: timedelta = DEFAULT_SKEW) -> list[Issue]:
+                skew: timedelta = DEFAULT_SKEW, *, enforce_clock: bool = False) -> list[Issue]:
     """The new events must hang off each decision's existing events: the chain is a DAG over ``prev_hash``.
 
     Each event's ``prev_hash`` is the file hash of an earlier event of its primary decision
@@ -160,6 +187,11 @@ def check_chain(base_events: list[HashedEvent], new_events: list[HashedEvent],
                 detail = "its prev_hash does not name any event of this decision"
             elif index in topology.cyclic_nodes:
                 detail = "its prev_hash leads back to itself (a cyclic link)"
+            elif enforce_clock and not group[position[prev]].legacy and (
+                    group[position[prev]].event.timestamp - item.event.timestamp > skew):
+                # Preserve the review-time anti-backdating policy separately
+                # from structural ancestry. A local clock reset is not a cycle.
+                detail = "its timestamp predates its causal predecessor beyond the allowed clock skew"
             elif position[prev] > index and not group[position[prev]].legacy:
                 if group[position[prev]].event.timestamp - item.event.timestamp <= skew:
                     issues.append(_skew_issue(name, item, primary))
@@ -189,6 +221,8 @@ def check_chain(base_events: list[HashedEvent], new_events: list[HashedEvent],
                     (primary,)))
                 continue
             else:
+                if group[position[prev]].event.timestamp > item.event.timestamp:
+                    issues.append(_skew_issue(name, item, primary))
                 continue
             issues.append(Issue(
                 "chain_broken", "error",
