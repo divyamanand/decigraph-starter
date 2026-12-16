@@ -218,6 +218,41 @@ def check_accepted(decisions: dict[str, Decision], events: list[JournalEvent],
         if decision.status != "accepted" or (only is not None and decision_id not in only):
             continue
         history = by_decision.get(decision_id, [])
+        if event_hashes is not None and any(event.join_parents is not None for event in history):
+            from decigraph import verify
+            from decigraph.graph.causal_journal import CausalHistoryError
+            from decigraph.graph.journal import kept_event_ids
+            from decigraph.merge_evidence import MergeEvidence
+
+            group = [verify.HashedEvent(event, event_hashes[event.event_id]) for event in history
+                     if event.decision_ids[:1] == [decision_id]]
+            by_hash = {item.file_hash: item for item in group}
+            try:
+                graph = verify.causal_group(group, decision_id)
+                head = graph.unique_head(decision_id)
+                if head is None or verify.check_relinks(group):
+                    raise CausalHistoryError("unverified resolution")
+                evidence = (MergeEvidence(approval_lookup, policy.required_approvals,
+                            historical_policy=(lambda: policy_at) if policy_at is not None else None)
+                            if approval_lookup is not None else None)
+                merges = [item for item in group if item.event.action == verify.MERGE]
+                if merges and evidence is None:
+                    raise CausalHistoryError("merge approval evidence unavailable")
+                resolved = verify.resolved_merge_parents(group, decision_id, evidence=evidence)
+                if any(item.event.event_id not in resolved for item in merges):
+                    raise CausalHistoryError("unverified merge approval provenance")
+                retained = kept_event_ids(group, [by_hash[head]], by_hash, resolved)
+                primary_ids = {item.event.event_id for item in group}
+                # A relink joins causality but deliberately discards the other
+                # content branch. Its votes cannot become the selected branch's
+                # votes merely because their timestamps sort before the relink.
+                history = [event for event in history
+                           if event.event_id not in primary_ids or event.event_id in retained]
+            except CausalHistoryError as error:
+                result.checked += 1
+                result.issues.append(Issue("approval_provenance_missing", "error",
+                    f"'{decision.title}': cannot determine retained approval history: {error}", (decision_id,)))
+                continue
         if all(event.schema_version == "1.0" for event in history):
             result.unverified += 1
             continue
