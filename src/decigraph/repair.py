@@ -13,7 +13,7 @@ a person the policy allows to approve. ``review`` and ``verify`` re-check every 
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -21,7 +21,8 @@ from decigraph import merge_driver
 from decigraph import review as review_module
 from decigraph import verify
 from decigraph.service.actors import Actor
-from decigraph.service.journal import JournalEvent, JournalRepository, RecordChange, serialize_event
+from decigraph.service.errors import InvalidAction
+from decigraph.service.journal import JournalEvent, JournalRepository, RecordChange, read_causal_snapshot, serialize_event
 from decigraph.service.lock import ActionLock
 from decigraph.service.policy import DecisionPolicy
 from decigraph.service.unit_of_work import UnitOfWork
@@ -57,6 +58,8 @@ class RepairItem:
     dropped: tuple[str, ...] = ()      # journal changes of the branch(es) the kept file does not contain
     dropped_refs: tuple[str, ...] = ()   # the same, short ("amend <event id> by <actor>"), recorded in the relink note
     parents: tuple[tuple[str, str], ...] = ()    # merge only: (file hash, journal event file hash) of each merged branch
+
+    frontier: tuple[str, ...] = ()   # exact journal heads observed by the planner
 
     @property
     def decides(self) -> bool:
@@ -184,6 +187,13 @@ def plan(root: str | Path, directory: str = ".decisions", *, acknowledge: bool =
                 revision=decision.revision, dropped=dropped,
                 dropped_refs=tuple(verify.dropped_ref(item) for item in
                                    verify.dropped_changes(group, decision_id, current, evidence=evidence))), group, keep_over_rejection))
+    # Bind the plan to the actual branch frontier, including comment-only
+    # events that leave the decision file unchanged.
+    journal_dir = Path(root) / directory / "journal"
+    if any(item.action in ("relink", "merge") for item in items):
+        topology, _ = read_causal_snapshot(journal_dir)
+        items = [replace(item, frontier=tuple(sorted(topology.heads(item.decision_id))))
+                 if item.action in ("relink", "merge") else item for item in items]
     return items
 
 
@@ -233,16 +243,30 @@ def apply(root: str | Path, items: list[RepairItem], actor: Actor, policy: Decis
           directory: str = ".decisions", *, now: datetime | None = None) -> list[JournalEvent]:
     """Append one ``relink`` event per relink item. Raises PolicyViolation when the actor may not decide."""
     todo = [item for item in items if item.action in ("relink", "merge")]
-    for item in todo:
-        if item.decides:
-            policy.check("approve", actor)          # humans on the approvers list only
+    if not todo:
+        return []
+    if len({item.decision_id for item in todo}) != len(todo):
+        raise InvalidAction("duplicate decision in repair plan")
     base = Path(root) / directory
     journal = JournalRepository(base)
     written: list[JournalEvent] = []
     with ActionLock(base):
+        # Re-run the proof against the locked tree. A caller cannot turn a
+        # previously authorized repair into permission to bless edited bytes.
+        fresh = {item.decision_id: item for item in plan(
+            root, directory, acknowledge=True,
+            keep_over_rejection=tuple(item.decision_id for item in todo if item.decides))}
+        for item in todo:
+            if fresh.get(item.decision_id) != item:
+                raise InvalidAction(f"stale repair plan for {item.decision_id}; plan again")
+            if item.decides:
+                # Reload current policy as well as checking the caller's policy.
+                DecisionPolicy.load(base).check("approve", actor)
+                policy.check("approve", actor)
+        unit = UnitOfWork()
         for item in todo:
             if item.action == "merge":
-                written += _record_merge(journal, item, actor, now)
+                written += _record_merge(journal, item, actor, now, unit=unit)
                 if not item.dropped:
                     continue
             stamp = now or datetime.now(timezone.utc)
@@ -260,14 +284,14 @@ def apply(root: str | Path, items: list[RepairItem], actor: Actor, policy: Decis
                       + (f"; dropped {len(item.dropped)} change(s) of the other branch: " + "; ".join(item.dropped_refs)
                          if item.dropped else "")),
                 prev_hash=journal.previous_hash(item.decision_id))
-            unit = UnitOfWork()
             unit.write(journal.path_for(event), serialize_event(event))
-            unit.commit()
             written.append(event)
+        unit.commit()
     return written
 
 
-def _record_merge(journal: JournalRepository, item: RepairItem, actor: Actor, now: datetime | None) -> list[JournalEvent]:
+def _record_merge(journal: JournalRepository, item: RepairItem, actor: Actor, now: datetime | None,
+                  *, unit: UnitOfWork) -> list[JournalEvent]:
     """Two ``merge`` events with the same file hash, one chained to each branch's newest event.
 
     Both branch tips are then followed, so the chain has no open fork, and the newest event vouches for the
@@ -286,8 +310,6 @@ def _record_merge(journal: JournalRepository, item: RepairItem, actor: Actor, no
             changes=[RecordChange(record_id=item.decision_id, kind="decision", change="updated",
                                   after_revision=item.revision, after_status=item.kept_status,
                                   after_hash=item.current_hash)])
-        unit = UnitOfWork()
         unit.write(journal.path_for(event), serialize_event(event))
-        unit.commit()
         events.append(event)
     return events
