@@ -151,3 +151,36 @@ def test_a_relink_naming_a_file_no_branch_wrote_is_an_error(git_repo, monkeypatc
                 before_status="rejected", after_status="rejected")
     commit(git_repo, "forged repair")
     assert ("relink_unjustified", "error") in codes(review.review(git_repo, "main", "HEAD"), *GRAPH)
+
+
+def test_repair_rejects_stale_plan_without_writing(git_repo):
+    from decigraph import repair
+    from decigraph.service.errors import InvalidAction
+    from decigraph.service.policy import DecisionPolicy
+
+    pg = merged_after_accept_vs_reject(git_repo, "accept")
+    items = repair.plan(git_repo, keep_over_rejection=(pg.id,))
+    assert any(item.action == "relink" for item in items)
+    base = git_repo / ".decisions"
+    before = {p.name: p.read_bytes() for p in (base / "journal").glob("*.json")}
+    path = base / "decisions" / f"{pg.id}.md"
+    path.write_text(path.read_text(encoding="utf-8").replace("Use PostgreSQL", "Unjournaled change"),
+                    encoding="utf-8")
+    with pytest.raises(InvalidAction, match="stale"):
+        repair.apply(git_repo, items, ASHA, DecisionPolicy.load(base))
+    assert {p.name: p.read_bytes() for p in (base / "journal").glob("*.json")} == before
+
+
+def test_repair_rejects_duplicate_plan_items_without_writing(git_repo):
+    from decigraph import repair
+    from decigraph.service.errors import InvalidAction
+    from decigraph.service.policy import DecisionPolicy
+
+    pg = merged_after_accept_vs_reject(git_repo, "accept")
+    items = repair.plan(git_repo, keep_over_rejection=(pg.id,))
+    item = next(item for item in items if item.action == "relink")
+    base = git_repo / ".decisions"
+    before = {p.name: p.read_bytes() for p in (base / "journal").glob("*.json")}
+    with pytest.raises(InvalidAction, match="duplicate"):
+        repair.apply(git_repo, [item, item], ASHA, DecisionPolicy.load(base))
+    assert {p.name: p.read_bytes() for p in (base / "journal").glob("*.json")} == before
