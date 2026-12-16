@@ -33,6 +33,8 @@ jobs:
         with:
           name: phase3-resolved-lock
           path: uv.lock
+      - name: Require committed lock to match resolver output
+        run: git diff --exit-code -- uv.lock
   formal:
     strategy:
       fail-fast: false
