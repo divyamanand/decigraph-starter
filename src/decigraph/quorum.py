@@ -225,7 +225,7 @@ def check_accepted(decisions: dict[str, Decision], events: list[JournalEvent],
             from decigraph.merge_evidence import MergeEvidence
 
             group = [verify.HashedEvent(event, event_hashes[event.event_id]) for event in history
-                     if event.decision_ids[:1] == [decision_id]]
+                     if decision_id in event.stream_bindings()]
             by_hash = {item.file_hash: item for item in group}
             try:
                 graph = verify.causal_group(group, decision_id)
@@ -241,7 +241,7 @@ def check_accepted(decisions: dict[str, Decision], events: list[JournalEvent],
                 resolved = verify.resolved_merge_parents(group, decision_id, evidence=evidence)
                 if any(item.event.event_id not in resolved for item in merges):
                     raise CausalHistoryError("unverified merge approval provenance")
-                retained = kept_event_ids(group, [by_hash[head]], by_hash, resolved)
+                retained = kept_event_ids(group, [by_hash[head]], by_hash, resolved, stream=decision_id)
                 primary_ids = {item.event.event_id for item in group}
                 # A relink joins causality but deliberately discards the other
                 # content branch. Its votes cannot become the selected branch's
