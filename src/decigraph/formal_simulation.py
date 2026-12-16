@@ -24,6 +24,10 @@ def _identity(snapshot):
     declarations = {s.name: s.model_dump(mode="json") for s in snapshot.symbols}
     for s in declarations.values():
         s["choices"] = sorted(s["choices"])
+    for c in snapshot.constraints:
+        for name in _symbols(c.expression):
+            if name not in declarations:
+                raise CompileError(f"{c.id}: undeclared symbol: {name}")
     return {
         c.id: json.dumps({
             "id": c.id, "decision_id": c.decision_id,
@@ -77,6 +81,7 @@ def _enumerate(snapshot, *, timeout_ms, max_checks):
         return root, [], root["status"] == "SAT", checks, incomplete
 
     pending = deque([full])
+    scheduled = {full}
     seen = set()
     while pending:
         candidate = pending.popleft()
@@ -105,7 +110,14 @@ def _enumerate(snapshot, *, timeout_ms, max_checks):
         # Every different minimal core omits at least one element of this core.
         # Branch from the entire candidate, not just the solver-selected core.
         for cid in sorted(core):
-            pending.append(candidate - {cid})
+            if len(scheduled) >= max_checks:
+                if "candidate budget exhausted" not in incomplete:
+                    incomplete.append("candidate budget exhausted")
+                break
+            child = candidate - {cid}
+            if child not in scheduled:
+                scheduled.add(child)
+                pending.append(child)
     complete = not incomplete and not pending
     return root, sorted(cores), complete, checks, incomplete
 
