@@ -49,3 +49,13 @@ Subsequent correctness changes:
 - Added focused regression cases for missing-record identity reuse, unreadable journal during bulk creation, backwards-clock relationship mutations, and import ordering across newly created and existing endpoints.
 
 These changes require fresh correctness verification; no pass is claimed before CI completes. Performance thresholds are unchanged and any subsequent scale result remains visible. No Phase 03 work or merge.
+
+## Final rollback-test correction
+
+At `e2bd472`, the new correctness regressions passed (186 focused tests, one existing skip). The paired 5,000-decision scale workflow passed both baseline and candidate tests, with candidate propose/comment/accept at 0.97/0.73/1.26s. Deep verification passed 50 of 51 items; the only unexpected full-suite failure on all three Linux versions and Windows shard 2 was the same bulk atomicity property. Linux reported 2,559 passes and one failure; seven Windows shards passed; macOS was cancelled. Decision review, viewer and extension passed.
+
+The minimized failing case was a batch of two records, generated write index 1. The test patched the shared `os.replace` function, so the new journal preflight's advisory cache replacement consumed the injected fault before the canonical transaction began. The advisory cache tolerated its own I/O error, as designed. This meant the test never reached its intended transactional fault; it did not demonstrate a rollback defect.
+
+Correction `65d89e6`: count only UnitOfWork staged replacements (source name .uow.* and destination in canonical decision/edge/journal directories). Preserve the full generated failure-index range, exception assertion, unrestored assertion, byte-level repository snapshot comparison, verification and successful retry. Also assert that the selected fault position was reached. No production code, cache behavior, property budgets or benchmark thresholds changed. The bulk atomicity module now runs in focused CI as well as deep and full suites.
+
+Final verification must confirm the corrected property and all remaining platform jobs. Performance optimization remains closed by owner decision; the latest measured candidate met all original budgets. This is a test-only remediation with CI/documentation changes, not a new architecture or merge authorization. Prior legacy boundaries remain documented. No Phase 03 changes.
