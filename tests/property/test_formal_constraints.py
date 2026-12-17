@@ -130,6 +130,10 @@ def test_enum_membership_and_domain_isolation():
 def test_invalid_json_and_numeric_sort():
     from decigraph.formal_io import parse_snapshot
     from pydantic import ValidationError
+    with pytest.raises(CompileError, match="Unicode"):
+        parse_snapshot('\ud800')
+    with pytest.raises(CompileError, match="invalid"):
+        parse_snapshot(b'\xff')
     with pytest.raises(CompileError, match="duplicate JSON"):
         parse_snapshot('{"symbols": [], "symbols": []}')
     with pytest.raises(ValidationError):
