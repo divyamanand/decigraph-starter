@@ -90,6 +90,10 @@ def read_committed_snapshot(root: str | Path, ref: str = "HEAD",
 
     root = Path(root)
     review.check_ref(ref)
+    # Policy and approval replay depend on ancestry that a shallow clone may
+    # omit, even when all current decision and journal files are present.
+    if gitio.run(root, "rev-parse", "--is-shallow-repository").strip() != "false":
+        raise CompileError("shallow repository history cannot establish committed provenance")
     commit = gitio.run(root, "rev-parse", "--verify", f"{ref}^{{commit}}").strip()
     state = review.state_at(root, commit, directory)
     if state.unreadable or state.conflicted or state.stray or state.duplicate_events:

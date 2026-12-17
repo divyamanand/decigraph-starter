@@ -288,3 +288,17 @@ def test_formal_historical_landing_lookup_stays_at_pinned_ref(git_repo):
     assert {c.decision_id for c in pinned.snapshot.constraints} == {a.id}
     assert b.id not in pinned.decision_hashes
     assert pinned.provenance()["historical_policy_replay"] in ("checked", "checked_with_warnings")
+
+
+def test_formal_shallow_history_is_not_reported_as_checked(git_repo, tmp_path):
+    import subprocess
+    service = DecisionService(git_repo)
+    accepted(service, "Shallow history decision")
+    git(git_repo, "add", "-A")
+    git(git_repo, "commit", "-qm", "Decision")
+    git(git_repo, "commit", "--allow-empty", "-qm", "Later commit")
+    clone = tmp_path / "shallow"
+    subprocess.run(["git", "clone", "-q", "--depth", "1", git_repo.as_uri(), str(clone)], check=True)
+    assert git(clone, "rev-parse", "--is-shallow-repository").strip() == "true"
+    with pytest.raises(CompileError, match="shallow"):
+        read_committed_snapshot(clone)
