@@ -121,7 +121,7 @@ class LocalConstraint(Model):
     through journaled approvals and other non-content revision increments.
     """
     id: Annotated[str, Field(strict=True, min_length=1, max_length=96,
-                            pattern=r"^[A-Za-z0-9_-]+(?:\\.[A-Za-z0-9_-]+)*$")]
+                            pattern=r"^[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*$")]
     description: Text
     source_statement: Text
     scope: Name
