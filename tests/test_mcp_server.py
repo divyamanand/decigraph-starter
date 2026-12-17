@@ -64,9 +64,13 @@ def _formal_payload(*requirements):
 
 def test_formal_mcp_verify_full_snapshot_read_only(repo):
     from conftest import repo_snapshot
+    from decigraph import Decision
 
-    DecisionService(repo)
+    service = DecisionService(repo)
+    service.propose(Decision(title="Existing decision", summary="Preserve this record"),
+                    actor=Actor.human("asha@example.com", name="Asha Rao"))
     before = repo_snapshot(repo)
+    assert before  # Exercise real decision and journal bytes, not an empty checkout.
     sat = call("verify_formal_constraints", snapshot_json=_formal_payload(("app.x", 1)))
     assert sat["status"] == "SAT"
     assert sat["coverage"] == "declared_complete"
@@ -90,9 +94,13 @@ def test_formal_mcp_verify_full_snapshot_read_only(repo):
 
 def test_formal_mcp_simulate_existing_and_new_conflicts_read_only(repo):
     from conftest import repo_snapshot
+    from decigraph import Decision
 
-    DecisionService(repo)
+    service = DecisionService(repo)
+    service.propose(Decision(title="Existing decision", summary="Preserve this record"),
+                    actor=Actor.human("asha@example.com", name="Asha Rao"))
     before = repo_snapshot(repo)
+    assert before  # Exercise real decision and journal bytes, not an empty checkout.
     base = _formal_payload(("app.x", 0), ("app.x", 1), ("app.y", 0), ("app.y", 0))
     proposed = _formal_payload(("app.x", 0), ("app.x", 1), ("app.y", 0), ("app.y", 1))
     result = call("simulate_formal_constraints", base_snapshot_json=base,
