@@ -4,6 +4,7 @@ on:
     paths:
       - 'src/decigraph/formal_*.py'
       - 'tests/property/test_formal*.py'
+      - 'tests/test_mcp_server.py'
       - 'src/decigraph/cli.py'
       - 'src/decigraph/mcp_server.py'
       - 'pyproject.toml'
@@ -57,7 +58,9 @@ jobs:
           uv sync --locked --extra dev
           uv run --locked --extra dev python -c "import z3; print(z3.get_version_string())"
       - name: Formal verification tests (solver required)
-        run: uv run --locked --extra dev python -m pytest tests/property -k formal -q --hypothesis-show-statistics
+        run: uv run --locked --extra dev python -m pytest tests/property/test_formal_constraints.py -q --hypothesis-show-statistics
+      - name: MCP registry and formal client contract
+        run: uv run --locked --extra dev python -m pytest tests/test_mcp_server.py -k 'formal_mcp or tools_are_listed_with_read_only_hints' -q
   benchmark:
     runs-on: ubuntu-latest
     timeout-minutes: 15
