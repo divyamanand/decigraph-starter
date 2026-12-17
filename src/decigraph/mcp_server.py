@@ -229,13 +229,10 @@ def verify_formal_constraints(snapshot_json: str, decision_id: str | None = None
     Return SAT/UNSAT/UNKNOWN, separate coverage, witness or attributed conflict.
     A focused decision never restricts the constraint search.
     """
-    from decigraph.formal_io import parse_snapshot, focus_result
-    from decigraph.formal_solver import verify_constraints
+    from decigraph.formal_worker import run_isolated
 
-    def run():
-        snapshot = parse_snapshot(snapshot_json)
-        return focus_result(snapshot, verify_constraints(snapshot, timeout_ms=timeout_ms), decision_id)
-    return _guard(run)
+    return _guard(lambda: run_isolated("verify", snapshot_json,
+                                       decision_id=decision_id, timeout_ms=timeout_ms))
 
 
 @mcp.tool(annotations=READ_ONLY)
@@ -245,12 +242,11 @@ def simulate_formal_constraints(base_snapshot_json: str, proposed_snapshot_json:
     """Compare supplied snapshots without writing any repository records.
     Incomplete conflict enumeration never establishes absence of conflicts.
     """
-    from decigraph.formal_io import parse_snapshot
-    from decigraph.formal_simulation import compare_snapshots
+    from decigraph.formal_worker import run_isolated
 
-    return _guard(lambda: compare_snapshots(parse_snapshot(base_snapshot_json),
-                                           parse_snapshot(proposed_snapshot_json),
-                                           timeout_ms=timeout_ms, max_checks=max_checks))
+    return _guard(lambda: run_isolated("simulate", base_snapshot_json,
+                                       proposed_json=proposed_snapshot_json,
+                                       timeout_ms=timeout_ms, max_checks=max_checks))
 
 
 @mcp.tool(annotations=READ_ONLY)
