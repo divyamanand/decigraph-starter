@@ -262,3 +262,39 @@ def test_advisory_inventory_matches_authoritative_paths_after_backwards_write(gi
     assert raw["heads"][DECISION] == svc.journal.path_for(accepted).name
     from decigraph.service.journal import advisory_record_entries, authoritative_record_entries
     assert advisory_record_entries(svc.journal.storage_dir) == authoritative_record_entries(svc.journal.storage_dir)
+
+
+@pytest.mark.parametrize("bulk", [False, True])
+def test_creation_refuses_reusing_an_existing_journal_identity(git_repo, bulk):
+    from decigraph.service.errors import InvalidAction
+
+    svc = DecisionService(git_repo, clock=lambda: T0)
+    first = propose(svc)
+    # A record may be accidentally deleted while its journal remains.
+    # Recreating it as a fresh proposal must not reset its lifecycle.
+    svc.decisions.path_for(DECISION).unlink()
+    files = {p.name: p.read_bytes() for p in svc.journal.storage_dir.glob("*.json")}
+    decision = Decision(id=DECISION, title="Storage again", summary="New proposal")
+    with pytest.raises(InvalidAction, match="existing journal history"):
+        if bulk:
+            svc.propose_many([decision, Decision(title="Other", summary="S")], actor=AUTHOR)
+        else:
+            svc.propose(decision, actor=AUTHOR)
+    assert not svc.decisions.path_for(DECISION).exists()
+    assert {p.name: p.read_bytes() for p in svc.journal.storage_dir.glob("*.json")} == files
+    assert svc.journal.previous_hash(DECISION) == file_hash(svc.journal.path_for(first))
+
+
+def test_bulk_creation_checks_journal_before_staging_records(git_repo):
+    from decigraph.service.errors import RepositoryUnreadable
+
+    svc = DecisionService(git_repo, clock=lambda: T0)
+    propose(svc)
+    bad = svc.journal.storage_dir / "unreadable.json"
+    bad.write_text("{", encoding="utf-8")
+    records = list(svc.decisions.storage_dir.glob("*.md"))
+    events = list(svc.journal.storage_dir.glob("*.json"))
+    with pytest.raises(RepositoryUnreadable):
+        svc.propose_many([Decision(title="New storage", summary="S")], actor=AUTHOR)
+    assert sorted(svc.decisions.storage_dir.glob("*.md")) == sorted(records)
+    assert sorted(svc.journal.storage_dir.glob("*.json")) == sorted(events)
