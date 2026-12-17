@@ -1007,6 +1007,11 @@ def cmd_amend(args: argparse.Namespace) -> None:
         fields["alternatives"] = [option.model_dump() for option in parse_alternatives(args.alternative)]
     if args.consequence is not None:
         fields["consequences"] = args.consequence
+    if args.formalization is not None:
+        from decigraph.formal_io import parse_formalization, read_snapshot_bytes
+        fields["formalization"] = parse_formalization(read_snapshot_bytes(args.formalization))
+    elif args.clear_formalization:
+        fields["formalization"] = None
     extra: dict[str, Any] = {}
     extra_lines: list[str] = []
     if args.path is not None or args.add_path or args.component is not None or args.tag is not None:
@@ -1205,8 +1210,17 @@ def cmd_verify(args: argparse.Namespace) -> None:
 def cmd_verify_constraints(args: argparse.Namespace) -> None:
     from decigraph.formal_io import read_snapshot_bytes, result_exit_code
     from decigraph.formal_worker import run_isolated
-    result = run_isolated("verify", read_snapshot_bytes(args.snapshot),
-                          decision_id=args.decision, timeout_ms=args.timeout_ms)
+    provenance = None
+    if args.ref is not None:
+        from decigraph.formal_repository import read_committed_snapshot
+        committed = read_committed_snapshot(find_root(args.root), args.ref, DIRECTORY)
+        payload = committed.snapshot.model_dump_json()
+        provenance = committed.provenance()
+    else:
+        payload = read_snapshot_bytes(args.snapshot)
+    result = run_isolated("verify", payload, decision_id=args.decision, timeout_ms=args.timeout_ms)
+    if provenance is not None:
+        result["provenance"] = provenance
     emit(args, result, json.dumps(result, indent=2))
     raise SystemExit(result_exit_code(result))
 
@@ -1679,8 +1693,10 @@ def build_parser() -> argparse.ArgumentParser:
 
     add("whoami", cmd_whoami, "Show who decigraph thinks you are")
 
-    sub = add("verify-constraints", cmd_verify_constraints, "Verify a supplied formal JSON snapshot (read-only)")
-    sub.add_argument("--snapshot", required=True, metavar="FILE")
+    sub = add("verify-constraints", cmd_verify_constraints, "Verify a supplied snapshot or committed decision records (read-only)")
+    source = sub.add_mutually_exclusive_group(required=True)
+    source.add_argument("--snapshot", metavar="FILE")
+    source.add_argument("--ref", metavar="COMMIT", help="derive a journal-checked snapshot at an immutable Git commit")
     sub.add_argument("--decision", help="Focus report on a decision; still verify the full snapshot")
     sub.add_argument("--timeout-ms", type=int, default=5000)
 
@@ -1799,6 +1815,9 @@ def build_parser() -> argparse.ArgumentParser:
     sub = add("amend", cmd_amend, "Edit a proposal (or the scope and review date of an accepted decision)")
     sub.add_argument("id")
     content_flags(sub, optional_lists=True)
+    formal = sub.add_mutually_exclusive_group()
+    formal.add_argument("--formalization", metavar="FILE", help="replace proposal formalization from JSON")
+    formal.add_argument("--clear-formalization", action="store_true", help="remove proposal formalization")
     sub.add_argument("--add-path", action="append", metavar="PATH",
                      help="add to the scope paths instead of replacing them (--path replaces)")
     sub.add_argument("--note", "-m")
