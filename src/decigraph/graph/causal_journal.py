@@ -30,7 +30,10 @@ class CausalJournal:
     def __init__(self, events: Iterable[CausalEvent]) -> None:
         by_hash: dict[str, CausalEvent] = {}
         event_ids: set[str] = set()
+        self._members: dict[str, set[str]] = {}
+        self._heads: dict[str, set[str]] = {}
         self._streams: dict[str, nx.DiGraph] = {}
+        self._by_hash = by_hash
         self._graph = nx.DiGraph()
         for event in events:
             if event.file_hash in by_hash or event.event_id in event_ids:
@@ -39,10 +42,17 @@ class CausalJournal:
             event_ids.add(event.event_id)
             self._graph.add_node(event.file_hash)
             for stream in event.parents:
-                self._streams.setdefault(stream, nx.DiGraph()).add_node(event.file_hash)
+                self._members.setdefault(stream, set()).add(event.file_hash)
 
+        roots: dict[str, list[str]] = {}
+        consumed: dict[str, set[str]] = {}
+        joins: list[tuple[str, str, tuple[str, ...]]] = []
         for key, event in by_hash.items():
             for stream, parents in event.parents.items():
+                if not parents:
+                    roots.setdefault(stream, []).append(key)
+                elif len(parents) > 1:
+                    joins.append((stream, key, parents))
                 if len(set(parents)) != len(parents):
                     raise CausalHistoryError(f"{event.event_id}: duplicate parent in stream {stream}")
                 for parent in parents:
@@ -50,33 +60,42 @@ class CausalJournal:
                         raise CausalHistoryError(f"{event.event_id}: missing predecessor {parent} in stream {stream}")
                     if stream not in by_hash[parent].parents:
                         raise CausalHistoryError(f"{event.event_id}: predecessor {parent} is outside stream {stream}")
-                    self._streams[stream].add_edge(parent, key)
+                    consumed.setdefault(stream, set()).add(parent)
                     self._graph.add_edge(parent, key)
 
         # A cycle may span several streams even when each stream alone is acyclic.
         if not nx.is_directed_acyclic_graph(self._graph):
             cycle = nx.find_cycle(self._graph)
             raise CausalHistoryError("causal journal cycle: " + " -> ".join([cycle[0][0], *(b for _, b in cycle)]))
-        for stream, graph in self._streams.items():
-            # A join must connect incomparable branches, not disguise two
-            # events on the same chain as independent parent contributions.
-            for node in graph:
-                parents = list(graph.predecessors(node))
-                if len(parents) > 1 and any(
-                        nx.has_path(graph, left, right) or nx.has_path(graph, right, left)
-                        for index, left in enumerate(parents) for right in parents[index + 1:]):
-                    raise CausalHistoryError(f"non-independent join parents for {node} in stream {stream}")
-            roots = [node for node, degree in graph.in_degree() if degree == 0]
-            if len(roots) != 1:
-                raise CausalHistoryError(f"stream {stream} must have exactly one root; found {sorted(roots)}")
+        for stream, members in self._members.items():
+            stream_roots = roots.get(stream, [])
+            if len(stream_roots) != 1:
+                raise CausalHistoryError(f"stream {stream} must have exactly one root; found {sorted(stream_roots)}")
+            self._heads[stream] = members - consumed.get(stream, set())
+        # Only a stream with a join needs its individual graph at validation
+        # time. The union still checks all cross-stream cycles.
+        for stream, node, parents in joins:
+            graph = self._stream_graph(stream)
+            if any(nx.has_path(graph, left, right) or nx.has_path(graph, right, left)
+                   for index, left in enumerate(parents) for right in parents[index + 1:]):
+                raise CausalHistoryError(f"non-independent join parents for {node} in stream {stream}")
+
+    def _stream_graph(self, stream: str) -> nx.DiGraph:
+        if stream not in self._streams:
+            graph = nx.DiGraph()
+            members = self._members[stream]
+            graph.add_nodes_from(members)
+            graph.add_edges_from((parent, key) for key in members
+                                 for parent in self._by_hash[key].parents[stream])
+            self._streams[stream] = graph
+        return self._streams[stream]
 
     def streams(self) -> tuple[str, ...]:
-        return tuple(sorted(self._streams))
+        return tuple(sorted(self._members))
 
     def heads(self, stream: str) -> set[str]:
         """All maximal events in this stream, not merely the newest timestamp."""
-        graph = self._streams.get(stream)
-        return set() if graph is None else {node for node, degree in graph.out_degree() if degree == 0}
+        return set(self._heads.get(stream, ()))
 
     def unique_head(self, stream: str) -> str | None:
         """Return the unique head or fail closed on an unresolved fork."""
@@ -86,10 +105,9 @@ class CausalJournal:
         return next(iter(heads), None)
 
     def ancestors(self, stream: str, event_hash: str) -> set[str]:
-        graph = self._streams.get(stream)
-        if graph is None or event_hash not in graph:
+        if event_hash not in self._members.get(stream, ()):
             raise CausalHistoryError(f"event {event_hash} not in stream {stream}")
-        return nx.ancestors(graph, event_hash)
+        return nx.ancestors(self._stream_graph(stream), event_hash)
 
     def maximal_hashes(self, candidates: Iterable[str]) -> set[str]:
         """Causally maximal members of a set; never choose among siblings."""
@@ -98,16 +116,16 @@ class CausalJournal:
             raise CausalHistoryError("unknown candidate event hash")
         if len(pending) <= 1:
             return pending
-        # Reverse topological propagation identifies every candidate with a
-        # candidate descendant, without pairwise path searches.
+        # Multi-source predecessor walk: visit only ancestors of candidates,
+        # once each. A candidate is non-maximal iff another candidate reaches it.
         covered: set[str] = set()
-        maximal: set[str] = set()
-        for node in reversed(list(nx.topological_sort(self._graph))):
-            if node in pending and node not in covered:
-                maximal.add(node)
-            if node in pending or node in covered:
-                covered.update(self._graph.predecessors(node))
-        return maximal
+        stack = [parent for node in pending for parent in self._graph.predecessors(node)]
+        while stack:
+            node = stack.pop()
+            if node not in covered:
+                covered.add(node)
+                stack.extend(self._graph.predecessors(node))
+        return pending - covered
 
     def ordered_hashes(self, *, key=str) -> list[str]:
         """Deterministic causal presentation; incomparable events remain incomparable.
