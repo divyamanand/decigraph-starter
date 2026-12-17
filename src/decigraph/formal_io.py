@@ -21,7 +21,10 @@ def _unique(pairs):
 
 def parse_snapshot(payload: str | bytes) -> Snapshot:
     if isinstance(payload, str):
-        payload = payload.encode("utf-8")
+        try:
+            payload = payload.encode("utf-8")
+        except UnicodeError as exc:
+            raise CompileError("invalid snapshot Unicode") from exc
     if len(payload) > MAX_INPUT_BYTES:
         raise CompileError("formal snapshot exceeds 4 MiB")
     try:
