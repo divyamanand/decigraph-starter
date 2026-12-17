@@ -162,9 +162,18 @@ class JournalIndex:
                 heads[stream] = paths[next(iter(candidates))].name
         recorded = (authoritative_record_entries(self.journal_dir, (graph, paths))
                     if include_recorded else self.recorded)
-        if heads != self.heads or recorded != self.recorded:
+        # Preserve the advisory inventory contract without re-parsing events.
+        # Stat metadata is descriptive only, never an input to the causal graph.
+        files = self._listing()
+        if set(files) != {path.name for path in paths.values()}:
+            # A concurrent out-of-band edit invalidated the inventory. Do not
+            # publish an inconsistent cache, or return a head for that snapshot.
+            from decigraph.service.errors import RepositoryUnreadable
+            raise RepositoryUnreadable([self.journal_dir])
+        if heads != self.heads or recorded != self.recorded or files != self.files:
             self.heads = heads
             self.recorded = recorded
+            self.files = files
             self.dirty = True
         if self.dirty:
             self._save()
