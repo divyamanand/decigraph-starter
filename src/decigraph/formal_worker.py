@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import base64
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -62,6 +63,7 @@ def run_isolated(operation, snapshot_json, *, proposed_json=None, decision_id=No
     wall_ms = timeout_ms * (2 if operation == "simulate" else 1) + _STARTUP_GRACE_MS
     limits = {"worker_wall_ms": wall_ms, "memory_limit_bytes": None,
               "max_output_bytes": MAX_OUTPUT_BYTES, "memory_limit_enforced": False}
+    require_memory_limit = require_memory_limit or os.environ.get("DECIGRAPH_FORMAL_REQUIRE_MEMORY_LIMIT") == "1"
     if require_memory_limit and not sys.platform.startswith("linux"):
         return _unknown(operation, "hard memory limit unavailable on this platform", limits)
 
@@ -106,18 +108,23 @@ def run_isolated(operation, snapshot_json, *, proposed_json=None, decision_id=No
             result = envelope["result"]
             if not isinstance(result, dict) or result.get("authoritative") is not False:
                 raise ValueError("invalid result")
+            def valid_report(report):
+                return (isinstance(report, dict) and report.get("authoritative") is False
+                        and report.get("status") in ("SAT", "UNSAT", "UNKNOWN")
+                        and report.get("coverage") in ("declared_complete", "incomplete"))
             if operation == "verify":
-                if result.get("status") not in ("SAT", "UNSAT", "UNKNOWN"):
+                if not valid_report(result):
                     raise ValueError("invalid verification status")
             elif (not isinstance(result.get("comparison_complete"), bool)
-                  or any(result[key].get("status") not in ("SAT", "UNSAT", "UNKNOWN")
-                         for key in ("base", "proposed"))):
+                  or any(not valid_report(result[key]) for key in ("base", "proposed"))):
                 raise ValueError("invalid simulation result")
         except CompileError:
             raise
         except (ValueError, KeyError, TypeError, AttributeError, RecursionError):
             return _unknown(operation, "invalid formal worker response", limits)
         return {**result, "resource_limits": limits}
+    except OSError:
+        return _unknown(operation, "formal worker transport unavailable", limits)
     finally:
         _SLOTS.release()
 
