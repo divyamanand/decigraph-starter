@@ -5,6 +5,8 @@ from __future__ import annotations
 from decigraph.repositories.errors import SchemaTooNew
 from decigraph.schema import SCHEMA_VERSION, Decision, is_newer_schema
 
+import json
+
 import yaml
 
 
@@ -63,6 +65,11 @@ def render_markdown(decision: Decision) -> str:
         lines.extend(f"- {consequence}" for consequence in decision.consequences)
     else:
         lines.append("_No consequences recorded._")
+    if decision.formalization is not None:
+        formal = decision.formalization.canonical_content()
+        lines.extend(["", "## Formal assertions (approval-bound)", "",
+                      f"Declared coverage: {formal[\"coverage\"]}", "", "```json",
+                      json.dumps(formal, ensure_ascii=True, indent=2, sort_keys=True), "```"])
     lines.extend(["", "## Scope", ""])
     lines.append(f"- Components: {', '.join(decision.scope.components) or '—'}")
     lines.append(f"- Paths: {', '.join(decision.scope.paths) or '—'}")
