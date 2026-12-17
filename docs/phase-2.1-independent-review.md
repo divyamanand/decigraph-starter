@@ -36,3 +36,16 @@ The reference-head [scale run](https://github.com/divyamanand/decigraph-starter/
 Complete and inspect the remaining native platform results; resolve any failures. Obtain passing unchanged performance gates or agree a separately tracked architectural performance task with explicit owner disposition. Resolve or explicitly scope the documented legacy and edge-only/bulk-import causal limitations. Reassess merge readiness against the actual final head. Do not merge without owner approval.
 
 The production code correction is `cd9ab3e3481a2d58cfa4726d36c409993c7af230`; the final report and assertion commit is identified by Git history rather than a self-referential SHA embedded in its own contents.
+
+## Owner disposition and correctness-only remediation
+
+The owner has explicitly ended performance optimization for Phase 02.1. Keep the original benchmark thresholds, report both results and runner variation, and track any remaining misses separately rather than treating additional optimization as a prerequisite to the functional release. This is not approval to merge. Latest independent-review tested code `1c139d2` passed 2,555 full tests, 51 deep tests, and all completed Linux and Windows jobs; macOS was running at the last check. Documentation-only `524de3c` does not alter those tested bytes.
+
+Subsequent correctness changes:
+- Proposal creation (single and bulk) must not reuse a decision identity with existing journal history just because the record file is missing. Bulk creation now preflights authoritative journal ancestry before staging any writes.
+- Normal relationship mutations bind every participating endpoint with established causal history. A reference to an unjournaled endpoint retains the historical primary-stream format; no missing secondary predecessor is invented. This preserves the ability to clean up dangling relationships. Multi-record lifecycle writes still require the exact stream bindings.
+- Bulk import retains one creation event per fresh decision and the original result order. Fresh superseded endpoints are staged before the event that owns their imported edge; staged hashes and existing validated heads are bound atomically when every referenced history is available. Unjournaled legacy references retain the primary-only format rather than fabricating a predecessor.
+- Legacy schema 1.0/1.1 is readable for inspection and historical diagnostics; ambiguous or malformed topology cannot authorize ordinary writes. Historical timestamps do not reconstruct missing causal relations. No automatic migration or historical rewrite is promised. Old relationship events remain limited to the streams actually recorded at creation. A repository needing a historical migration should be handled separately; no backwards-compatibility expansion is required for this unreleased application.
+- Added focused regression cases for missing-record identity reuse, unreadable journal during bulk creation, backwards-clock relationship mutations, and import ordering across newly created and existing endpoints.
+
+These changes require fresh correctness verification; no pass is claimed before CI completes. Performance thresholds are unchanged and any subsequent scale result remains visible. No Phase 03 work or merge.
