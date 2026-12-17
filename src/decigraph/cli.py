@@ -1319,7 +1319,9 @@ def cmd_status(args: argparse.Namespace) -> None:
                       if me is not None and service.may_approve(decision, me, policy)]
     waiting_ids = {decision.id for decision in waiting_for_me}
     unconfirmed = [decision for decision in decisions if serialize.brief(decision)["needs_human_confirmation"]]
-    report = service.validate(check_files=True)
+    # All records were just read strictly by _load. Validate that same
+    # snapshot rather than reading every decision and edge a second time.
+    report = service._validate_snapshot(decisions, edges, check_files=True)
     from decigraph.graph.merge import MergeAnalyzer
     conflicts = [item for item in MergeAnalyzer().analyze(decisions, edges, overlaps=False).findings
                  if item.code == "accepted_decisions_conflict"]
