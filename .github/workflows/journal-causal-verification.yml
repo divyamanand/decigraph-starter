@@ -43,6 +43,7 @@ jobs:
           tests/test_journal_schema_11.py tests/test_review_chain.py
           tests/test_review_journal.py tests/test_z7_clock_skew.py
           tests/test_z8_merge_driver.py tests/test_z9_messages.py tests/test_verify_command.py
+          tests/test_y5_write_path.py
           tests/test_cli.py::test_read_only_cli_does_not_eagerly_import_review_engine
           -q --tb=short --junitxml=remediation.xml
       - uses: actions/upload-artifact@v4
@@ -124,6 +125,24 @@ jobs:
         run: |
           set -o pipefail
           uv run --locked --extra dev pytest -m scale tests/test_scale.py -q -s --durations=0 --junitxml=scale-candidate.xml | tee scale-candidate.log
+      - name: Profile remaining budget misses on the candidate
+        if: failure() && !cancelled()
+        run: |
+          export PYTHONPATH="$GITHUB_WORKSPACE/tests:$GITHUB_WORKSPACE/src"
+          export DECIGRAPH_CACHE_DIR="$RUNNER_TEMP/causal-profile-cache"
+          export DECIGRAPH_ACTOR=human:boss@example.com
+          export PROFILE_REPO="$RUNNER_TEMP/causal-profile-repo"
+          uv run --locked --extra dev python -c 'import os; from pathlib import Path; from scale_repo import generate; root=Path(os.environ["PROFILE_REPO"]); root.mkdir(); generate(root, 5000)'
+          uv run --locked --extra dev python -m decigraph status --root "$PROFILE_REPO" >/dev/null
+          for command in status why; do
+            args=()
+            if [ "$command" = why ]; then args+=(src/app.py); fi
+            uv run --locked --extra dev python -m cProfile -o "$command.prof" -m decigraph "$command" "${args[@]}" --root "$PROFILE_REPO" >/dev/null
+          done
+          uv run --locked --extra dev python -m decigraph propose --title "Profile write" --summary "s" --root "$PROFILE_REPO" --json > profile-proposal.json
+          decision_id="$(uv run --locked --extra dev python -c 'import json; print(json.load(open("profile-proposal.json"))["decisions"][0]["id"])')"
+          DECIGRAPH_ACTOR=human:other@example.com uv run --locked --extra dev python -m cProfile -o accept.prof -m decigraph accept "$decision_id" --root "$PROFILE_REPO" >/dev/null
+          uv run --locked --extra dev python -c 'import pstats; [pstats.Stats(name+".prof").sort_stats("cumulative").print_stats(35) for name in ("status","why","accept")]' | tee scale-profile.log
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -133,4 +152,6 @@ jobs:
             scale-baseline.log
             scale-candidate.xml
             scale-candidate.log
+            scale-profile.log
+            '*.prof'
           if-no-files-found: warn
