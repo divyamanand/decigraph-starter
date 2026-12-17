@@ -179,7 +179,8 @@ def serialize_event(event: JournalEvent) -> str:
     return json.dumps(data, ensure_ascii=False, indent=2, sort_keys=True) + "\n"
 
 
-def read_causal_snapshot(journal_dir: Path) -> tuple[CausalJournal, dict[str, Path]]:
+def read_causal_snapshot(journal_dir: Path, *,
+                         parsed_out: dict[str, JournalEvent] | None = None) -> tuple[CausalJournal, dict[str, Path]]:
     """Read authoritative event bytes, never a persistent cache, for head discovery.
 
     The existing schema has one primary stream per event. The topology supports
@@ -249,6 +250,8 @@ def read_causal_snapshot(journal_dir: Path) -> tuple[CausalJournal, dict[str, Pa
                 # governance action. Historical policy is read from Git.
                 policy_at = quorum.policy_history(root, directory)(event.timestamp)
                 (policy_at or policy).check("approve", event.actor)
+    if parsed_out is not None:
+        parsed_out.update(parsed)
     return graph, by_hash
 
 
@@ -266,16 +269,20 @@ def authoritative_record_entries(journal_dir: Path, snapshot=None) -> dict[str, 
     An incomparable pair of writers is ambiguous even when one has a later
     filename. Do not grant a record-hash or rejection exemption on that basis.
     """
-    graph, paths = snapshot if snapshot is not None else read_causal_snapshot(journal_dir)
+    parsed: dict[str, JournalEvent] = {}
+    graph, paths = snapshot if snapshot is not None else read_causal_snapshot(journal_dir, parsed_out=parsed)
     writers: dict[str, dict[str, str]] = {}
     for digest, path in paths.items():
-        try:
-            text = path.read_text(encoding="utf-8")
-            if content_hash(text) != digest:
-                raise ValueError("event changed during causal snapshot")
-            event = JournalEvent.model_validate_json(text)
-        except Exception as error:
-            raise RepositoryUnreadable([path], {path: str(error)}) from error
+        event = parsed.get(digest)
+        if event is None:
+            # A caller-supplied snapshot must still be matched to current bytes.
+            try:
+                text = path.read_text(encoding="utf-8")
+                if content_hash(text) != digest:
+                    raise ValueError("event changed during causal snapshot")
+                event = JournalEvent.model_validate_json(text)
+            except Exception as error:
+                raise RepositoryUnreadable([path], {path: str(error)}) from error
         for change in event.changes:
             if change.kind == "decision" and change.after_hash:
                 writers.setdefault(change.record_id, {})[digest] = change.after_hash
