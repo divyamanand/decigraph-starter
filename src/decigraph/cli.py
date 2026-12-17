@@ -1706,8 +1706,6 @@ def build_parser() -> argparse.ArgumentParser:
     sub.add_argument("--timeout-ms", type=int, default=5000)
     sub.add_argument("--max-checks", type=int, default=64)
 
-    add("whoami", cmd_whoami, "Show who decigraph thinks you are")
-
     sub = add("commit", cmd_commit, "Commit uncommitted journal events one commit per person, authored by that person")
     sub.add_argument("--final-message", "-m", metavar="MSG",
                      help="also commit all other changes in one final commit (as you) with this message; without it they are left alone")
