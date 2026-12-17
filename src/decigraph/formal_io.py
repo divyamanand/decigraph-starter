@@ -4,7 +4,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from decigraph.formal_model import Snapshot
+from decigraph.formal_model import Snapshot, DecisionFormalization
 from decigraph.formal_solver import CompileError
 
 MAX_INPUT_BYTES = 4 * 1024 * 1024
@@ -32,13 +32,21 @@ def bounded_snapshot_bytes(payload: str | bytes) -> bytes:
     return payload
 
 
-def parse_snapshot(payload: str | bytes) -> Snapshot:
+def _parse_json(payload: str | bytes):
     payload = bounded_snapshot_bytes(payload)
     try:
         data = json.loads(payload.decode("utf-8"), object_pairs_hook=_unique)
     except (UnicodeError, json.JSONDecodeError, RecursionError) as exc:
         raise CompileError("invalid or excessively nested snapshot JSON") from exc
-    return Snapshot.model_validate(data)
+    return data
+
+
+def parse_snapshot(payload: str | bytes) -> Snapshot:
+    return Snapshot.model_validate(_parse_json(payload))
+
+
+def parse_formalization(payload: str | bytes) -> DecisionFormalization:
+    return DecisionFormalization.model_validate(_parse_json(payload))
 
 
 def read_snapshot_bytes(path: str) -> bytes:
