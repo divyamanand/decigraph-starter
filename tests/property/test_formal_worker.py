@@ -78,6 +78,8 @@ def test_formal_worker_invalid_input_and_strict_memory_policy(monkeypatch):
     result = worker.run_isolated("verify", payload(), require_memory_limit=True)
     assert result["status"] == "UNKNOWN"
     assert "memory limit unavailable" in result["reason"]
+    monkeypatch.setenv("DECIGRAPH_FORMAL_REQUIRE_MEMORY_LIMIT", "1")
+    assert worker.run_isolated("verify", payload())["status"] == "UNKNOWN"
 
 
 @pytest.mark.skipif(not sys.platform.startswith("linux"), reason="Linux RLIMIT_AS enforcement")
