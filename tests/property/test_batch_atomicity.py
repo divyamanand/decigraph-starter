@@ -73,16 +73,23 @@ def test_bulk_cycle_and_partial_write_do_not_persist(length,data):
         failure=data.draw(st.integers(1,2*length+len(chain)),label="write index")
         calls=0
         original=unit_of_work.os.replace
+        # os is shared by every imported module. The preflight can save an
+        # advisory cache with os.replace before UnitOfWork starts. Count only
+        # staged replacements of canonical records, never cache/index writes.
+        canonical_dirs = {svc.decisions.storage_dir, svc.edges.storage_dir,
+                          svc.journal.storage_dir}
         def replace(a,b):
             nonlocal calls
-            calls+=1
-            if calls==failure:
-                raise OSError("generated service write fault")
+            if Path(a).name.startswith(".uow.") and Path(b).parent in canonical_dirs:
+                calls+=1
+                if calls==failure:
+                    raise OSError("generated service write fault")
             return original(a,b)
         with pytest.MonkeyPatch.context() as patch:
             patch.setattr(unit_of_work.os,"replace",replace)
             with pytest.raises(OSError,match="generated service write fault") as err:
                 svc.propose_many(batch,actor=AUTHOR,supersedes=chain)
+        assert calls==failure
         assert not err.value.unrestored
         assert repo_snapshot(root)==before
         assert review.verify_worktree(root).ok
