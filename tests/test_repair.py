@@ -1,7 +1,7 @@
 """X5: forked chains are info; `decigraph repair` re-links them; review and verify agree on merged trees."""
 import json
 import subprocess
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 import pytest
 from decigraph import Decision, DecisionService, Scope, review
@@ -147,7 +147,156 @@ def test_a_relink_naming_a_file_no_branch_wrote_is_an_error(git_repo, monkeypatc
     pg = merged_after_accept_vs_reject(git_repo, "reject")
     path = git_repo / ".decisions" / "decisions" / f"{pg.id}.md"
     path.write_text(path.read_text(encoding="utf-8").replace("Use PostgreSQL", "Use PostgreSQL always"), encoding="utf-8")
+    # A forger bypasses the service and chooses a specific sibling explicitly.
+    journal = DecisionService(git_repo).journal
+    parent = next(e for e in journal.list_all() if e.action == "reject")
     write_event(git_repo, pg.id, after_hash=hash_of(path), action="relink", actor=ASHA,
+                prev_hash=hash_of(journal.path_for(parent)),
                 before_status="rejected", after_status="rejected")
     commit(git_repo, "forged repair")
     assert ("relink_unjustified", "error") in codes(review.review(git_repo, "main", "HEAD"), *GRAPH)
+
+
+def test_repair_rejects_stale_plan_without_writing(git_repo):
+    from decigraph import repair
+    from decigraph.service.errors import InvalidAction
+    from decigraph.service.policy import DecisionPolicy
+
+    pg = merged_after_accept_vs_reject(git_repo, "accept")
+    items = repair.plan(git_repo, keep_over_rejection=(pg.id,))
+    assert any(item.action == "relink" for item in items)
+    base = git_repo / ".decisions"
+    before = {p.name: p.read_bytes() for p in (base / "journal").glob("*.json")}
+    path = base / "decisions" / f"{pg.id}.md"
+    path.write_text(path.read_text(encoding="utf-8").replace("Use PostgreSQL", "Unjournaled change"),
+                    encoding="utf-8")
+    with pytest.raises(InvalidAction, match="stale"):
+        repair.apply(git_repo, items, ASHA, DecisionPolicy.load(base))
+    assert {p.name: p.read_bytes() for p in (base / "journal").glob("*.json")} == before
+
+
+def test_repair_rejects_duplicate_plan_items_without_writing(git_repo):
+    from decigraph import repair
+    from decigraph.service.errors import InvalidAction
+    from decigraph.service.policy import DecisionPolicy
+
+    pg = merged_after_accept_vs_reject(git_repo, "accept")
+    items = repair.plan(git_repo, keep_over_rejection=(pg.id,))
+    item = next(item for item in items if item.action == "relink")
+    base = git_repo / ".decisions"
+    before = {p.name: p.read_bytes() for p in (base / "journal").glob("*.json")}
+    with pytest.raises(InvalidAction, match="duplicate"):
+        repair.apply(git_repo, [item, item], ASHA, DecisionPolicy.load(base))
+    assert {p.name: p.read_bytes() for p in (base / "journal").glob("*.json")} == before
+
+
+@pytest.mark.parametrize("backward_clock", [False, True])
+def test_repair_joins_exact_tips_and_allows_later_write(git_repo, backward_clock):
+    from decigraph import repair
+    from decigraph.integrity import file_hash
+    from decigraph.service.errors import InvalidAction
+    from decigraph.service.policy import DecisionPolicy
+
+    pg = merged_after_accept_vs_reject(git_repo, "accept")
+    svc = DecisionService(git_repo)
+    with pytest.raises(InvalidAction, match="ambiguous"):
+        svc.journal.previous_hash(pg.id)
+    base = git_repo / ".decisions"
+    items = repair.plan(git_repo, keep_over_rejection=(pg.id,))
+    item = next(item for item in items if item.action == "relink")
+    # Derive the expected frontier from raw event bytes, independently of the
+    # production graph and regardless of timestamps.
+    rows = [(file_hash(p), json.loads(p.read_text(encoding="utf-8")))
+            for p in (base / "journal").glob("*.json")]
+    hashes = {digest for digest, event in rows if event["decision_ids"] == [pg.id]}
+    followed = {event["prev_hash"] for _, event in rows if event["prev_hash"]}
+    expected = hashes - followed
+    assert len(expected) == 2
+    stamp = min(event.timestamp for event in svc.journal.list_all()) - timedelta(hours=1) if backward_clock else None
+    [joined] = repair.apply(git_repo, items, ASHA, DecisionPolicy.load(base), now=stamp)
+    if stamp is not None:
+        assert joined.timestamp == stamp
+    assert set(joined.join_parents) == expected
+    assert joined.prev_hash in expected
+    joined_hash = file_hash(svc.journal.path_for(joined))
+    assert svc.journal.previous_hash(pg.id) == joined_hash
+    assert svc.journal.scan_previous_hash(pg.id) == joined_hash
+    comment = svc.comment(pg.id, actor=ASHA, text="After repair").event
+    assert comment.prev_hash == joined_hash
+    assert review.verify_worktree(git_repo).ok
+    assert repair.plan(git_repo, acknowledge=True) == []
+
+
+def test_forged_join_cannot_authorize_next_event(git_repo):
+    from decigraph.integrity import file_hash
+    from decigraph.service.errors import InvalidAction
+    from decigraph.service.journal import JournalEvent, RecordChange, serialize_event
+
+    pg = merged_after_accept_vs_reject(git_repo, "accept")
+    svc = DecisionService(git_repo)
+    rows = [(file_hash(svc.journal.path_for(event)), event) for event in svc.journal.list_all()]
+    accepted = next((digest, event) for digest, event in rows if event.action == "accept")
+    rejected = next((digest, event) for digest, event in rows if event.action == "reject")
+    change = next(c for c in accepted[1].changes if c.record_id == pg.id)
+    forged = JournalEvent(schema_version="1.2", timestamp=datetime.now(timezone.utc),
+                          actor=ASHA, action="relink", decision_ids=[pg.id],
+                          join_parents=tuple(sorted((accepted[0], rejected[0]))),
+                          prev_hash=rejected[0],
+                          changes=[RecordChange(record_id=pg.id, kind="decision", change="updated",
+                                               after_hash=change.after_hash, after_revision=change.after_revision,
+                                               after_status=change.after_status)])
+    svc.journal.path_for(forged).write_text(serialize_event(forged), encoding="utf-8")
+    with pytest.raises(InvalidAction, match="selected parent"):
+        svc.journal.previous_hash(pg.id)
+    assert not review.verify_worktree(git_repo).ok
+
+
+def test_two_fork_repair_rolls_back_all_joins_on_second_write_failure(git_repo, monkeypatch):
+    from decigraph import repair
+    from decigraph.service import unit_of_work
+    from decigraph.service.policy import DecisionPolicy
+
+    svc = DecisionService(git_repo)
+    (svc.base_dir / ".gitignore").write_text("graph/index/\n.lock\n", encoding="utf-8")
+    identifiers = [svc.propose(Decision(title=title, summary="S"), actor=ASHA).decisions[0].id
+                   for title in ("First fork", "Second fork")]
+    commit(git_repo, "base for batch repair")
+    git(git_repo, "checkout", "-q", "-b", "branch-a")
+    for identifier in identifiers:
+        DecisionService(git_repo).comment(identifier, actor=ASHA, text="First branch")
+    commit(git_repo, "branch A")
+    git(git_repo, "checkout", "-q", "-b", "branch-b", "main")
+    for identifier in identifiers:
+        DecisionService(git_repo).comment(identifier, actor=ASHA, text="Second branch")
+    commit(git_repo, "branch B")
+    git(git_repo, "merge", "-q", "--no-edit", "branch-a")
+    plan = repair.plan(git_repo, acknowledge=True)
+    assert {item.decision_id for item in plan} == set(identifiers)
+    assert all(item.action == "relink" for item in plan)
+    base = svc.base_dir
+    def snapshot():
+        return {p.relative_to(base): p.read_bytes()
+                for directory in ("journal", "decisions", "graph/edges")
+                for p in (base / directory).glob("*") if p.is_file()}
+    before = snapshot()
+    real_replace = unit_of_work.os.replace
+    calls = 0
+    def failing_replace(source, target):
+        nonlocal calls
+        from pathlib import Path
+        target_path = Path(target)
+        if target_path.parent == svc.journal.storage_dir and target_path.suffix == ".json":
+            calls += 1
+            if calls == 2:
+                raise OSError("injected second join failure")
+        return real_replace(source, target)
+    with monkeypatch.context() as patch:
+        patch.setattr(unit_of_work.os, "replace", failing_replace)
+        with pytest.raises(OSError, match="injected second join failure"):
+            repair.apply(git_repo, plan, ASHA, DecisionPolicy.load(base))
+    assert calls == 2
+    assert snapshot() == before
+    assert repair.plan(git_repo, acknowledge=True) == plan
+    events = repair.apply(git_repo, plan, ASHA, DecisionPolicy.load(base))
+    assert len(events) == 2
+    assert review.verify_worktree(git_repo).ok

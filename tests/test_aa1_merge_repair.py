@@ -206,9 +206,17 @@ def test_a_later_merge_cannot_lean_on_a_forged_merge(repo):
     assert main(["repair"]) == 0
     git(root, "merge", "-q", "--no-edit", "bc")
     assert main(["repair"]) == 0
-    forge_merge_notes(root, 2)                                # the first merge pair now claims nonsense
+    # Forge only the original join, leaving the later join untouched.
+    journal = DecisionService(root).journal
+    merges = [event for event in journal.list_all() if event.action == "merge"]
+    assert len(merges) == 2
+    first = journal.path_for(merges[0])
+    data = json.loads(first.read_text(encoding="utf-8"))
+    data["note"] = "merged by the git merge driver: sha256:" + "0" * 64 + " + sha256:" + "1" * 64
+    first.write_text(json.dumps(data, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     issues = [i for i in review_module.verify_worktree(root).issues if i.code == "merge_unjustified"]
-    assert len(issues) >= 3                                   # the forged pair and the merge that relied on it
+    assert any(merges[0].event_id in i.message for i in issues)
+    assert any(merges[1].event_id in i.message for i in issues)
 
 
 # ------------------------------------------------------------------ (c) approve/approve

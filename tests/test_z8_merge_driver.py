@@ -89,7 +89,9 @@ def test_merge_keeps_both_implementations_and_verify_is_clean_after_repair(repo)
     journal = service.journal.list_all()
     implements = [e for e in journal if e.action == "implement" and e.decision_ids[0] == a]
     merges = [e for e in journal if e.action == "merge"]
-    assert len(implements) == 2 and len(merges) == 2                    # both implement records, plus the merge record
+    assert len(implements) == 2 and len(merges) == 1                    # one explicit join, both contributions
+    from decigraph.integrity import file_hash
+    assert set(merges[0].join_parents) == {file_hash(service.journal.path_for(e)) for e in implements}
     assert service.validate().is_valid
     assert repair.plan(root) == []
 

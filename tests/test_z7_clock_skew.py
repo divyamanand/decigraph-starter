@@ -94,4 +94,9 @@ def test_verify_agrees(git_repo, monkeypatch, capsys):
     assert all(i["level"] == "info" for i in json.loads(capsys.readouterr().out)["issues"])
     comment_behind(git_repo, decision, 30)
     code = main(["verify", "--json"])
-    assert code == 1 and "chain_broken" in {i["code"] for i in json.loads(capsys.readouterr().out)["issues"]}
+    # Structural worktree verification is independent of clock order.
+    # PR review still enforces the anti-backdating policy.
+    assert code == 0
+    issues = json.loads(capsys.readouterr().out)["issues"]
+    assert "event_clock_skew" in {i["code"] for i in issues}
+    assert all(i["level"] == "info" for i in issues)

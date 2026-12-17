@@ -68,7 +68,11 @@ def test_forward_links_are_not_automatically_cycles():
     topology = ChainTopology(group, {item.file_hash: i for i, item in enumerate(group)})
     assert topology.earlier_reaching(1) == {0, 2}
     assert topology.cyclic_nodes == set()
-    assert [issue.code for issue in verify.check_chain([], group)] == ["event_clock_skew", "event_clock_skew", "chain_forked"]
+    issues = verify.check_chain([], group)
+    assert [issue.code for issue in issues] == ["event_clock_skew", "chain_forked"]
+    # Only the child predates its parent. The root has no predecessor and
+    # must not receive the old spurious clock-skew diagnostic.
+    assert group[0].event.event_id in issues[0].message
 
 
 def test_fork_tip_with_hashless_cycle_terminates():

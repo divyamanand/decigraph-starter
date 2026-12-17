@@ -109,21 +109,31 @@ def test_merge_fork_is_info_not_a_warning_or_error(project):
     report = review.review(repo, "main", "HEAD")
     assert chain_findings(report) == [("chain_forked", "info")]
     assert not report.failed("errors") and not report.failed("conflicts") and not report.failed("tamper")
-    DecisionService(repo).comment(pg.id, actor=ASHA, text="after the merge")      # chains to the newest of the fork
+    from decigraph import repair
+    from decigraph.service.errors import InvalidAction
+    from decigraph.service.policy import DecisionPolicy
+    import pytest
+    with pytest.raises(InvalidAction, match="ambiguous"):
+        DecisionService(repo).comment(pg.id, actor=ASHA, text="before acknowledgement")
+    plan = repair.plan(repo, acknowledge=True)
+    [joined] = repair.apply(repo, plan, ASHA, DecisionPolicy.load(repo / ".decisions"))
+    assert len(joined.join_parents) == 2
+    DecisionService(repo).comment(pg.id, actor=ASHA, text="after the merge")
     commit(repo, "after")
     assert [code for code, level in chain_findings(review.review(repo, "main", "HEAD")) if level == "error"] == []
 
 
-def test_first_new_event_links_to_a_legacy_event(project):
+def test_unbound_legacy_event_cannot_authorize_a_new_write(project):
     repo, service, pg, _ = project
     git(repo, "checkout", "-q", "main")
     write_event(repo, pg.id, after_hash=None, schema="1.0", chain=False, action="comment",
                 when=datetime.now(timezone.utc) + timedelta(seconds=1))
     commit(repo, "legacy")
     git(repo, "checkout", "-q", "-b", "feature2")
-    DecisionService(repo).comment(pg.id, actor=ASHA, text="first with hashes")
-    commit(repo)
-    assert chain_findings(review.review(repo, "main", "HEAD")) == []
+    import pytest
+    from decigraph.service.errors import InvalidAction
+    with pytest.raises(InvalidAction, match="root"):
+        DecisionService(repo).comment(pg.id, actor=ASHA, text="first with hashes")
 
 
 def _hashed(event_id_number, primary, prev, at=None):
@@ -141,7 +151,8 @@ def test_pure_chain_check():
     assert verify.check_chain([first], [second, third]) == []
     assert [i.code for i in verify.check_chain([first], [third])] == ["chain_broken"]
     swapped = _hashed(2, "dec_a", first.file_hash, at=0)                # claims to be older than the event it follows
-    assert [i.code for i in verify.check_chain([], [first, swapped], timedelta(0))] == ["chain_broken", "chain_broken"]
+    assert [i.code for i in verify.check_chain([], [first, swapped], timedelta(0), enforce_clock=True)] == ["chain_broken"]
+    assert [i.code for i in verify.check_chain([], [first, swapped], timedelta(0))] == ["event_clock_skew"]
     # one second of skew is within the default window: info, not an error (H31)
     assert {(i.code, i.level) for i in verify.check_chain([], [first, swapped])} == {("event_clock_skew", "info")}
     fork = _hashed(4, "dec_a", first.file_hash)

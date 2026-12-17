@@ -48,8 +48,12 @@ class ChainTopology:
 class HashLineage:
     """Functional predecessor graph; the caller supplies the exact hash-to-record map."""
 
-    def __init__(self, by_hash):
+    def __init__(self, by_hash, *, stream=None):
         self.by_hash = by_hash
+        self.stream = stream
+
+    def parent(self, item):
+        return item.event.content_parent(self.stream)
 
     @cached_property
     def graph(self):
@@ -57,8 +61,8 @@ class HashLineage:
 
         graph = nx.DiGraph()
         graph.add_nodes_from(self.by_hash)
-        graph.add_edges_from((key, item.event.prev_hash or "") for key, item in self.by_hash.items()
-                             if (item.event.prev_hash or "") in self.by_hash)
+        graph.add_edges_from((key, self.parent(item)) for key, item in self.by_hash.items()
+                             if self.parent(item) in self.by_hash)
         return graph
 
     def from_record(self, start):
@@ -70,7 +74,7 @@ class HashLineage:
         if start is None:
             return
         yield start
-        parent = start.event.prev_hash or ""
+        parent = self.parent(start) or ""
         if parent not in self.by_hash or parent == start.file_hash:
             return
         import networkx as nx
@@ -91,14 +95,14 @@ class HashLineage:
         for layer in nx.bfs_layers(self.graph.reverse(copy=False), sorted(values)):
             for key in layer:
                 if key not in found:
-                    found[key] = found[self.by_hash[key].event.prev_hash]
+                    found[key] = found[self.parent(self.by_hash[key])]
         return found
 
     def reaches(self, start, goal):
         return any(item.file_hash == goal for item in self.from_record(start))
 
 
-def kept_event_ids(group, kept, by_hash, merge_parents):
+def kept_event_ids(group, kept, by_hash, merge_parents, *, stream=None):
     """Ancestry of retained versions, including the verifier's resolved merge parents.
 
     Duplicate event identities are invalid journal input. Do not use ambiguous
@@ -114,7 +118,7 @@ def kept_event_ids(group, kept, by_hash, merge_parents):
     graph.add_nodes_from(identifiers)
     for item in group:
         source = item.event.event_id
-        parent = by_hash.get(item.event.prev_hash or "")
+        parent = by_hash.get(item.event.content_parent(stream) or "")
         if parent is not None:
             graph.add_edge(source, parent.event.event_id)
         graph.add_edges_from((source, target) for target in merge_parents.get(source, ()))

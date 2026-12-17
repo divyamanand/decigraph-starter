@@ -94,8 +94,11 @@ def test_uncommitted_tampering_is_caught_in_the_working_tree(project):
 
 def test_deleting_an_event_and_adding_a_forged_one_is_still_caught(project):
     repo, service = project
-    journal_files(repo)[0].unlink()
+    # Stage the independent event before deleting history, simulating a forger.
+    # The normal service cannot append after the deletion.
     service.propose(Decision(title="Use Redis", summary="S"), actor=BEN)
+    victim = journal_files(repo)[0]
+    victim.unlink()
     commit(repo)
     assert "journal_deleted" in codes(review.review(repo, "main", "HEAD"), "error")
 

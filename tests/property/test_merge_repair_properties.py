@@ -116,6 +116,23 @@ def test_three_branch_implementation_union_and_repair(order, incremental, crlf):
         assert final.status == "accepted" and final.summary == d.summary
         assert_preserved_blobs(root, original)
         assert len([e for e in DecisionService(root).journal.list_all() if e.action=="comment"])==3
+        # A fresh clone has no local merge notes, witness or journal cache.
+        # It must recover the same authoritative head and permit a later append.
+        with TemporaryDirectory() as clone_dir:
+            clone = Path(clone_dir) / "clone"
+            git(root, "clone", "-q", str(root), str(clone))
+            from decigraph.integrity import file_hash
+            svc = DecisionService(root)
+            expected_head = svc.journal.previous_hash(d.id)
+            assert expected_head is not None
+            fresh = DecisionService(clone, clock=lambda: T0 - timedelta(hours=1))
+            assert fresh.journal.previous_hash(d.id) == expected_head
+            assert fresh.journal.scan_previous_hash(d.id) == expected_head
+            assert review.verify_worktree(clone).ok
+            new_event = fresh.comment(d.id, actor=AUTHOR, text="Fresh clone append").event
+            assert new_event.prev_hash == expected_head
+            assert fresh.journal.previous_hash(d.id) == file_hash(fresh.journal.path_for(new_event))
+            assert review.verify_worktree(clone).ok
 
 @given(st.integers(2,3), st.permutations((0,1)), st.booleans())
 @example(threshold=2, order=[0,1], crlf=True)
