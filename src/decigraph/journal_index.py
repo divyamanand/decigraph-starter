@@ -150,7 +150,10 @@ class JournalIndex:
         """
         from decigraph.service.journal import authoritative_record_entries, read_causal_snapshot
         self._causal_graph = None
-        self.refresh()
+        # Loading advisory metadata is enough; refreshing by filename would
+        # reread new events immediately before the authoritative full scan.
+        if not self.loaded:
+            self._load()
         graph, paths = read_causal_snapshot(self.journal_dir)
         heads = {}
         for stream in graph.streams():
