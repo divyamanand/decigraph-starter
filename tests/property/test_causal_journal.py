@@ -160,3 +160,19 @@ def test_no_global_lineage_allocation_for_ordinary_live_records(monkeypatch):
         raise AssertionError("no terminal event requires lineage")
     monkeypatch.setattr(verify, "HashLineage", forbidden)
     assert verify.status_regression_issues(events, statuses, hashes=hashes) == []
+
+
+def test_functional_fast_path_rejects_disconnected_cycle():
+    # One valid root is insufficient: the other two events form a detached
+    # cycle in that very stream and must not be treated as another head.
+    with pytest.raises(CausalHistoryError, match="cycle"):
+        CausalJournal([item(0), item(1, (2,)), item(2, (1,))])
+
+
+def test_functional_fast_path_preserves_fork_heads_and_maximal_writers():
+    graph = CausalJournal([item(2, (0,)), item(0), item(1, (0,))])
+    assert graph.heads("decision") == {"hash-1", "hash-2"}
+    assert graph.maximal_hashes({"hash-0", "hash-1", "hash-2"}) == {"hash-1", "hash-2"}
+    with pytest.raises(CausalHistoryError, match="ambiguous"):
+        graph.unique_head("decision")
+    assert graph.ordered_hashes() == ["hash-0", "hash-1", "hash-2"]
