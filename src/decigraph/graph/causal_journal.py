@@ -38,6 +38,10 @@ class CausalJournal:
         for event in events:
             if event.file_hash in by_hash or event.event_id in event_ids:
                 raise CausalHistoryError(f"duplicate journal identity: {event.event_id} ({event.file_hash})")
+            # Lazy projections must use the validated snapshot, not a mutable
+            # mapping retained by the caller.
+            event = CausalEvent(event.file_hash, event.event_id,
+                                {stream: tuple(parents) for stream, parents in event.parents.items()})
             by_hash[event.file_hash] = event
             event_ids.add(event.event_id)
             self._graph.add_node(event.file_hash)
