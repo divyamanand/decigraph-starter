@@ -52,3 +52,27 @@ decigraph verify-constraints --ref HEAD --json
 5. Obtain independent integration review and clean final CI. Owner approval is still required for merge.
 
 No public untrusted deployment, optional dependency strategy change, or automatic inference of natural-language constraints is included.
+
+
+## Second increment: repository scenarios and NetworkX impact
+
+The existing verify-constraints and simulate-constraints CLI and MCP tools now accept an explicitly pinned repository ref instead of supplied snapshots. Original supplied-snapshot modes remain available. The new scenario adapter supports:
+- change: replace the formal content of an accepted decision hypothetically (a real change still requires supersession);
+- accept: model a committed proposal becoming accepted;
+- remove: omit an accepted decision from the effective constraint set, without deleting a record;
+- supersede: model the existing graph lifecycle planner's accepted/proposed replacement, refusing blocked transitions and retaining dependencies for review rather than silently rewiring them.
+
+The projection derives hypothetical revisions from the committed records, does not construct forged sign-offs or accepted records, and marks any hypothetical accepted formalization partial. Existing human approval digests remain untouched. The original and proposed effective systems are checked in the isolated worker, including all accepted assertions regardless of graph connectivity. Proven minimal conflicts are reported separately as existing, new or resolved; truncated enumeration remains incomplete. NetworkX impact is reported independently of solver contradictions: graph revalidation candidates and all attributed conflicting decisions are combined for potentially affected components and paths. Impact is not proof of a contradiction or authorization.
+
+Examples (full decision IDs from the committed repository):
+```sh
+decigraph verify-constraints --ref HEAD --json
+decigraph simulate-constraints --ref HEAD --decision DECISION_ID --operation accept --json
+decigraph simulate-constraints --ref HEAD --decision DECISION_ID --operation change --formalization formal.json --json
+decigraph simulate-constraints --ref HEAD --decision DECISION_ID --operation remove --json
+decigraph simulate-constraints --ref HEAD --decision OLD_ID --operation supersede --replacement NEW_ID --json
+```
+
+MCP: verify_formal_constraints(ref="HEAD") and simulate_formal_constraints(ref="HEAD", decision_id="...", operation="accept"). Inputs for supplied snapshots and repository scenarios are mutually exclusive. Repo root is the server's configured root, never a caller-provided path.
+
+New tests cover cross-decision contradictions with no graph link, dependent records, all four hypothetical operations, preexisting and resolved contradictions, full CLI/MCP calls, stable commit pinning and unchanged decision/journal bytes. These are implementation tests pending fresh runtime verification. No platform authority or approval is granted by a scenario. Historical policy provenance, advisory PR integration and visualization remain separate work.
