@@ -54,3 +54,83 @@ jobs:
             repair-journal.xml
             remediation.xml
           if-no-files-found: warn
+
+  deep:
+    if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[deep]')
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    env:
+      HYPOTHESIS_PROFILE: deep
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12.16"
+      - name: Install locked dependencies
+        run: |
+          python -m pip install uv==0.10.0
+          uv lock --check
+          uv sync --locked --extra dev
+      - name: All deep property tests
+        run: |
+          set -o pipefail
+          uv run --locked --extra dev pytest tests/property -q --hypothesis-show-statistics --junitxml=deep.xml | tee deep.log
+      - name: Reproduction control
+        if: always() && !cancelled()
+        run: uv run --locked --extra dev python scripts/check_hypothesis_reproduction.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: causal-deep-evidence
+          path: |
+            deep.xml
+            deep.log
+            .hypothesis/examples
+          include-hidden-files: true
+          if-no-files-found: warn
+
+  scale:
+    if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[deep]')
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      BASELINE: bc2caaa43b37ec275e79e972f12aa4f89bdb0dbb
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12.16"
+      - name: Prepare pinned environments
+        run: |
+          python -m pip install uv==0.10.0
+          uv lock --check
+          uv sync --locked --extra dev
+          git worktree add --detach "$RUNNER_TEMP/causal-baseline" "$BASELINE"
+          cd "$RUNNER_TEMP/causal-baseline"
+          uv lock --check
+          uv sync --locked --extra dev
+      - name: Original baseline scale budgets
+        run: |
+          set -o pipefail
+          cd "$RUNNER_TEMP/causal-baseline"
+          uv run --locked --extra dev pytest -m scale tests/test_scale.py -q -s --durations=0 --junitxml="$GITHUB_WORKSPACE/scale-baseline.xml" | tee "$GITHUB_WORKSPACE/scale-baseline.log"
+      - name: Candidate scale budgets
+        if: always() && !cancelled()
+        run: |
+          set -o pipefail
+          uv run --locked --extra dev pytest -m scale tests/test_scale.py -q -s --durations=0 --junitxml=scale-candidate.xml | tee scale-candidate.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: causal-scale-evidence
+          path: |
+            scale-baseline.xml
+            scale-baseline.log
+            scale-candidate.xml
+            scale-candidate.log
+          if-no-files-found: warn
