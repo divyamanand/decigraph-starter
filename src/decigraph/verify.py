@@ -85,6 +85,16 @@ def ordered(events: list[HashedEvent]) -> list[HashedEvent]:
         if len(slots) < 2:
             continue
         group = [result[index] for index in slots]
+        # The common case is already a complete linear chain. Prove that
+        # directly from exact hashes and unique event identities; don't build
+        # thousands of tiny graphs just to reproduce the same ordering.
+        if (all(item.event.join_parents is None for item in group)
+                and group[0].event.prev_hash is None
+                and len({item.file_hash for item in group}) == len(group)
+                and len({item.event.event_id for item in group}) == len(group)
+                and all(child.event.prev_hash == parent.file_hash
+                        for parent, child in zip(group, group[1:]))):
+            continue
         try:
             graph = causal_group(group, primary)
             if len(graph.heads(primary)) != 1:
@@ -949,15 +959,22 @@ def terminal_event(events: list[HashedEvent], decision_id: str, index: dict[str,
     decision for good, whichever branch it was on.
     """
     writers = index.get(decision_id, []) if index is not None else events_changing(events, decision_id)
-    lineage = HashLineage({item.file_hash: item for item in events}, stream=decision_id)
+    # A live record with no terminal writer cannot have regressed. Avoid
+    # allocating a repository-wide hash map per ordinary decision.
+    retired = [(item, change) for item in writers
+               if (change := decision_change(item.event, decision_id)) is not None
+               and change.after_status in TERMINAL_STATUSES]
+    if not retired:
+        return None
+    lineage = None
     tips = [item for item in writers
             if current_hash and (decision_change(item.event, decision_id) or RecordChange(
                 record_id="", kind="decision", change="updated")).after_hash == current_hash]
-    for item in writers:
-        change = decision_change(item.event, decision_id)
-        if change is None or change.after_status not in TERMINAL_STATUSES:
-            continue
+    for item, change in retired:
         if change.after_status == "rejected" and change.before_status in (None, "proposed") and current_hash is not None:
+            if tips and lineage is None:
+                lineage = HashLineage({entry.file_hash: entry for entry in events
+                                       if decision_id in entry.event.stream_bindings()}, stream=decision_id)
             if tips and (any(tip.event.action in (RELINK, MERGE) for tip in tips)
                          or not any(lineage.reaches(tip, item.file_hash) for tip in tips)):
                 continue                      # a sibling branch (or a person's relink): the accept-versus-reject contest
@@ -983,13 +1000,19 @@ def dropped_rejection(events: list[HashedEvent], decision_id: str, index: dict[s
     if current_hash is None:
         return None
     writers = index.get(decision_id, [])
+    rejected = [item for item in writers
+                if (change := decision_change(item.event, decision_id)) is not None
+                and change.after_status == "rejected" and change.before_status in (None, "proposed")
+                and item.event.actor.kind == "human"]
+    if not rejected:
+        return None
     tips = [item for item in writers if (decision_change(item.event, decision_id) or RecordChange(
         record_id="", kind="decision", change="updated")).after_hash == current_hash]
     if not tips:
         return None                         # the file matches no event: hash_mismatch already reports it
     # Keep comments and other hashless events in the ancestry graph.
-    lineage = HashLineage({item.file_hash: item for item in events}, stream=decision_id)
     group = [item for item in events if decision_id in item.event.stream_bindings()]
+    lineage = HashLineage({item.file_hash: item for item in group}, stream=decision_id)
     explicit = any(item.event.join_parents is not None for item in group)
     graph = None
     if explicit:
@@ -998,11 +1021,7 @@ def dropped_rejection(events: list[HashedEvent], decision_id: str, index: dict[s
             graph = causal_group(group, decision_id)
         except CausalHistoryError:
             pass
-    for item in writers:
-        change = decision_change(item.event, decision_id)
-        if (change is None or change.after_status != "rejected" or change.before_status not in (None, "proposed")
-                or item.event.actor.kind != "human"):
-            continue
+    for item in rejected:
         if any(lineage.reaches(tip, item.file_hash) for tip in tips):
             continue                        # the file's own history leads through the rejection
         for later in writers:
