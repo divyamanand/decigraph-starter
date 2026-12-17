@@ -6,37 +6,44 @@ External platform review and full historical policy replay remain separate.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from decigraph.formal_model import Snapshot, DecisionCoverage
+from decigraph.schema import Decision
+from decigraph.graph.models import Edge
 from decigraph.formal_solver import CompileError
 
 
-def snapshot_from_decisions(decisions) -> Snapshot:
+def snapshot_from_decisions(decisions, *, hypothetical=None) -> Snapshot:
     """All effective accepted records, even without graph links.
 
     Historical and proposed decisions do not constrain the effective system.
     Unformalized accepted decisions still contribute incomplete coverage.
     """
     records = list(decisions)
+    hypothetical = hypothetical or {}
+    if not set(hypothetical) <= {d.id for d in records}:
+        raise CompileError("unknown hypothetical decision")
     if len({d.id for d in records}) != len(records):
         raise CompileError("duplicate decision identity")
     symbols, constraints, coverage = {}, [], []
     for decision in sorted(records, key=lambda d: d.id):
-        if decision.status != "accepted":
+        changed = decision.id in hypothetical
+        status, formal = hypothetical.get(decision.id, (decision.status, decision.formalization))
+        revision = decision.revision + int(changed)
+        if status != "accepted":
             continue
-        formal = decision.formalization
         if formal is None:
-            coverage.append(DecisionCoverage(decision_id=decision.id, revision=decision.revision,
+            coverage.append(DecisionCoverage(decision_id=decision.id, revision=revision,
                                              coverage="unformalized"))
             continue
         # A caller's reviewed label is not a human approval. Agent acceptance
         # and legacy/absent digest bindings cannot establish complete coverage.
-        human_bound = (decision.approval is not None and decision.approval.mode == "human"
+        human_bound = (not changed and decision.approval is not None and decision.approval.mode == "human"
                        and any(s.content_hash == decision.text_digest() for s in decision.approvals))
         level = formal.coverage if human_bound else "partial"
-        coverage.append(DecisionCoverage(decision_id=decision.id, revision=decision.revision,
+        coverage.append(DecisionCoverage(decision_id=decision.id, revision=revision,
                                          coverage=level))
         for symbol in formal.symbols:
             canonical = symbol.model_copy(update={"choices": tuple(sorted(symbol.choices))})
@@ -44,7 +51,7 @@ def snapshot_from_decisions(decisions) -> Snapshot:
             if previous is not None and previous != canonical:
                 raise CompileError(f"inconsistent shared symbol declaration: {symbol.name}")
             symbols[symbol.name] = canonical
-        constraints.extend(c.bind(decision.id, decision.revision) for c in formal.constraints)
+        constraints.extend(c.bind(decision.id, revision) for c in formal.constraints)
     return Snapshot(decisions=tuple(coverage),
                     symbols=tuple(symbols[name] for name in sorted(symbols)),
                     constraints=tuple(sorted(constraints, key=lambda c: c.id)))
@@ -55,6 +62,8 @@ class CommittedSnapshot:
     commit: str
     snapshot: Snapshot
     decision_hashes: dict[str, str]
+    decisions: tuple[Decision, ...] = field(repr=False)
+    edges: tuple[Edge, ...] = field(repr=False)
 
     def provenance(self):
         return {"source": "committed_repository", "commit": self.commit,
@@ -119,4 +128,5 @@ def read_committed_snapshot(root: str | Path, ref: str = "HEAD",
             raise CompileError(f"accepted decision lacks current journal hash evidence: {decision.id}")
     snapshot = snapshot_from_decisions(state.decisions.values())
     return CommittedSnapshot(commit, snapshot,
-                             {d.decision_id: state.decision_hashes[d.decision_id] for d in snapshot.decisions})
+                             {d.decision_id: state.decision_hashes[d.decision_id] for d in snapshot.decisions},
+                             tuple(state.decisions.values()), tuple(state.edges.values()))
