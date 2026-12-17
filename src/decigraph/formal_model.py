@@ -111,3 +111,65 @@ class Snapshot(Model):
             if d.coverage == "complete" and d.decision_id not in owners:
                 raise ValueError(f"complete decision has no constraints: {d.decision_id}")
         return self
+
+
+class LocalConstraint(Model):
+    """Approval-bound assertion with an identity local to its decision.
+
+    The decision ID and current record revision are derived on export, never
+    supplied by the author. This keeps an unchanged formalization stable
+    through journaled approvals and other non-content revision increments.
+    """
+    id: Annotated[str, Field(strict=True, min_length=1, max_length=96,
+                            pattern=r"^[A-Za-z0-9_-]+(?:\\.[A-Za-z0-9_-]+)*$")]
+    description: Text
+    source_statement: Text
+    scope: Name
+    kind: Literal["fact", "capability", "requirement", "invariant", "resource_limit",
+                  "prohibition", "conditional"]
+    formalization: Literal["draft", "reviewed"] = "draft"
+    expression: Expr
+
+    def bind(self, decision_id: str, revision: int) -> Constraint:
+        return Constraint(**{**self.model_dump(mode="python"),
+                             "id": f"{decision_id}.{self.id}",
+                             "decision_id": decision_id, "revision": revision})
+
+
+class DecisionFormalization(Model):
+    """Canonical decision content; distinct from a caller-supplied snapshot."""
+    schema_version: Literal["1"] = "1"
+    coverage: Literal["complete", "partial"]
+    symbols: tuple[Symbol, ...] = Field(default=(), max_length=1000)
+    constraints: tuple[LocalConstraint, ...] = Field(default=(), max_length=2000)
+
+    @model_validator(mode="after")
+    def local_integrity(self):
+        names = {s.name for s in self.symbols}
+        if len(names) != len(self.symbols):
+            raise ValueError("duplicate local symbol declaration")
+        if len({c.id for c in self.constraints}) != len(self.constraints):
+            raise ValueError("duplicate local constraint identity")
+        if self.coverage == "complete" and not self.constraints:
+            raise ValueError("complete formalization requires constraints")
+        for c in self.constraints:
+            pending = [(c.expression, 0)]
+            nodes = 0
+            while pending:
+                expr, depth = pending.pop()
+                nodes += 1
+                if depth > 32 or nodes > 250000:
+                    raise ValueError("expression complexity limit exceeded")
+                if expr.op in ("var", "enum") and expr.name not in names:
+                    raise ValueError(f"{c.id}: declare referenced symbol {expr.name} in this decision")
+                pending.extend((arg, depth + 1) for arg in expr.args)
+        return self
+
+    def canonical_content(self) -> dict:
+        """Stable JSON content, including every declaration and source statement."""
+        data = self.model_dump(mode="json")
+        for symbol in data["symbols"]:
+            symbol["choices"].sort()
+        data["symbols"].sort(key=lambda s: s["name"])
+        data["constraints"].sort(key=lambda c: c["id"])
+        return data
