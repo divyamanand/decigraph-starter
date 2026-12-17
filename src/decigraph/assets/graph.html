@@ -55,6 +55,7 @@ svg.panning { cursor: grabbing; }
 .node.impact-affected rect { stroke: var(--focus); stroke-width: 4; }
 .node.impact-review rect { stroke-width: 3; stroke-dasharray: 5 3; }
 .node.impact-subject rect { stroke: var(--focus); stroke-width: 5; }
+.node.formal-conflict rect { stroke: var(--critical); stroke-width: 4; stroke-dasharray: 3 2; }
 .node.dim, .edge.dim { opacity: .14; }
 .node.retired { opacity: .7; }
 .edge path { fill: none; stroke: var(--text-muted); stroke-width: 1.6; }
@@ -134,7 +135,7 @@ tbody tr:hover { background: var(--surface-2); }
   };
   var RELATION = { depends_on: "depends on", supersedes: "supersedes", conflicts_with: "conflicts with", related_to: "related to" };
   var W = 210, H = 50, SVGNS = "http://www.w3.org/2000/svg";
-  var data, nodes, edges, byId, impacted = new Set(), revalidate = new Set(), state = { selected: null, query: "", hidden: {}, view: "graph", k: 1, x: 0, y: 0 };
+  var data, nodes, edges, byId, impacted = new Set(), revalidate = new Set(), formalConflicts = new Set(), state = { selected: null, query: "", hidden: {}, view: "graph", k: 1, x: 0, y: 0 };
   var $ = function (id) { return document.getElementById(id); };
 
   function el(tag, attrs, children) {
@@ -162,6 +163,7 @@ tbody tr:hover { background: var(--surface-2); }
     var impact = data.impact;
     impacted = new Set(impact ? (impact.directly_affected || []).concat(impact.transitively_affected || []) : []);
     revalidate = new Set(impact ? impact.revalidation_required || [] : []);
+    formalConflicts = new Set(data.formal && data.formal.status === "UNSAT" ? data.formal.decision_ids || [] : []);
     if (impact) state.selected = impact.subject_id;
     var previous = {};
     (nodes || []).forEach(function (n) { previous[n.id] = n; });
@@ -270,9 +272,9 @@ tbody tr:hover { background: var(--surface-2); }
     });
     nodes.forEach(function (n) {
       var d = n.d, look = STATUS[d.status] || STATUS.proposed;
-      var group = svg("g", { "class": "node" + (look.retired ? " retired" : "") + (matches(n) ? "" : " dim") + (state.selected === n.id ? " selected" : "") + (data.impact && data.impact.subject_id === n.id ? " impact-subject" : impacted.has(n.id) ? " impact-affected" : revalidate.has(n.id) ? " impact-review" : ""),
+      var group = svg("g", { "class": "node" + (look.retired ? " retired" : "") + (matches(n) ? "" : " dim") + (state.selected === n.id ? " selected" : "") + (data.impact && data.impact.subject_id === n.id ? " impact-subject" : impacted.has(n.id) ? " impact-affected" : revalidate.has(n.id) ? " impact-review" : "") + (formalConflicts.has(n.id) ? " formal-conflict" : ""),
         transform: "translate(" + (n.x - W / 2) + "," + (n.y - H / 2) + ")", tabindex: "0", role: "button", "data-id": n.id,
-        "aria-label": d.title + ", " + look.label + (d.needs_human_confirmation ? ", accepted by an agent and not confirmed" : "") });
+        "aria-label": d.title + ", " + look.label + (d.needs_human_confirmation ? ", accepted by an agent and not confirmed" : "") + (formalConflicts.has(n.id) ? ", formal contradiction" : "") });
       var rect = svg("rect", { width: W, height: H, rx: 8, stroke: look.color });
       if (look.dash) rect.setAttribute("stroke-dasharray", look.dash);
       group.appendChild(rect);
@@ -359,6 +361,20 @@ tbody tr:hover { background: var(--surface-2); }
     } }));
   }
 
+  function renderFormal(panel, selected) {
+    var formal = data.formal;
+    if (!formal) return;
+    section(panel, "Formal verification (advisory)", el("p", { text: formal.status + " · coverage: " + formal.coverage + ". Captured working tree; not an approval or complete integrity check." }));
+    if (formal.status === "UNKNOWN") panel.appendChild(el("p", { text: formal.reason || "Formal check unavailable." }));
+    if (formal.status === "UNSAT") {
+      panel.appendChild(el("p", { text: "One solver-proven contradictory set; highlighted records are not necessarily all contradictions." }));
+      var items = (formal.core || []).filter(function (c) { return !selected || c.decision_id === selected; });
+      section(panel, "Attributed assertions", list(items.slice(0, 50).map(function (c) {
+        return el("li", {}, [el("button", { "class": "linkish", text: byId[c.decision_id] ? byId[c.decision_id].d.title : c.decision_id, onclick: function () { if (byId[c.decision_id]) select(c.decision_id); } }), " — " + c.description + ": " + c.source_statement]);
+      })));
+    }
+  }
+
   function renderPanel() {
     var panel = $("panel"); panel.textContent = "";
     var n = state.selected && byId[state.selected];
@@ -370,6 +386,7 @@ tbody tr:hover { background: var(--surface-2); }
       panel.appendChild(el("p", { "class": "muted", text: "Select a decision to see why it was made, who was involved and what it governs." }));
       renderIssues(panel, data.issues || []);
       renderImpact(panel, null);
+      renderFormal(panel, null);
       return;
     }
     var d = n.d, look = STATUS[d.status] || STATUS.proposed, scope = d.scope || {};
@@ -403,6 +420,8 @@ tbody tr:hover { background: var(--surface-2); }
     section(panel, "Related", list(links));
     if (vscode) panel.appendChild(el("button", { text: "Analyze decision impact", onclick: function () { post({ type: "impact", id: d.id }); } }));
     renderImpact(panel, d.id);
+    renderFormal(panel, d.id);
+    if (d.formalization) section(panel, "Declared assertions", list((d.formalization.constraints || []).map(function (c) { return el("li", { text: c.description + " — " + c.source_statement + " (" + c.formalization + ")" }); })));
     var people = (d.people || []).map(function (p) { return el("li", { text: (p.name || p.id) + (p.kind === "agent" ? " (agent)" : "") + " — " + p.roles.join(", ") }); });
     if (d.status === "proposed" && (d.approvals || []).length) people.push(el("li", { "class": "muted", text: d.approvals.length + " approval(s) so far" }));
     section(panel, "People", list(people));
