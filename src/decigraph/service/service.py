@@ -206,11 +206,15 @@ class DecisionService:
             # A missing record file does not erase its journal identity.
             # Preflight the entire batch under the action lock before staging
             # any record. A malformed history must also stop bulk creation.
-            heads = self.journal.previous_hashes(decision.id for decision in fresh)
-            for identifier, head in heads.items():
-                if head is not None:
-                    raise InvalidAction(f"Cannot create {identifier}: existing journal history; restore the record")
             new_edges, link_warnings = self._import_links(supersedes or [], fresh, before, actor, now)
+            fresh_ids = {decision.id for decision in fresh}
+            heads = self.journal.previous_hashes([
+                *(decision.id for decision in fresh),
+                *(end for edge in new_edges for end in (edge.source_id, edge.target_id)),
+            ])
+            for identifier in fresh_ids:
+                if heads[identifier] is not None:
+                    raise InvalidAction(f"Cannot create {identifier}: existing journal history; restore the record")
             report = self._validator.validate(fresh, new_edges, known_ids=before.ids | seen)
             if report.errors:
                 raise GraphRuleViolation(
@@ -218,28 +222,47 @@ class DecisionService:
                     + (f" (and {len(report.errors) - 5} more)" if len(report.errors) > 5 else ""), list(report.errors))
             unit = UnitOfWork(bulk=True)
             events: list[JournalEvent] = []
-            fresh_ids = {decision.id for decision in fresh}
             edges_of: dict[str, list[Edge]] = {}
             for edge in new_edges:                                  # the event of the superseding (else the other new) end
                 owner = edge.source_id if edge.source_id in fresh_ids else edge.target_id
                 edges_of.setdefault(owner, []).append(edge)
             for edge in new_edges:
                 unit.write(self.edges.path_for(edge.edge_id), serialize_edge(edge))
-            for position, decision in enumerate(fresh):
+            # One creation event per decision, as before. When both endpoints
+            # are new, stage the superseded record first so the edge-owning
+            # creation event can bind its actual predecessor. Caller result
+            # order remains unchanged. All bytes are committed together.
+            from graphlib import TopologicalSorter
+            dependencies = {decision.id: [] for decision in fresh}
+            for edge in new_edges:
+                if edge.source_id in fresh_ids and edge.target_id in fresh_ids:
+                    dependencies[edge.source_id].append(edge.target_id)
+            by_id = {decision.id: decision for decision in fresh}
+            for position, identifier in enumerate(TopologicalSorter(dependencies).static_order()):
+                decision = by_id[identifier]
                 text = render_markdown(decision)
                 unit.write(self.decisions.path_for(decision.id), text)
                 mine = edges_of.get(decision.id, [])
+                ids = list(dict.fromkeys([decision.id, *(end for edge in mine
+                                                         for end in (edge.source_id, edge.target_id))]))
+                bind_streams = len(ids) > 1 and all(heads[end] is not None for end in ids[1:])
                 event = JournalEvent(
+                    **({"schema_version": "1.3",
+                        "stream_parents": {end: (heads[end],) if heads[end] else () for end in ids}}
+                       if bind_streams else {}),
                     timestamp=now + timedelta(microseconds=position), actor=actor, action="propose",
-                    decision_ids=list(dict.fromkeys([decision.id, *(end for edge in mine
-                                                                   for end in (edge.source_id, edge.target_id))])),
+                    decision_ids=ids,
                     edge_ids=[edge.edge_id for edge in mine], prev_hash=None,
                     changes=[RecordChange(record_id=decision.id, kind="decision", change="created",
                                           after_revision=1, after_status="proposed", after_hash=content_hash(text)),
                              *(RecordChange(record_id=edge.edge_id, kind="edge", change="created",
                                             after_hash=content_hash(serialize_edge(edge))) for edge in mine)])
                 events.append(event)
-                unit.write(self.journal.path_for(event), serialize_event(event))
+                event_text = serialize_event(event)
+                unit.write(self.journal.path_for(event), event_text)
+                digest = content_hash(event_text)
+                for end in event.stream_bindings():
+                    heads[end] = digest
             unit.commit()
             warnings: list[ValidationIssue] = list(link_warnings)
             try:
