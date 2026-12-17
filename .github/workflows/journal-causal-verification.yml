@@ -42,7 +42,7 @@ jobs:
           tests/test_authorship_events.py tests/test_journal_hash_chain.py
           tests/test_journal_schema_11.py tests/test_review_chain.py
           tests/test_review_journal.py tests/test_z7_clock_skew.py
-          tests/test_z8_merge_driver.py
+          tests/test_z8_merge_driver.py tests/test_z9_messages.py tests/test_verify_command.py
           tests/test_cli.py::test_read_only_cli_does_not_eagerly_import_review_engine
           -q --tb=short --junitxml=remediation.xml
       - uses: actions/upload-artifact@v4
