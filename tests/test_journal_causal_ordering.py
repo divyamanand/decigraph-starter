@@ -172,3 +172,60 @@ def test_supersede_wrong_stream_parent_is_not_valid_ancestry(git_repo):
     assert any(issue.code == "chain_broken" for issue in review.verify_worktree(git_repo).issues)
     with pytest.raises(InvalidAction, match="outside stream"):
         svc.journal.previous_hash(secondary)
+
+
+def test_concurrent_processes_with_equal_clocks_preserve_one_chain(git_repo):
+    import subprocess
+    import sys
+    from hashlib import sha256
+
+    svc = DecisionService(git_repo, clock=lambda: T0)
+    first = propose(svc)
+    script = """
+import sys
+from datetime import datetime
+from decigraph import DecisionService
+from decigraph.service import Actor
+svc = DecisionService(sys.argv[1], clock=lambda: datetime.fromisoformat(sys.argv[2]))
+event = svc.comment(sys.argv[3], actor=Actor.human("author@example.com"), text=sys.argv[4]).event
+print(event.event_id)
+"""
+    processes = []
+    try:
+        for i in range(4):
+            processes.append(subprocess.Popen(
+                [sys.executable, "-c", script, str(git_repo), T0.isoformat(), DECISION, f"Concurrent {i}"],
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True))
+        returned = set()
+        for process in processes:
+            out, err = process.communicate(timeout=90)
+            assert process.returncode == 0, err
+            returned.add(out.strip())
+    finally:
+        for process in processes:
+            if process.poll() is None:
+                process.kill()
+                process.communicate()
+    assert len(returned) == 4
+    # Independent byte-level graph: each non-root consumes exactly one unique
+    # parent; every successful writer is on the same walk from root to tip.
+    rows = {}
+    for path in svc.journal.storage_dir.glob("*.json"):
+        raw = path.read_bytes()
+        digest = "sha256:" + sha256(raw).hexdigest()
+        rows[digest] = json.loads(raw)
+    assert len(rows) == 5
+    assert {row["event_id"] for row in rows.values()} == {first.event_id, *returned}
+    parents = [row["prev_hash"] for row in rows.values() if row["prev_hash"]]
+    assert len(parents) == len(set(parents)) == 4
+    assert set(parents) <= rows.keys()
+    [head] = set(rows) - set(parents)
+    visited = set()
+    tip = head
+    while tip is not None:
+        assert tip not in visited
+        visited.add(tip)
+        tip = rows[tip]["prev_hash"]
+    assert visited == set(rows)
+    assert svc.journal.previous_hash(DECISION) == head
+    assert review.verify_worktree(git_repo).ok
