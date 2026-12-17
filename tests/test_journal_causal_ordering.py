@@ -229,3 +229,20 @@ print(event.event_id)
     assert visited == set(rows)
     assert svc.journal.previous_hash(DECISION) == head
     assert review.verify_worktree(git_repo).ok
+
+
+def test_advisory_inventory_matches_authoritative_paths_after_backwards_write(git_repo, monkeypatch):
+    monkeypatch.delenv("DECIGRAPH_NO_CACHE", raising=False)
+    svc = DecisionService(git_repo, clock=lambda: T0)
+    first = propose(svc)
+    earlier = DecisionService(git_repo, clock=lambda: T0 - timedelta(hours=1))
+    accepted = earlier.accept(DECISION, actor=APPROVER).event
+    expected = file_hash(svc.journal.path_for(accepted))
+    index = for_directory(svc.journal.storage_dir)
+    index.refresh_causal()
+    assert index.previous_hash(DECISION, refresh=False)[1] == expected
+    raw = json.loads(index.file.read_text(encoding="utf-8"))
+    assert set(raw["files"]) == {svc.journal.path_for(first).name, svc.journal.path_for(accepted).name}
+    assert raw["heads"][DECISION] == svc.journal.path_for(accepted).name
+    from decigraph.service.journal import advisory_record_entries, authoritative_record_entries
+    assert advisory_record_entries(svc.journal.storage_dir) == authoritative_record_entries(svc.journal.storage_dir)
