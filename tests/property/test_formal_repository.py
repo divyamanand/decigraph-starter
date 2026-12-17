@@ -221,3 +221,70 @@ def test_formal_dotted_local_identifier():
     data["constraints"][0]["id"] = "limits.primary"
     item = DecisionFormalization.model_validate(data)
     assert item.constraints[0].bind("dec_" + "a" * 32, 1).id.endswith(".limits.primary")
+
+
+def test_formal_review_and_graph_are_advisory_and_attributed(git_repo):
+    from decigraph import review, export
+    service = DecisionService(git_repo)
+    actor = Actor.human("asha@example.com")
+    def record(title, value):
+        created = service.propose(proposal(title, value), actor=actor).decisions[0]
+        return service.accept(created.id, actor=actor).decisions[0]
+    first = record("First formal limit", 1)
+    git(git_repo, "add", "-A")
+    git(git_repo, "commit", "-qm", "Base formal record")
+    base = git(git_repo, "rev-parse", "HEAD").strip()
+    git(git_repo, "checkout", "-qb", "feature")
+    second = record("Second formal limit", 2)
+    git(git_repo, "add", "-A")
+    git(git_repo, "commit", "-qm", "Inconsistent formal record")
+    head = git(git_repo, "rev-parse", "HEAD").strip()
+    before = repo_snapshot(git_repo)
+    report = review.review(git_repo, base, head)
+    assert not report.failed("conflicts"), [f.message for f in report.findings]
+    assert report.formal["base"]["status"] == "SAT"
+    assert report.formal["proposed"]["status"] == "UNSAT"
+    assert {first.id, second.id} == set(report.formal["new_conflicts"][0]["decision_ids"])
+    assert review.to_json(report)["formal"] == report.formal
+    assert "Formal verification (advisory)" in review.to_markdown(report)
+    assert "New minimal conflict sets: 1" in review.to_markdown(report)
+    payload = export.graph_payload(service)
+    assert payload["formal"]["status"] == "UNSAT"
+    assert set(payload["formal"]["decision_ids"]) == {first.id, second.id}
+    assert not payload["edges"]
+    html = export.to_html(service, payload)
+    assert "formal-conflict" in html and "Attributed assertions" in html
+    assert repo_snapshot(git_repo) == before
+
+
+def test_formal_review_refuses_invalid_or_incomplete_history(git_repo):
+    from decigraph import review
+    from decigraph.formal_reporting import review_formal, graph_formal
+    service = DecisionService(git_repo)
+    first = accepted(service, "First requirement", 1)
+    before = review.State(decisions={first.id: first})
+    after = review.State(decisions={first.id: first}, unreadable=["broken.md"])
+    assert review_formal(before, after, [])["status"] == "UNKNOWN"
+    assert review_formal(before, before, [], shallow=True)["status"] == "UNKNOWN"
+    assert review_formal(before, before, [review.Finding("example", "error", "Invalid")])["status"] == "UNKNOWN"
+    assert graph_formal([first], integrity_errors=True)["status"] == "UNKNOWN"
+    assert graph_formal([Decision(title="No constraints", summary="Plain record")]) is None
+
+
+def test_formal_historical_landing_lookup_stays_at_pinned_ref(git_repo):
+    from decigraph import review
+    service = DecisionService(git_repo)
+    a = accepted(service, "Earlier formal record")
+    git(git_repo, "add", "-A")
+    git(git_repo, "commit", "-qm", "First snapshot")
+    first_ref = git(git_repo, "rev-parse", "HEAD").strip()
+    b = accepted(service, "Later formal record")
+    git(git_repo, "add", "-A")
+    git(git_repo, "commit", "-qm", "Later snapshot")
+    old = review._landing_times(git_repo, ".decisions", ref=first_ref)
+    new = review._landing_times(git_repo, ".decisions", ref="HEAD")
+    assert old and set(old) < set(new)
+    pinned = read_committed_snapshot(git_repo, first_ref)
+    assert {c.decision_id for c in pinned.snapshot.constraints} == {a.id}
+    assert b.id not in pinned.decision_hashes
+    assert pinned.provenance()["historical_policy_replay"] in ("checked", "checked_with_warnings")
