@@ -217,3 +217,40 @@ def test_decision_impact_read_only(repo):
     assert result["explanation"]["downstream_before"] == [api, store]
     assert result["explanation"]["downstream_after"] is None
     assert call("get_decision", id=store)["decision"]["id"] == store
+
+
+def test_formal_mcp_committed_repository_and_scenario_read_only(repo):
+    from decigraph import Decision
+    from conftest import repo_snapshot
+
+    service = DecisionService(repo)
+    def make(title, value):
+        raw = json.loads(_formal_payload(("app.x", value)))
+        constraint = raw["constraints"][0]
+        constraint.pop("decision_id")
+        constraint.pop("revision")
+        return Decision(title=title, summary="Constraint",
+                        formalization={"coverage": "complete", "symbols": raw["symbols"],
+                                       "constraints": [constraint]})
+    person = Actor.human("asha@example.com")
+    current = service.propose(make("Current requirement", 1), actor=person).decisions[0]
+    current = service.accept(current.id, actor=Actor.human("bob@example.com")).decisions[0]
+    proposed = service.propose(make("Candidate requirement", 2), actor=person).decisions[0]
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "Committed formal decisions")
+    ref = git(repo, "rev-parse", "HEAD").strip()
+    before = repo_snapshot(repo)
+    report = call("verify_formal_constraints", ref=ref)
+    assert report["status"] == "SAT"
+    assert report["provenance"]["commit"] == ref
+    assert report["authoritative"] is False
+    result = call("simulate_formal_constraints", ref=ref, decision_id=proposed.id, operation="accept")
+    assert result["proposed"]["status"] == "UNSAT"
+    assert set(result["new_conflicts"][0]["decision_ids"]) == {current.id, proposed.id}
+    assert result["scenario"]["authorization_granted"] is False
+    with pytest.raises(ToolError, match="exactly one"):
+        call("verify_formal_constraints", ref=ref, snapshot_json=_formal_payload())
+    with pytest.raises(ToolError, match="excludes"):
+        call("simulate_formal_constraints", ref=ref, decision_id=proposed.id,
+             operation="accept", base_snapshot_json=_formal_payload())
+    assert repo_snapshot(repo) == before
