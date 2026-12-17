@@ -36,6 +36,12 @@ def test_graph_matches_independent_heads_and_predecessor_walk(n, data):
                 pending.extend(parents[p])
         assert graph.ancestors("decision", f"hash-{i}") == {f"hash-{p}" for p in ancestors}
         assert all(order[f"hash-{p}"] < order[f"hash-{i}"] for p in row)
+    # Independent maximal-writer oracle: a candidate is maximal iff no other
+    # chosen event has it in the generated transitive ancestor set.
+    candidates = data.draw(st.sets(st.integers(0, n - 1)))
+    expected = {f"hash-{p}" for p in candidates
+                if not any(p in ancestry[q] for q in candidates)}
+    assert graph.maximal_hashes(f"hash-{p}" for p in candidates) == expected
     if len(expected_heads) == 1:
         assert graph.unique_head("decision") in expected_heads
     else:
@@ -118,3 +124,39 @@ def test_serialized_writes_match_independent_byte_order(offsets, data, disable_c
         assert svc.journal.scan_previous_hash(decision.id) == digests[-1]
         verdict = review.verify_worktree(root)
         assert verdict.ok, verdict.issues
+
+
+def test_lazy_projections_preserve_validated_input_snapshot():
+    parents = {"decision": ("hash-0",)}
+    child = CausalEvent("hash-1", "event-1", parents)
+    graph = CausalJournal([item(0), child])
+    parents["decision"] = ("missing",)
+    assert graph.ancestors("decision", "hash-1") == {"hash-0"}
+    assert graph.unique_head("decision") == "hash-1"
+    assert graph.maximal_hashes({"hash-0", "hash-1"}) == {"hash-1"}
+
+
+def test_no_global_lineage_allocation_for_ordinary_live_records(monkeypatch):
+    from decigraph import verify
+    from datetime import datetime, timezone
+    from decigraph.service import Actor
+    from decigraph.service.journal import JournalEvent, RecordChange
+
+    events = []
+    statuses = {}
+    hashes = {}
+    for i in range(100):
+        identifier = f"dec_{i:032x}"
+        digest = f"sha256:{i:064x}"
+        statuses[identifier] = "proposed"
+        hashes[identifier] = digest
+        event = JournalEvent(timestamp=datetime.now(timezone.utc),
+                             actor=Actor.human("author@example.com"), action="propose",
+                             decision_ids=[identifier],
+                             changes=[RecordChange(record_id=identifier, kind="decision",
+                                        change="created", after_status="proposed", after_hash=digest)])
+        events.append(verify.HashedEvent(event, digest))
+    def forbidden(*args, **kwargs):
+        raise AssertionError("no terminal event requires lineage")
+    monkeypatch.setattr(verify, "HashLineage", forbidden)
+    assert verify.status_regression_issues(events, statuses, hashes=hashes) == []
