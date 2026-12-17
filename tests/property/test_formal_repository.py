@@ -137,3 +137,87 @@ def test_formal_committed_snapshot_pins_revision_and_refuses_tamper(git_repo, ca
     git(git_repo, "commit", "-qm", "Unjournaled edit")
     with pytest.raises(CompileError, match="integrity failed"):
         read_committed_snapshot(git_repo, "HEAD")
+
+
+def test_formal_repository_scenarios_keep_global_conflicts_and_graph_impact(git_repo, capsys):
+    from decigraph.formal_scenarios import simulate_repository
+    from decigraph.cli import main
+    service = DecisionService(git_repo)
+    first = accepted(service, "First effective constraint", 1)
+    peer = accepted(service, "Second effective constraint", 1)
+    dependent = service.propose(Decision(title="Dependent record", summary="Depends on first"),
+                                actor=Actor.human("asha@example.com")).decisions[0]
+    service.link(dependent.id, "depends_on", first.id, actor=Actor.human("asha@example.com"))
+    candidate = service.propose(proposal("Replacement proposal", 2),
+                                actor=Actor.human("asha@example.com")).decisions[0]
+    git(git_repo, "add", "-A")
+    git(git_repo, "commit", "-qm", "Effective decisions and proposed replacement")
+    ref = git(git_repo, "rev-parse", "HEAD").strip()
+    before = repo_snapshot(git_repo)
+    changed = simulate_repository(git_repo, ref, first.id, formalization=formal(2))
+    assert changed["base"]["status"] == "SAT"
+    assert changed["proposed"]["status"] == "UNSAT"
+    assert changed["comparison_complete"]
+    assert {first.id, peer.id} == set(changed["new_conflicts"][0]["decision_ids"])
+    assert dependent.id in changed["graph_impact"]["downstream_dependents"]
+    assert {first.id, peer.id, dependent.id} <= set(changed["affected_decision_ids"])
+    assert changed["proposed"]["coverage"] == "incomplete"
+    assert changed["scenario"]["authorization_granted"] is False
+    assert changed["provenance"]["commit"] == ref
+    assert all(c["revision"] == first.revision + 1
+               for c in changed["new_conflicts"][0]["constraints"] if c["decision_id"] == first.id)
+
+    removed = simulate_repository(git_repo, ref, first.id, operation="remove")
+    assert removed["proposed"]["status"] == "SAT"
+    assert removed["graph_impact"]["invalidated_explicit_requirements"][0]["decision_id"] == dependent.id
+
+    admitted = simulate_repository(git_repo, ref, candidate.id, operation="accept")
+    assert admitted["proposed"]["status"] == "UNSAT"
+    assert admitted["scenario"]["hypothetical_statuses"] == {candidate.id: "accepted"}
+    assert candidate.id in admitted["formal_conflict_decision_ids"]
+    assert admitted["proposed"]["coverage"] == "incomplete"
+
+    replaced = simulate_repository(git_repo, ref, first.id, operation="supersede",
+                                   replacement_id=candidate.id)
+    assert replaced["proposed"]["status"] == "UNSAT"
+    assert set(replaced["new_conflicts"][0]["decision_ids"]) == {candidate.id, peer.id}
+    assert replaced["scenario"]["hypothetical_statuses"] == {first.id: "superseded",
+                                                            candidate.id: "accepted"}
+    assert replaced["graph_impact"]["supersession"]["approval_required"]
+    assert not replaced["authoritative"]
+
+    assert main(["--root", str(git_repo), "simulate-constraints", "--ref", ref,
+                 "--decision", candidate.id, "--operation", "accept", "--json"]) == 1
+    result = json.loads(capsys.readouterr().out)
+    assert result["proposed"]["status"] == "UNSAT"
+    with pytest.raises(CompileError, match="only a proposal"):
+        simulate_repository(git_repo, ref, first.id, operation="accept")
+    with pytest.raises(CompileError, match="replacement"):
+        simulate_repository(git_repo, ref, first.id, operation="supersede")
+    assert repo_snapshot(git_repo) == before
+    assert git(git_repo, "rev-parse", "HEAD").strip() == ref
+
+
+def test_formal_repository_existing_and_resolved_conflict(git_repo):
+    from decigraph.formal_scenarios import simulate_repository
+    service = DecisionService(git_repo)
+    a = accepted(service, "First constraint", 1)
+    b = accepted(service, "Second constraint", 2)
+    c = accepted(service, "Third constraint", 1)
+    git(git_repo, "add", "-A")
+    git(git_repo, "commit", "-qm", "Already inconsistent repository")
+    before = repo_snapshot(git_repo)
+    result = simulate_repository(git_repo, "HEAD", a.id, operation="remove")
+    assert result["base"]["status"] == result["proposed"]["status"] == "UNSAT"
+    assert result["comparison_complete"]
+    assert {frozenset(core["decision_ids"]) for core in result["existing_conflicts"]} == {frozenset((b.id, c.id))}
+    assert {frozenset(core["decision_ids"]) for core in result["resolved_conflicts"]} == {frozenset((a.id, b.id))}
+    assert not result["new_conflicts"]
+    assert repo_snapshot(git_repo) == before
+
+
+def test_formal_dotted_local_identifier():
+    data = formal().model_dump(mode="json")
+    data["constraints"][0]["id"] = "limits.primary"
+    item = DecisionFormalization.model_validate(data)
+    assert item.constraints[0].bind("dec_" + "a" * 32, 1).id.endswith(".limits.primary")
