@@ -23,9 +23,9 @@ Z3 Python API (MIT): https://github.com/Z3Prover/z3
 Documentation: https://microsoft.github.io/z3guide/programming/Z3%20Python/Introduction/
 Candidate wheel release: https://pypi.org/project/z3-solver/5.5.0.0/ (Dec 5, 2026).
 Published Linux x64 wheel requires glibc 2.27+, ARM64 glibc 2.38+, macOS 13+, Windows x64/ARM64/32-bit wheels.
-Use a temporary explicit pin in experimental CI, then update pyproject/uv.lock with a real resolver and cross-platform checks before integration. No claim of successful resolution yet.
+The core dependency is pinned in pyproject.toml and uv.lock using actual resolver output. Locked native formal CI passed on Linux, Windows and macOS for the tested candidate; see the verification evidence below.
 
-Default fragment: quantifier-free Boolean and linear mixed integer/rational arithmetic. Fresh Z3 context per request, tracked assertions, bounded timeout and expression depth/node counts. Exact Fraction conversion; no floats, executable strings, SMT-LIB input, division operators or arbitrary nonlinear terms. Enumeration and bounded cardinality remain follow-up work. Solver timeout is not a hard process memory or wall clock sandbox: add input byte caps, worker isolation and resource budgets before exposing to untrusted callers. Incremental solving and caching are deferred.
+Default fragment: quantifier-free Boolean and linear mixed integer/rational arithmetic. Fresh Z3 context per request, tracked assertions, bounded timeout and expression depth/node counts. Exact Fraction conversion; no floats, executable strings, SMT-LIB input, division operators or arbitrary nonlinear terms. Finite enums and membership are implemented; bounded cardinality remains follow-up work. Solver timeout is not a hard process memory or wall clock sandbox: add input byte caps, worker isolation and resource budgets before exposing to untrusted callers. Incremental solving and caching are deferred.
 
 ## IR and semantics
 
@@ -39,7 +39,7 @@ Example: declare app.replicas (int, scalar) and app.total_memory (rational, GiB)
 - D1: replicas >= 3.
 - D2: total_memory >= replicas * 2 GiB. This is a linear lower-bound formalization of a fixed minimum per replica, not a general variable-times-variable resource model.
 - D3: total_memory <= 4096 MiB.
-Every pair is SAT; the triple is UNSAT. Changing the last limit to 6 GiB yields SAT. This is expected behavior, not yet executed evidence.
+Every pair is SAT; the triple is UNSAT. Changing the last limit to 6 GiB yields SAT. The dedicated native formal tests exercise this example.
 
 ## Next gates
 
@@ -48,12 +48,12 @@ Every pair is SAT; the triple is UNSAT. Changing the last limit to 6 GiB yields 
 3. Add read-only CLI/MCP for supplied snapshots, then derive effective snapshots from repository records after F1 and planning approval.
 4. Bind formal representation to approval digest; ensure accepted revisions cannot silently change and agent authority is unchanged.
 5. Advisory PR reporting, full locked regression, benchmarks for 100/1000/5000 decisions and independent review.
-No independent review or performance claim yet.
+Independent review remains pending; initial benchmark evidence is recorded separately.
 
 
 ## Second implementation increment
 
-- Z3 pin is declared in the core project dependencies. Dedicated CI runs uv lock, uv lock --check, emits the actual diff and uploads the resolved lock. The committed lock remains pending retrieval and review of resolver output; do not merge a stale lock.
+- Z3 pin is declared in the core project dependencies. Dedicated CI runs uv lock, uv lock --check, emits the actual diff and uploads the resolved lock. The generated lock was retrieved through the actual CI diff, committed, and verified by a later locked CI run.
 - Finite enumeration declarations use sort enum and a nonempty distinct choices list. An enum literal uses op enum, name equal to its declared symbol, and value equal to one choice. Domains are per symbol, not implicitly shared by identical labels. Membership uses op in and at least two operands. Witness values use the original labels.
 - Compare two fully supplied hypothetical snapshots with bounded inclusion-minimal conflict enumeration. A baseline UNSAT does not suppress independent new conflicts. Conflict identity includes stable constraint ID, decision ID, expression and referenced symbol declarations (choices sorted). A changed expression/domain is a distinct core identity, not a proof of semantic difference or global consistency. Resolved means an old exact core identity is absent, not necessarily that the affected decisions have become consistent.
 - The comparison checks at most max_checks per snapshot and uses a cooperative time budget per snapshot; compilation and process memory are not hard-bounded by this timeout. UNKNOWN, incomplete search or budget exhaustion never establishes absence of conflicts. Reports include direct changes, conflict scopes and source constraints; repository-derived NetworkX impact and code paths await snapshot integration.
@@ -66,4 +66,4 @@ No independent review or performance claim yet.
 
 A focused verification still checks the complete supplied snapshot. CLI code 0 is SAT with declared complete coverage (and complete comparison for simulation); code 1 is UNSAT or an input error; code 2 is UNKNOWN or incomplete. None grants approval. MCP verify_formal_constraints and simulate_formal_constraints accept JSON strings, not repository paths, and return structured results. Input limit is 4 MiB; duplicate JSON keys are rejected. Files and authoritative journals are not written.
 
-The expanded tests include exhaustive truth tables, independent enumeration of minimal cores, finite enum domains, malformed JSON, exact arithmetic and forced UNKNOWN. CI execution evidence for this increment is pending.
+The expanded tests include exhaustive truth tables, independent enumeration of minimal cores, finite enum domains, malformed JSON, exact arithmetic and forced UNKNOWN. CI execution evidence for the tested candidate, exact benchmark results and the MCP registry regression remediation are recorded in [Phase 03 verification evidence](phase-3-verification-evidence.md). Fresh CI for the remediation is still required.
