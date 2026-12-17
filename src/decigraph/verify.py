@@ -202,6 +202,19 @@ def check_chain(base_events: list[HashedEvent], new_events: list[HashedEvent],
     for primary, group in by_primary.items():
         if not any(item.event.event_id in new_ids for item in group):
             continue
+        # Even an unresolved fork must be inspected parent before child. The
+        # presentation order deliberately leaves forks unordered, and clocks
+        # can place a child before its parent there.
+        positions = {item.file_hash: index for index, item in enumerate(group)}
+        if any(positions.get(parent, -1) > index for index, item in enumerate(group)
+               for parent in item.event.parents_for(primary)):
+            from decigraph.graph.causal_journal import CausalHistoryError
+            try:
+                topology_graph = causal_group(group, primary)
+                by_hash = {item.file_hash: item for item in group}
+                group = [by_hash[digest] for digest in topology_graph.ordered_hashes()]
+            except CausalHistoryError:
+                pass  # Preserve the diagnostic path for malformed histories.
         if any(item.event.join_parents is not None or item.event.stream_parents is not None for item in group):
             # Explicit joins settle a fork by topology, not by a timestamp
             # comparison. Keep the legacy diagnostic path for old histories.

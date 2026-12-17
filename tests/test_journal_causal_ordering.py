@@ -22,6 +22,22 @@ AUTHOR = Actor.human("author@example.com")
 APPROVER = Actor.human("reviewer@example.com")
 
 
+def test_verification_accepts_backwards_clocks_on_unresolved_fork():
+    from decigraph.service.journal import JournalEvent
+    from decigraph.verify import HashedEvent, check_chain
+
+    hashes = ["sha256:" + char * 64 for char in "abc"]
+    root = JournalEvent(timestamp=T0, actor=AUTHOR, action="comment", decision_ids=[DECISION])
+    branches = [JournalEvent(timestamp=T0 - timedelta(hours=hours), actor=AUTHOR,
+                             action="comment", decision_ids=[DECISION], prev_hash=hashes[0])
+                for hours in (2, 1)]
+    events = [HashedEvent(event, digest) for event, digest in zip([root, *branches], hashes)]
+    issues = check_chain([], events)
+    assert not any(issue.code == "chain_broken" for issue in issues)
+    assert any(issue.code == "chain_forked" for issue in issues)
+    assert any(issue.code == "chain_broken" for issue in check_chain([], events, enforce_clock=True))
+
+
 def make_service(root, monkeypatch, times):
     clocks = iter(times)
     numbers = iter((3, 1, 2))
