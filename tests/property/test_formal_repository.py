@@ -125,7 +125,7 @@ def test_formal_committed_snapshot_pins_revision_and_refuses_tamper(git_repo, ca
     assert committed.snapshot.constraints[0].revision == record.revision
     assert committed.provenance()["external_authorization"] == "not_established"
     assert verify_constraints(committed.snapshot)["status"] == "SAT"
-    assert main(["--root", str(git_repo), "verify-constraints", "--ref", ref, "--json"]) == 0
+    assert main(["verify-constraints", "--root", str(git_repo), "--ref", ref, "--json"]) == 0
     result = json.loads(capsys.readouterr().out)
     assert result["provenance"]["commit"] == ref and result["authoritative"] is False
     assert repo_snapshot(git_repo) == original
@@ -186,7 +186,7 @@ def test_formal_repository_scenarios_keep_global_conflicts_and_graph_impact(git_
     assert replaced["graph_impact"]["supersession"]["approval_required"]
     assert not replaced["authoritative"]
 
-    assert main(["--root", str(git_repo), "simulate-constraints", "--ref", ref,
+    assert main(["simulate-constraints", "--root", str(git_repo), "--ref", ref,
                  "--decision", candidate.id, "--operation", "accept", "--json"]) == 1
     result = json.loads(capsys.readouterr().out)
     assert result["proposed"]["status"] == "UNSAT"
