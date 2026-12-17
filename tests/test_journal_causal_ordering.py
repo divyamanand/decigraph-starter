@@ -317,3 +317,25 @@ def test_relationship_events_follow_both_existing_decision_histories(git_repo):
     final = file_hash(earlier.journal.path_for(unlinked))
     assert earlier.comment(right.id, actor=AUTHOR, text="Link removed").event.prev_hash == final
     assert review.verify_worktree(git_repo).ok
+
+
+def test_bulk_import_binds_relationships_after_fresh_endpoint_creation(git_repo):
+    svc = DecisionService(git_repo, clock=lambda: T0)
+    existing = propose(svc)
+    old = Decision(id="dec_" + "b" * 32, title="Old API", summary="S")
+    new = Decision(id="dec_" + "c" * 32, title="New API", summary="S")
+    # Supply the replacement before the new target; staging must not
+    # depend on the caller's order or on timestamps to establish ancestry.
+    result = svc.propose_many([new, old], actor=AUTHOR,
+                              supersedes=[(new.id, old.id), (old.id, DECISION)])
+    assert [d.id for d in result.decisions] == [new.id, old.id]
+    events = {event.decision_ids[0]: event for event in svc.journal.list_all()
+              if event.action == "propose"}
+    old_event, new_event = events[old.id], events[new.id]
+    old_digest = file_hash(svc.journal.path_for(old_event))
+    new_digest = file_hash(svc.journal.path_for(new_event))
+    assert old_event.stream_parents == {old.id: (), DECISION: (file_hash(svc.journal.path_for(existing)),)}
+    assert new_event.stream_parents == {new.id: (), old.id: (old_digest,)}
+    assert svc.journal.previous_hashes([DECISION, old.id, new.id]) == {
+        DECISION: old_digest, old.id: new_digest, new.id: new_digest}
+    assert review.verify_worktree(git_repo).ok
