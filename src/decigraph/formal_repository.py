@@ -1,0 +1,122 @@
+"""Derive formal snapshots from canonical decision records, never caller IDs.
+
+The pure projection is not an authorization check. The committed adapter
+pins one Git object and checks its journal/approval evidence before export.
+External platform review and full historical policy replay remain separate.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+from pathlib import Path
+
+from decigraph.formal_model import Snapshot, DecisionCoverage
+from decigraph.formal_solver import CompileError
+
+
+def snapshot_from_decisions(decisions) -> Snapshot:
+    """All effective accepted records, even without graph links.
+
+    Historical and proposed decisions do not constrain the effective system.
+    Unformalized accepted decisions still contribute incomplete coverage.
+    """
+    records = list(decisions)
+    if len({d.id for d in records}) != len(records):
+        raise CompileError("duplicate decision identity")
+    symbols, constraints, coverage = {}, [], []
+    for decision in sorted(records, key=lambda d: d.id):
+        if decision.status != "accepted":
+            continue
+        formal = decision.formalization
+        if formal is None:
+            coverage.append(DecisionCoverage(decision_id=decision.id, revision=decision.revision,
+                                             coverage="unformalized"))
+            continue
+        # A caller's reviewed label is not a human approval. Agent acceptance
+        # and legacy/absent digest bindings cannot establish complete coverage.
+        human_bound = (decision.approval is not None and decision.approval.mode == "human"
+                       and any(s.content_hash == decision.text_digest() for s in decision.approvals))
+        level = formal.coverage if human_bound else "partial"
+        coverage.append(DecisionCoverage(decision_id=decision.id, revision=decision.revision,
+                                         coverage=level))
+        for symbol in formal.symbols:
+            canonical = symbol.model_copy(update={"choices": tuple(sorted(symbol.choices))})
+            previous = symbols.get(symbol.name)
+            if previous is not None and previous != canonical:
+                raise CompileError(f"inconsistent shared symbol declaration: {symbol.name}")
+            symbols[symbol.name] = canonical
+        constraints.extend(c.bind(decision.id, decision.revision) for c in formal.constraints)
+    return Snapshot(decisions=tuple(coverage),
+                    symbols=tuple(symbols[name] for name in sorted(symbols)),
+                    constraints=tuple(sorted(constraints, key=lambda c: c.id)))
+
+
+@dataclass(frozen=True)
+class CommittedSnapshot:
+    commit: str
+    snapshot: Snapshot
+    decision_hashes: dict[str, str]
+
+    def provenance(self):
+        return {"source": "committed_repository", "commit": self.commit,
+                "decision_hashes": dict(self.decision_hashes),
+                "journal_integrity": "checked",
+                "external_authorization": "not_established",
+                "authoritative": False}
+
+
+def read_committed_snapshot(root: str | Path, ref: str = "HEAD",
+                            directory: str = ".decisions") -> CommittedSnapshot:
+    """Pin ref and check exact record bytes and approval evidence at that ref.
+
+    This is local integrity verification, not an assertion of platform
+    authorization or authenticity against a malicious repository owner.
+    """
+    from decigraph import gitio, review, verify, quorum, approval_evidence
+    from decigraph.graph.validation import GraphValidator
+    from decigraph.merge_evidence import MergeEvidence
+    from decigraph.service.policy import DecisionPolicy
+
+    root = Path(root)
+    review.check_ref(ref)
+    commit = gitio.run(root, "rev-parse", "--verify", f"{ref}^{{commit}}").strip()
+    state = review.state_at(root, commit, directory)
+    if state.unreadable or state.conflicted or state.stray or state.duplicate_events:
+        raise CompileError("repository contains unreadable, conflicted, stray or duplicate journal records")
+    if not state.decisions:
+        raise CompileError("no committed decision records")
+    policy_text = review._config_text(root, commit, directory)
+    if policy_text is None:
+        if review._config_exists(root, commit, directory):
+            raise CompileError("committed policy cannot be read")
+        policy = DecisionPolicy()
+    else:
+        policy = DecisionPolicy.parse(policy_text)
+    events = state.hashed_events()
+    lookup = approval_evidence.snapshot_lookup(root, directory, commit, states=(state,))
+    history = quorum.policy_history(root, directory, commit, defaults_before_first=True)
+    evidence = MergeEvidence(lookup, policy.required_approvals, historical_policy=lambda: history)
+    titles = {d.id: d.title for d in state.decisions.values()}
+    checked = verify.verify_history(events, state.decision_hashes, titles,
+                                    state.unreadable, sorted(state.stray), policy.clock_skew,
+                                    statuses=review._statuses(state), evidence=evidence)
+    issues = [*checked.issues, *verify.approval_issues(state.decisions),
+              *verify.edge_issues(state.edges, state.edge_hashes, events, titles),
+              *quorum.check_accepted(state.decisions, state.events, policy,
+                                     required_at=quorum.required_history(root, directory, commit),
+                                     policy_at=history, approval_lookup=lookup,
+                                     event_hashes=state.event_hashes).issues]
+    graph = GraphValidator().validate(list(state.decisions.values()), list(state.edges.values()))
+    errors = sorted({issue.code for issue in issues if issue.level == "error"} |
+                    {issue.code for issue in graph.issues if issue.severity == "error"})
+    if errors:
+        raise CompileError("committed repository integrity failed: " + ", ".join(errors))
+    # A legacy hashless record or an unresolved current record cannot become
+    # trusted merely because the general verifier reports it as unverified.
+    index = verify.changes_index(events)
+    for decision in state.decisions.values():
+        if decision.status == "accepted" and verify.check_record(
+                events, decision.id, state.decision_hashes.get(decision.id), index) != "ok":
+            raise CompileError(f"accepted decision lacks current journal hash evidence: {decision.id}")
+    snapshot = snapshot_from_decisions(state.decisions.values())
+    return CommittedSnapshot(commit, snapshot,
+                             {d.decision_id: state.decision_hashes[d.decision_id] for d in snapshot.decisions})
