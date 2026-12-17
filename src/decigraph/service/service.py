@@ -203,6 +203,13 @@ class DecisionService:
                 }))
             if not fresh:
                 return ActionResult(action="propose", decisions=[], edges=[], removed_edges=[], event=None, warnings=[])
+            # A missing record file does not erase its journal identity.
+            # Preflight the entire batch under the action lock before staging
+            # any record. A malformed history must also stop bulk creation.
+            heads = self.journal.previous_hashes(decision.id for decision in fresh)
+            for identifier, head in heads.items():
+                if head is not None:
+                    raise InvalidAction(f"Cannot create {identifier}: existing journal history; restore the record")
             new_edges, link_warnings = self._import_links(supersedes or [], fresh, before, actor, now)
             report = self._validator.validate(fresh, new_edges, known_ids=before.ids | seen)
             if report.errors:
@@ -1741,9 +1748,12 @@ class DecisionService:
             # explicit binding; ordinary edge-only events retain their format.
             bind_streams = len(decision_ids) > 1 and (action == "supersede" or len(put_decisions) > 1)
             heads = self.journal.previous_hashes(decision_ids if bind_streams else decision_ids[:1])
+            created = {change.record_id for change in changes
+                       if change.kind == "decision" and change.change == "created"}
+            for identifier in created:
+                if heads.get(identifier) is not None:
+                    raise InvalidAction(f"Cannot create {identifier}: existing journal history; restore the record")
             if bind_streams:
-                created = {change.record_id for change in changes
-                           if change.kind == "decision" and change.change == "created"}
                 for identifier, head in heads.items():
                     if (head is None) != (identifier in created):
                         raise InvalidAction(f"Cannot bind supersession stream {identifier}: missing or unexpected history")
