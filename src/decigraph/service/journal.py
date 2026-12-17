@@ -306,10 +306,14 @@ def advisory_record_entries(journal_dir: Path) -> dict[str, list[str]]:
         paths = sorted(path for path in journal_dir.iterdir() if path.name.endswith(".json"))
     except OSError as error:
         raise RepositoryUnreadable([journal_dir]) from error
-    records: dict[str, tuple[JournalEvent, Path]] = {}
+    # Fast path: prove that the enumerated events really form complete
+    # per-stream chains. A filename is only a traversal hint. Any disorder,
+    # missing link, fork, duplicate identity or complex binding delegates to
+    # the authoritative DAG and evidence checks.
     identities: set[str] = set()
-    roots: dict[str, str] = {}
-    children: dict[str, str] = {}
+    digests: set[str] = set()
+    heads: dict[str, str] = {}
+    entries: dict[str, list[str]] = {}
     for path in paths:
         try:
             text = path.read_text(encoding="utf-8")
@@ -318,38 +322,19 @@ def advisory_record_entries(journal_dir: Path) -> dict[str, list[str]]:
             raise RepositoryUnreadable([path], {path: str(error)}) from error
         digest = content_hash(text)
         if (event.schema_version != "1.1" or not event.decision_ids
-                or event.event_id in identities or digest in records
-                or any(change.kind == "decision" and change.record_id != event.decision_ids[0]
-                       for change in event.changes)):
+                or event.event_id in identities or digest in digests):
             return authoritative_record_entries(journal_dir)
         primary = event.decision_ids[0]
+        if (event.prev_hash != heads.get(primary)
+                or any(change.kind == "decision" and change.record_id != primary
+                       for change in event.changes)):
+            return authoritative_record_entries(journal_dir)
         identities.add(event.event_id)
-        records[digest] = event, path
-        if event.prev_hash is None:
-            if primary in roots:
-                return authoritative_record_entries(journal_dir)
-            roots[primary] = digest
-        else:
-            if event.prev_hash in children:
-                return authoritative_record_entries(journal_dir)
-            children[event.prev_hash] = digest
-    entries: dict[str, list[str]] = {}
-    seen: set[str] = set()
-    for primary, root in roots.items():
-        current = root
-        while current is not None:
-            if current in seen or current not in records:
-                return authoritative_record_entries(journal_dir)
-            event, path = records[current]
-            if event.decision_ids[0] != primary:
-                return authoritative_record_entries(journal_dir)
-            seen.add(current)
-            for change in event.changes:
-                if change.kind == "decision" and change.after_hash:
-                    entries[primary] = [path.name, change.after_hash]
-            current = children.get(current)
-    if len(seen) != len(records):
-        return authoritative_record_entries(journal_dir)
+        digests.add(digest)
+        heads[primary] = digest
+        for change in event.changes:
+            if change.kind == "decision" and change.after_hash:
+                entries[primary] = [path.name, change.after_hash]
     return entries
 
 
