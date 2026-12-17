@@ -94,3 +94,127 @@ def test_formal_worker_linux_address_space_limit_in_child():
     )
     result = subprocess.run([sys.executable, "-I", "-c", code], capture_output=True, timeout=10)
     assert result.returncode == 0, result.stderr.decode(errors="replace")
+
+
+def test_partial_worker_responses_are_unknown(monkeypatch):
+    import json
+    partial = {"status": "SAT", "coverage": "declared_complete", "authoritative": False}
+    for operation, result in (
+        ("verify", partial),
+        ("simulate", {"base": partial, "proposed": partial, "comparison_complete": True,
+                      "authoritative": False}),
+    ):
+        envelope = {"memory_limit_bytes": worker.MEMORY_LIMIT_BYTES, "result": result}
+        code = "print(" + repr(json.dumps(envelope)) + ")"
+        monkeypatch.setattr(worker, "_command", lambda: [sys.executable, "-c", code])
+        response = worker.run_isolated(operation, payload(), proposed_json=payload())
+        report = response if operation == "verify" else response["proposed"]
+        assert report["status"] == "UNKNOWN"
+        if operation == "simulate":
+            assert response["comparison_complete"] is False
+
+
+def test_output_cap_stops_streaming_child_before_it_finishes(monkeypatch, tmp_path):
+    marker = tmp_path / "finished"
+    monkeypatch.setattr(worker, "MAX_OUTPUT_BYTES", 128)
+    code = ("import sys, pathlib; "
+            "sys.stdout.write('x' * 1048576); sys.stdout.flush(); "
+            f"pathlib.Path({str(marker)!r}).touch()")
+    monkeypatch.setattr(worker, "_command", lambda: [sys.executable, "-c", code])
+    for _ in range(3):
+        result = worker.run_isolated("verify", payload())
+        assert result["status"] == "UNKNOWN"
+        assert "output limit" in result["reason"]
+    assert not marker.exists()
+    assert worker._SLOTS.acquire(blocking=False)
+    worker._SLOTS.release()
+
+
+def test_repeated_timeout_kills_child_and_releases_slots(monkeypatch, tmp_path):
+    import os
+    import time
+    monkeypatch.setattr(worker, "_STARTUP_GRACE_MS", 200)
+    path = tmp_path / "pid"
+    code = f"import os,time; open({str(path)!r},'w').write(str(os.getpid())); time.sleep(30)"
+    monkeypatch.setattr(worker, "_command", lambda: [sys.executable, "-c", code])
+    for _ in range(3):
+        path.unlink(missing_ok=True)
+        result = worker.run_isolated("verify", payload(), timeout_ms=1)
+        assert result["status"] == "UNKNOWN"
+        pid = int(path.read_text())
+        if sys.platform.startswith("linux"):
+            with pytest.raises(ProcessLookupError):
+                os.kill(pid, 0)
+    assert worker._SLOTS.acquire(blocking=False)
+    assert worker._SLOTS.acquire(blocking=False)
+    worker._SLOTS.release()
+    worker._SLOTS.release()
+
+
+def test_transport_failure_and_memory_policy_platforms(monkeypatch):
+    monkeypatch.setattr(worker, "_command", lambda: ["/nonexistent/decigraph-worker"])
+    assert worker.run_isolated("verify", payload())["status"] == "UNKNOWN"
+    for platform in ("darwin", "win32"):
+        monkeypatch.setattr(worker.sys, "platform", platform)
+        result = worker.run_isolated("simulate", payload(), proposed_json=payload(),
+                                     require_memory_limit=True)
+        assert not result["comparison_complete"]
+        assert result["resource_limits"]["memory_limit_enforced"] is False
+
+
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="Linux resource limits")
+def test_inherited_limit_and_limit_setup_failure_in_children():
+    import subprocess
+    code = '''
+import resource
+from decigraph.formal_worker import _apply_memory_limit, MEMORY_LIMIT_BYTES
+cap = 256 * 1024 * 1024
+resource.setrlimit(resource.RLIMIT_AS, (cap, cap))
+assert _apply_memory_limit() == cap
+assert resource.getrlimit(resource.RLIMIT_AS) == (cap, cap)
+'''
+    result = subprocess.run([sys.executable, "-I", "-c", code], capture_output=True, timeout=10)
+    assert result.returncode == 0, result.stderr.decode(errors="replace")
+
+
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="Linux resource limits")
+def test_limit_setup_failure_fails_closed(monkeypatch):
+    code = ("import resource; "
+            "resource.setrlimit=lambda *args: (_ for _ in ()).throw(OSError('denied')); "
+            "from decigraph.formal_worker import _main; _main()")
+    monkeypatch.setattr(worker, "_command", lambda: [sys.executable, "-I", "-c", code])
+    result = worker.run_isolated("verify", payload())
+    assert result["status"] == "UNKNOWN"
+    assert result["resource_limits"]["memory_limit_enforced"] is False
+
+
+@pytest.mark.parametrize("stage", ["parse", "compile_solve", "simulate", "emit"])
+def test_deadline_reaps_real_worker_during_each_stage(monkeypatch, tmp_path, stage):
+    import os
+    monkeypatch.setattr(worker, "_STARTUP_GRACE_MS", 700)
+    pidfile = tmp_path / "pid"
+    code = f'''
+import os, time
+open({str(pidfile)!r}, "w").write(str(os.getpid()))
+import decigraph.formal_worker as w
+import decigraph.formal_io as io
+import decigraph.formal_solver as solver
+import decigraph.formal_simulation as simulation
+def stall(*args, **kwargs): time.sleep(30)
+if {stage!r} == "parse": io.parse_snapshot = stall
+elif {stage!r} == "compile_solve": solver.verify_constraints = stall
+elif {stage!r} == "simulate": simulation.compare_snapshots = stall
+else: w._emit = stall
+w._main()
+'''
+    monkeypatch.setattr(worker, "_command", lambda: [sys.executable, "-I", "-c", code])
+    operation = "simulate" if stage == "simulate" else "verify"
+    result = worker.run_isolated(operation, payload(), proposed_json=payload(), timeout_ms=1)
+    report = result if operation == "verify" else result["proposed"]
+    assert report["status"] == "UNKNOWN"
+    assert "deadline" in report["reason"]
+    if operation == "simulate":
+        assert result["comparison_complete"] is False
+    if sys.platform.startswith("linux"):
+        with pytest.raises(ProcessLookupError):
+            os.kill(int(pidfile.read_text()), 0)

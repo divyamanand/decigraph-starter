@@ -12,7 +12,8 @@ import os
 import subprocess
 import sys
 import tempfile
-from threading import BoundedSemaphore
+from threading import BoundedSemaphore, Thread
+from time import monotonic
 
 MEMORY_LIMIT_BYTES = 768 * 1024 * 1024
 MAX_OUTPUT_BYTES = 16 * 1024 * 1024
@@ -79,21 +80,45 @@ def run_isolated(operation, snapshot_json, *, proposed_json=None, decision_id=No
     if not _SLOTS.acquire(blocking=False):
         return _unknown(operation, "formal worker concurrency limit reached", limits)
     try:
-        with tempfile.TemporaryFile() as output:
+        with tempfile.TemporaryFile() as input_file:
+            input_file.write(raw)
+            input_file.seek(0)
             try:
-                process = subprocess.run(_command(), input=raw, stdout=output,
-                                         stderr=subprocess.DEVNULL, timeout=wall_ms / 1000,
-                                         check=False)
-            except subprocess.TimeoutExpired:
-                return _unknown(operation, "formal worker wall deadline exceeded", limits)
+                process = subprocess.Popen(_command(), stdin=input_file, stdout=subprocess.PIPE,
+                                           stderr=subprocess.DEVNULL)
             except OSError:
                 return _unknown(operation, "formal worker could not start", limits)
+            deadline = monotonic() + wall_ms / 1000
+            output = []
+            def read_output():
+                try:
+                    data = process.stdout.read(MAX_OUTPUT_BYTES + 1)
+                    output.append(data)
+                    if len(data) > MAX_OUTPUT_BYTES:
+                        process.kill()
+                except OSError:
+                    pass
+                finally:
+                    process.stdout.close()
+            reader = Thread(target=read_output, daemon=True)
+            reader.start()
+            try:
+                process.wait(timeout=max(0, deadline - monotonic()))
+                reader.join(timeout=max(0, deadline - monotonic()))
+                if reader.is_alive():
+                    return _unknown(operation, "formal worker wall deadline exceeded", limits)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                process.wait()
+                reader.join(timeout=1)
+                return _unknown(operation, "formal worker wall deadline exceeded", limits)
+            if output and len(output[0]) > MAX_OUTPUT_BYTES:
+                return _unknown(operation, "formal worker output limit exceeded", limits)
             if process.returncode != 0:
                 return _unknown(operation, "formal worker failed or exceeded a resource limit", limits)
-            output.seek(0)
-            data = output.read(MAX_OUTPUT_BYTES + 1)
-        if len(data) > MAX_OUTPUT_BYTES:
-            return _unknown(operation, "formal worker output limit exceeded", limits)
+            if not output:
+                return _unknown(operation, "formal worker transport unavailable", limits)
+            data = output[0]
         try:
             envelope = json.loads(data)
             if not isinstance(envelope, dict):
@@ -109,15 +134,38 @@ def run_isolated(operation, snapshot_json, *, proposed_json=None, decision_id=No
             if not isinstance(result, dict) or result.get("authoritative") is not False:
                 raise ValueError("invalid result")
             def valid_report(report):
-                return (isinstance(report, dict) and report.get("authoritative") is False
-                        and report.get("status") in ("SAT", "UNSAT", "UNKNOWN")
-                        and report.get("coverage") in ("declared_complete", "incomplete"))
+                if not (isinstance(report, dict) and report.get("authoritative") is False
+                        and report.get("coverage") in ("declared_complete", "incomplete")):
+                    return False
+                status = report.get("status")
+                if status == "UNKNOWN":
+                    return isinstance(report.get("reason"), str)
+                if not (type(report.get("constraint_count")) is int
+                        and isinstance(report.get("unformalized_decisions"), list)
+                        and isinstance(report.get("draft_constraints"), list)):
+                    return False
+                if status == "SAT":
+                    return isinstance(report.get("witness"), dict)
+                if status == "UNSAT":
+                    return (all(isinstance(report.get(k), list) for k in
+                                ("constraint_ids", "decision_ids", "core"))
+                            and isinstance(report.get("explanation"), str))
+                return False
             if operation == "verify":
                 if not valid_report(result):
                     raise ValueError("invalid verification status")
-            elif (not isinstance(result.get("comparison_complete"), bool)
-                  or any(not valid_report(result[key]) for key in ("base", "proposed"))):
-                raise ValueError("invalid simulation result")
+            else:
+                if (not isinstance(result.get("comparison_complete"), bool)
+                    or any(not valid_report(result[key]) for key in ("base", "proposed"))
+                    or not all(isinstance(result.get(k), list) for k in
+                               ("new_conflicts", "existing_conflicts", "resolved_conflicts",
+                                "changed_constraint_ids", "directly_changed_decision_ids"))
+                    or not isinstance(result.get("incomplete_reasons"), dict)
+                    or not isinstance(result.get("checks"), dict)
+                    or not isinstance(result.get("identity_semantics"), str)
+                    or (result["comparison_complete"] and any(result[k]["status"] == "UNKNOWN"
+                                                              for k in ("base", "proposed")))):
+                    raise ValueError("invalid simulation result")
         except CompileError:
             raise
         except (ValueError, KeyError, TypeError, AttributeError, RecursionError):
