@@ -25,8 +25,8 @@ def codes(report, code):
 
 def downgrade(path, version="1.3"):
     text = path.read_text(encoding="utf-8")
-    assert "schema_version: '1.4'" in text
-    path.write_text(text.replace("schema_version: '1.4'", f"schema_version: '{version}'", 1), encoding="utf-8")
+    assert "schema_version: '1.5'" in text
+    path.write_text(text.replace("schema_version: '1.5'", f"schema_version: '{version}'", 1), encoding="utf-8")
 
 
 def journal_names(repo):
