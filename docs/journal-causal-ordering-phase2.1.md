@@ -78,3 +78,18 @@ At `d32bdbb`, focused CI passed 164 tests (one skip), deep Hypothesis passed 47 
 Same-runner locked 5,000-decision benchmark, one sequential pair (not median): baseline status 2.19s and why 1.17s missed inherited limits; baseline propose/comment/accept 0.87/0.54/1.35s passed. Candidate cold validation 33.1s exceeded 15s, propose/comment/accept 1.70/1.34/2.19s (two exceeded 1.5s). Baseline 1 passed/1 failed; candidate 2 failed. Runner variation is not a reason to waive a measured regression.
 
 Targeted remediation: skip repository-wide lineage construction for decisions without relevant terminal writes; skip topology allocation when existing order is proved linear by exact predecessor hashes; construct per-stream NetworkX graphs lazily from validated immutable input bindings; find maximal writers by one shared predecessor walk over candidate ancestry rather than a global topological pass per record; avoid repeated advisory refresh/read immediately before authoritative reads. Actual journal bytes are still parsed and validated before any write; no persisted metadata grants authority. Added independent generated maximal-writer oracle and deterministic lazy-projection and no-redundant-lineage tests. No benchmark budgets relaxed. The new revision has not yet been tested: rerun focused, deep, paired scale and full CI. Existing edge-only/bulk-import and legacy governance limitations remain open for independent review. No merge or Phase 03 changes.
+
+## Final verification candidate — focused performance pass
+
+At `15cefa5`, focused tests passed (166 tests, one existing skip); 49 deep property items and reproduction control passed. Full Ubuntu 3.12: 2,550 passed / one failed (9 skips, 6 deselected, 6 expected failures). All Linux versions and Windows shard 8 reproduced the same failure: the advisory inventory was empty before the poisoned-head test could execute. Previous `d32bdbb` full cross-platform matrix passed. Latest macOS remained queued.
+
+Same-runner benchmark at `15cefa5`: original baseline passed both tests; candidate passed cold validation and warm validate/verify/review (5.29/3.84/6.28s), propose/comment (1.23/0.87s), list/search/hook. Status 2.27s, why 1.33s, accept 1.65s still exceeded 2/1/1.5s. No absolute performance claim across runners.
+
+Final focused remediation:
+- Populate advisory file inventory from actual directory metadata after validating authoritative event bytes. Reject a changed file set instead of publishing inconsistent metadata. Persisted entries remain advisory and cannot authorize predecessors.
+- Prove single-parent, single-stream topology with a linear pointer walk (including disconnected cycles), lazily materialize the global NetworkX graph for graph queries, and retain the full NetworkX cycle check for multi-stream/join graphs.
+- Stream advisory record checks in a single pass only when explicit hashes prove the enumerated events form complete linear histories. Fall back to authoritative DAG/evidence on any mismatch or complex event.
+- Reuse strictly loaded records for status validation instead of rereading all decisions and edges.
+- Add regression tests for disconnected cycles, ambiguity/maximal writers, and inventory parity after clock reversal. Include the entire prior failing write-path module in focused CI. Collect profiles for status/why/accept only if scale fails; do not relax thresholds.
+
+Rerun focused, deep, paired 5,000-decision scale and all platform CI on this exact candidate. No merge or Phase 03 changes. Remaining limitations and the independent Codex review are not waived. Test outcomes for this new revision are pending.
