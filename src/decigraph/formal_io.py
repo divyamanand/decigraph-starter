@@ -19,7 +19,9 @@ def _unique(pairs):
     return result
 
 
-def parse_snapshot(payload: str | bytes) -> Snapshot:
+def bounded_snapshot_bytes(payload: str | bytes) -> bytes:
+    if len(payload) > MAX_INPUT_BYTES:
+        raise CompileError("formal snapshot exceeds 4 MiB")
     if isinstance(payload, str):
         try:
             payload = payload.encode("utf-8")
@@ -27,6 +29,11 @@ def parse_snapshot(payload: str | bytes) -> Snapshot:
             raise CompileError("invalid snapshot Unicode") from exc
     if len(payload) > MAX_INPUT_BYTES:
         raise CompileError("formal snapshot exceeds 4 MiB")
+    return payload
+
+
+def parse_snapshot(payload: str | bytes) -> Snapshot:
+    payload = bounded_snapshot_bytes(payload)
     try:
         data = json.loads(payload.decode("utf-8"), object_pairs_hook=_unique)
     except (UnicodeError, json.JSONDecodeError, RecursionError) as exc:
@@ -34,12 +41,18 @@ def parse_snapshot(payload: str | bytes) -> Snapshot:
     return Snapshot.model_validate(data)
 
 
-def read_snapshot(path: str) -> Snapshot:
+def read_snapshot_bytes(path: str) -> bytes:
     try:
+        if not Path(path).is_file():
+            raise CompileError("formal snapshot must be a regular file")
         with Path(path).open("rb") as stream:
-            return parse_snapshot(stream.read(MAX_INPUT_BYTES + 1))
+            return bounded_snapshot_bytes(stream.read(MAX_INPUT_BYTES + 1))
     except OSError as exc:
         raise CompileError(f"unable to read formal snapshot: {exc}") from exc
+
+
+def read_snapshot(path: str) -> Snapshot:
+    return parse_snapshot(read_snapshot_bytes(path))
 
 
 def result_exit_code(result):
