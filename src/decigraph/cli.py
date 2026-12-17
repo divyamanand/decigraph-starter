@@ -1203,19 +1203,20 @@ def cmd_verify(args: argparse.Namespace) -> None:
 
 
 def cmd_verify_constraints(args: argparse.Namespace) -> None:
-    from decigraph.formal_io import focus_result, read_snapshot, result_exit_code
-    from decigraph.formal_solver import verify_constraints
-    snapshot = read_snapshot(args.snapshot)
-    result = focus_result(snapshot, verify_constraints(snapshot, timeout_ms=args.timeout_ms), args.decision)
+    from decigraph.formal_io import read_snapshot_bytes, result_exit_code
+    from decigraph.formal_worker import run_isolated
+    result = run_isolated("verify", read_snapshot_bytes(args.snapshot),
+                          decision_id=args.decision, timeout_ms=args.timeout_ms)
     emit(args, result, json.dumps(result, indent=2))
     raise SystemExit(result_exit_code(result))
 
 
 def cmd_simulate_constraints(args: argparse.Namespace) -> None:
-    from decigraph.formal_io import read_snapshot, result_exit_code
-    from decigraph.formal_simulation import compare_snapshots
-    result = compare_snapshots(read_snapshot(args.base_snapshot), read_snapshot(args.proposal),
-                               timeout_ms=args.timeout_ms, max_checks=args.max_checks)
+    from decigraph.formal_io import read_snapshot_bytes, result_exit_code
+    from decigraph.formal_worker import run_isolated
+    result = run_isolated("simulate", read_snapshot_bytes(args.base_snapshot),
+                          proposed_json=read_snapshot_bytes(args.proposal),
+                          timeout_ms=args.timeout_ms, max_checks=args.max_checks)
     emit(args, result, json.dumps(result, indent=2))
     code = result_exit_code(result["proposed"])
     raise SystemExit(2 if code == 0 and not result["comparison_complete"] else code)
