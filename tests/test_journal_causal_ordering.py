@@ -298,3 +298,22 @@ def test_bulk_creation_checks_journal_before_staging_records(git_repo):
         svc.propose_many([Decision(title="New storage", summary="S")], actor=AUTHOR)
     assert sorted(svc.decisions.storage_dir.glob("*.md")) == sorted(records)
     assert sorted(svc.journal.storage_dir.glob("*.json")) == sorted(events)
+
+
+def test_relationship_events_follow_both_existing_decision_histories(git_repo):
+    svc = DecisionService(git_repo, clock=lambda: T0)
+    left = propose(svc)
+    right = Decision(id="dec_" + "b" * 32, title="API", summary="S")
+    right_event = svc.propose(right, actor=AUTHOR).event
+    initial = {DECISION: (file_hash(svc.journal.path_for(left)),),
+               right.id: (file_hash(svc.journal.path_for(right_event)),)}
+    earlier = DecisionService(git_repo, clock=lambda: T0 - timedelta(hours=1))
+    linked = earlier.link(DECISION, "related_to", right.id, actor=AUTHOR).event
+    assert linked.stream_parents == initial
+    digest = file_hash(earlier.journal.path_for(linked))
+    assert earlier.journal.previous_hashes(initial) == dict.fromkeys(initial, digest)
+    unlinked = earlier.unlink(DECISION, "related_to", right.id, actor=AUTHOR).event
+    assert unlinked.stream_parents == {identifier: (digest,) for identifier in initial}
+    final = file_hash(earlier.journal.path_for(unlinked))
+    assert earlier.comment(right.id, actor=AUTHOR, text="Link removed").event.prev_hash == final
+    assert review.verify_worktree(git_repo).ok
