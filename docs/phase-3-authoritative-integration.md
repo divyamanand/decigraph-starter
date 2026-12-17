@@ -76,3 +76,18 @@ decigraph simulate-constraints --ref HEAD --decision OLD_ID --operation supersed
 MCP: verify_formal_constraints(ref="HEAD") and simulate_formal_constraints(ref="HEAD", decision_id="...", operation="accept"). Inputs for supplied snapshots and repository scenarios are mutually exclusive. Repo root is the server's configured root, never a caller-provided path.
 
 New tests cover cross-decision contradictions with no graph link, dependent records, all four hypothetical operations, preexisting and resolved contradictions, full CLI/MCP calls, stable commit pinning and unchanged decision/journal bytes. These are implementation tests pending fresh runtime verification. No platform authority or approval is granted by a scenario. Historical policy provenance, advisory PR integration and visualization remain separate work.
+
+
+## Third increment: provenance and advisory reporting
+
+Historical local policy replay now uses the same resolved commit as the snapshot, including the policy versions and journal landing lookups. Errors refuse export; replay warnings are surfaced in provenance. This reuses the existing policy replay semantics, including their limitations: old/unknown policy history, timestamp-based policy selection and no independent external review authenticity. It does not grant an approval or turn a mathematical result into a governance verdict.
+
+PR review compares the already captured accepted-decision snapshots when formal content exists, using the isolated worker. Results are attached separately as `formal` in review JSON and as an advisory Markdown section. Existing/new/resolved minimal conflicts, solver status and coverage are distinguished. Existing governance errors or incomplete/unreadable history refuse formal comparison. No new conflict edge or failing policy finding is created. This report does not independently verify the authenticity of the repository and is not a substitute for the normal review verdict.
+
+The graph payload includes advisory formal verification when accepted assertions exist. It refuses calculation for detected record mismatches/graph errors and uses the captured working tree, not a separately reloaded solver snapshot. The existing HTML viewer marks the participants in the returned UNSAT core, displays source statements with textContent, and exposes declared assertions separately. A single UNSAT core is not exhaustive; no pairwise edges are invented for multi-decision conflicts. Ordinary graphs without formal assertions retain their previous behavior.
+
+## Verification update
+
+The Markdown renderer's escaped f-string caused import-time failures; fixed in 29ef60e. On that revision, decision review (50125476935), benchmark and lock checks (50125476942), graph viewer and VS Code extension (50125476913) passed. Native Linux reported 35 passed / 2 failed, Windows 32 passed / 2 failed / 3 skipped. The two failures in each run were incorrect --root ordering in test invocations, corrected in f850cba. Those results are intermediate, not final-candidate evidence. Python compileall was added as a required first step in the dedicated native test job. All fresh regression, reporting/visualization and policy replay tests still require execution. The macOS job remains a separate verification gate.
+
+See the final independent integration review handoff. No further feature expansion or optimization is required for the intended local advisory scope; final defects and evidence must be resolved before merge.
