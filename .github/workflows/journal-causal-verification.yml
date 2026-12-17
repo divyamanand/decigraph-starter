@@ -153,5 +153,5 @@ jobs:
             scale-candidate.xml
             scale-candidate.log
             scale-profile.log
-            '*.prof'
+            *.prof
           if-no-files-found: warn
