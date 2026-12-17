@@ -129,7 +129,9 @@ def run_isolated(operation, snapshot_json, *, proposed_json=None, decision_id=No
             if (sys.platform.startswith("linux") or require_memory_limit) and not limits["memory_limit_enforced"]:
                 return _unknown(operation, "formal worker memory limit not established", limits)
             if envelope.get("error") is not None:
-                raise CompileError(str(envelope["error"]))
+                if not isinstance(envelope["error"], str) or "result" in envelope:
+                    raise ValueError("invalid error envelope")
+                raise CompileError(envelope["error"])
             result = envelope["result"]
             if not isinstance(result, dict) or result.get("authoritative") is not False:
                 raise ValueError("invalid result")

@@ -114,6 +114,16 @@ def test_partial_worker_responses_are_unknown(monkeypatch):
             assert response["comparison_complete"] is False
 
 
+def test_malformed_error_envelope_is_unknown(monkeypatch):
+    import json
+    envelope = {"memory_limit_bytes": worker.MEMORY_LIMIT_BYTES, "error": {"bogus": 1}}
+    code = "print(" + repr(json.dumps(envelope)) + ")"
+    monkeypatch.setattr(worker, "_command", lambda: [sys.executable, "-c", code])
+    result = worker.run_isolated("verify", payload())
+    assert result["status"] == "UNKNOWN"
+    assert "invalid formal worker response" in result["reason"]
+
+
 def test_output_cap_stops_streaming_child_before_it_finishes(monkeypatch, tmp_path):
     marker = tmp_path / "finished"
     monkeypatch.setattr(worker, "MAX_OUTPUT_BYTES", 128)
@@ -193,6 +203,7 @@ def test_deadline_reaps_real_worker_during_each_stage(monkeypatch, tmp_path, sta
     import os
     monkeypatch.setattr(worker, "_STARTUP_GRACE_MS", 700)
     pidfile = tmp_path / "pid"
+    stagefile = tmp_path / "stage"
     code = f'''
 import os, time
 open({str(pidfile)!r}, "w").write(str(os.getpid()))
@@ -200,7 +211,9 @@ import decigraph.formal_worker as w
 import decigraph.formal_io as io
 import decigraph.formal_solver as solver
 import decigraph.formal_simulation as simulation
-def stall(*args, **kwargs): time.sleep(30)
+def stall(*args, **kwargs):
+    open({str(stagefile)!r}, "w").write("entered")
+    time.sleep(30)
 if {stage!r} == "parse": io.parse_snapshot = stall
 elif {stage!r} == "compile_solve": solver.verify_constraints = stall
 elif {stage!r} == "simulate": simulation.compare_snapshots = stall
@@ -213,6 +226,7 @@ w._main()
     report = result if operation == "verify" else result["proposed"]
     assert report["status"] == "UNKNOWN"
     assert "deadline" in report["reason"]
+    assert stagefile.read_text() == "entered"
     if operation == "simulate":
         assert result["comparison_complete"] is False
     if sys.platform.startswith("linux"):
