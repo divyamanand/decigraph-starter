@@ -1262,7 +1262,7 @@ def _effects(previous: Decision, current: Decision, corrected: bool = False) -> 
         if corrected and (key in correction.CORRECTABLE_FIELDS
                           or (key in _CORRECTION_SIDE_EFFECTS and (key != "status" or new[key] in ("proposed", "accepted")))):
             continue
-        if key in text_old:
+        if key in text_old or key == "formalization":
             forbidden.append(f"its {key} (text of an accepted decision cannot change; supersede it)")
         elif key == "status":
             if new[key] == "deprecated":
@@ -1299,6 +1299,8 @@ def _valid_correction(policy: DecisionPolicy, previous: Decision, current: Decis
     Each event's note binds (old digest, new digest) of the whole decision text; the events, oldest first, must chain
     from the base's digest to the head's, and only the correctable fields may differ.
     """
+    if previous.formalization != current.formalization:
+        return False
     if any(previous.text_fields()[key] != current.text_fields()[key] for key in ("alternatives", "consequences")):
         return False
     digest, target, applied = previous.text_digest(), current.text_digest(), False
