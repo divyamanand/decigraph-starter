@@ -2,7 +2,7 @@
 
 The pure projection is not an authorization check. The committed adapter
 pins one Git object and checks its journal/approval evidence before export.
-External platform review and full historical policy replay remain separate.
+External platform review remains separate. Historical local policy replay is pinned to the same ref.
 """
 from __future__ import annotations
 
@@ -62,6 +62,7 @@ class CommittedSnapshot:
     commit: str
     snapshot: Snapshot
     decision_hashes: dict[str, str]
+    policy_warnings: tuple[str, ...]
     decisions: tuple[Decision, ...] = field(repr=False)
     edges: tuple[Edge, ...] = field(repr=False)
 
@@ -69,6 +70,8 @@ class CommittedSnapshot:
         return {"source": "committed_repository", "commit": self.commit,
                 "decision_hashes": dict(self.decision_hashes),
                 "journal_integrity": "checked",
+                "historical_policy_replay": "checked_with_warnings" if self.policy_warnings else "checked",
+                "policy_warning_codes": list(self.policy_warnings),
                 "external_authorization": "not_established",
                 "authoritative": False}
 
@@ -114,6 +117,8 @@ def read_committed_snapshot(root: str | Path, ref: str = "HEAD",
                                      required_at=quorum.required_history(root, directory, commit),
                                      policy_at=history, approval_lookup=lookup,
                                      event_hashes=state.event_hashes).issues]
+    replay = review.replay_issues(root, directory, state, policy, ref=commit)
+    issues.extend(replay)
     graph = GraphValidator().validate(list(state.decisions.values()), list(state.edges.values()))
     errors = sorted({issue.code for issue in issues if issue.level == "error"} |
                     {issue.code for issue in graph.issues if issue.severity == "error"})
@@ -129,4 +134,5 @@ def read_committed_snapshot(root: str | Path, ref: str = "HEAD",
     snapshot = snapshot_from_decisions(state.decisions.values())
     return CommittedSnapshot(commit, snapshot,
                              {d.decision_id: state.decision_hashes[d.decision_id] for d in snapshot.decisions},
+                             tuple(sorted({issue.code for issue in replay if issue.level == "warning"})),
                              tuple(state.decisions.values()), tuple(state.edges.values()))
