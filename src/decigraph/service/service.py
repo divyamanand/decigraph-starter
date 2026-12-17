@@ -1742,12 +1742,15 @@ class DecisionService:
                     decision_ids=[decision.id], note=note, prev_hash=heads[decision.id],
                     changes=[change for change in changes if change.record_id == decision.id]))
         else:
-            # Supersession is one indivisible transaction involving the retired
-            # and replacement decisions. Its primary alone cannot capture both
-            # histories. Other multi-record decision transactions use the same
-            # explicit binding; ordinary edge-only events retain their format.
-            bind_streams = len(decision_ids) > 1 and (action == "supersede" or len(put_decisions) > 1)
-            heads = self.journal.previous_hashes(decision_ids if bind_streams else decision_ids[:1])
+            # Bind all participating streams for ordinary relationship updates
+            # as well as multi-record lifecycle transactions. A dangling-edge
+            # cleanup can reference an endpoint that never had a journal;
+            # do not manufacture a root for that endpoint.
+            lifecycle_binding = len(decision_ids) > 1 and (action == "supersede" or len(put_decisions) > 1)
+            relationship_binding = len(decision_ids) > 1 and bool(touched_edges) and not put_decisions
+            heads = self.journal.previous_hashes(
+                decision_ids if lifecycle_binding or relationship_binding else decision_ids[:1])
+            bind_streams = lifecycle_binding or (relationship_binding and all(heads.values()))
             created = {change.record_id for change in changes
                        if change.kind == "decision" and change.change == "created"}
             for identifier in created:
