@@ -9,14 +9,14 @@ def test_decision_has_stable_decigraph_id():
     assert item.id.startswith("dec_") and len(item.id) == 36
 
 def test_decision_schema_v14():
-    assert decision("A valid title").schema_version == "1.4"
-    assert SCHEMA_VERSION == "1.4"
+    assert decision("A valid title").schema_version == "1.5"
+    assert SCHEMA_VERSION == "1.5"
 
 
 def test_schema_13_and_14_payloads_load_with_or_without_proposed_for():
-    for version in ("1.3", "1.4"):
+    for version in ("1.3", "1.4", "1.5"):
         plain = Decision.model_validate({"schema_version": version, "title": "A record", "summary": "S"})
-        assert plain.schema_version == "1.4" and plain.proposed_for is None
+        assert plain.schema_version == "1.5" and plain.proposed_for is None
         with_for = Decision.model_validate({"schema_version": version, "title": "A record", "summary": "S",
                                             "proposed_for": "asha"})
         assert with_for.proposed_for == "asha"
@@ -26,16 +26,16 @@ def test_proposed_for_round_trips_and_is_written_as_14():
     from decigraph.repositories.markdown import parse_markdown, render_markdown
     item = Decision.model_validate({"title": "A record", "summary": "S", "proposed_for": "asha"})
     text = render_markdown(item)
-    assert "schema_version: '1.4'" in text and "proposed_for: asha" in text
+    assert "schema_version: '1.5'" in text and "proposed_for: asha" in text
     assert parse_markdown(text) == item
 
 def test_schema_11_payload_loads_and_is_upgraded():
     item = Decision.model_validate({"schema_version": "1.1", "title": "Old record", "summary": "S"})
-    assert item.schema_version == "1.4" and item.approval is None and item.approvals == []
+    assert item.schema_version == "1.5" and item.approval is None and item.approvals == []
 
 def test_schema_12_payload_loads_and_is_upgraded():
     item = Decision.model_validate({"schema_version": "1.2", "title": "Old record", "summary": "S"})
-    assert item.schema_version == "1.4"
+    assert item.schema_version == "1.5"
 
 def test_schema_10_payload_is_rejected():
     with pytest.raises(ValidationError):
