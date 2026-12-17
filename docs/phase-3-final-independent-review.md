@@ -1,0 +1,45 @@
+# Phase 03 — independent integration review
+
+## Scope and readiness
+
+Reviewed reference `a614e336816b0f202f6826688e81b0f9c7e21640`, against Phase 02.1 base `60beedf2d02e7409516cd0d1e6bff02569938d9d`. Implementation and test revision: `b8628ad1d9c3df70f7a20b1b9034f3f324258c20`. This report is a subsequent documentation-only commit; a commit cannot embed its own hash. The final branch SHA is available from `git rev-parse HEAD` and PR #3. Do not merge: the full integration review and platform gates below remain incomplete. Owner approval is required after the missing evidence is obtained.
+
+## Findings and fixes
+
+### High — shallow clones misstate provenance (fixed)
+
+A depth-one clone containing current decisions and journal files could return a formal committed snapshot with historical policy replay marked checked even though earlier policy and approval history was absent. Reproduction: create and accept a formal decision, commit it, make a later empty commit, clone with `git clone --depth 1 file://…`, and call `read_committed_snapshot` on the clone. At the reference this returned a snapshot rather than failing; the new regression failed with “DID NOT RAISE”. `71398d6f1324e1cdcb507dc10e3d879bde80fbd8` refuses committed formal provenance in shallow repositories. Fetch complete history before retrying. This conservative rule also refuses refs whose own reachable ancestry might be complete in a repository shallow elsewhere.
+
+### Medium — shallow PR formal comparison presented as available (fixed)
+
+A shallow repository can still have a merge base. Comparing `HEAD` with itself in the depth-one clone above produced a formal comparison even though the older history was truncated (`report.shallow` only reflected a missing merge base). The regression failed because the comparison had no top-level UNKNOWN status. `b8628ad1d9c3df70f7a20b1b9034f3f324258c20` makes the formal comparison UNKNOWN with incomplete coverage when the repository is shallow, without changing the governance verdict.
+
+### Medium — schema 1.5 integration CI fixtures stale (fixed)
+
+CI run 50125476913, Linux job 154558536799, reported 28 failures: 26 migration/schema fixture failures from assuming freshly written records use schema 1.4, plus two CLI argument ordering failures corrected earlier in `f850cba73a08489706d593493e2cfdc752e2f8b0`. `82f8fa5` updates the current schema fixtures to 1.5, preserves an explicit 1.4 old-client case, checks rejection of 1.6, and adds a 1.4-to-1.5 migration/digest check. This repairs tests; it does not establish general governance correctness.
+
+### Medium — missing browser coverage (test added, execution blocked locally)
+
+The existing Playwright suite had no formal-result browser test. `7c72cea` adds a browser test using a synthetic three-decision UNSAT payload: highlights, unchanged edge count, incomplete coverage, literal hostile source text, selection attribution, and stale clearing. It exercises rendering and message refresh, not production solver-to-browser end-to-end provenance. Local browser execution did not pass: the installed Chromium 156 returned `ERR_BLOCKED_BY_ADMINISTRATOR` for the suite's `file://` pages on all nine tests; Playwright's Chromium download returned HTTP 403 from the environment's network policy. The PR graph-viewer job must run this test successfully before merge.
+
+## Review observations and limits
+
+The legacy digest test reconstructs the prior JSON bytes independently for an unformalized decision; the migration regression additionally checks digest equality across 1.4-to-1.5 migration. These examples do not prove all legacy records. Existing integration tests cover global cross-decision constraints, four hypothetical operations, existing/new/resolved cores, pinned refs, unchanged repository bytes, actual CLI/MCP calls and advisory review/graph results. The focused tests are not exhaustive independent verification of all amendment, correction, repair, merge, supersession, import, bulk and agent paths, or every malformed/duplicate/legacy record, backdated policy, ref and lifecycle combination. Further independent adversarial review of those paths is required.
+
+Local replay is not GitHub review authentication. Timestamps and incomplete or unavailable historical evidence limit policy replay. Conflict enumeration may be incomplete; UNKNOWN and incomplete coverage cannot establish consistency or approval. A graph core is one set, not all contradictions. Worker isolation remains limited: native Z3 is mandatory; macOS and Windows do not enforce the Linux hard memory cap; the worker is not a security sandbox and is not a public untrusted-service boundary. Prior worker and engine reviews cover their stated revisions only.
+
+## Execution evidence
+
+
+- Linux x86-64, kernel 6.18.64, Python 3.12.14, uv 0.13.9, Z3 5.5.0.0; locked dependencies. The handoff's workflow uses uv 0.10.0, so this is not identical toolchain evidence.
+- On `b8628ad1d9c3df70f7a20b1b9034f3f324258c20`, `uv lock --check`, `uv sync --locked --extra dev`, and `uv run --locked --extra dev python -m compileall -q src tests scripts` exited 0. `uv run --locked --extra dev python -m pytest tests/property -k formal -q --hypothesis-seed=20260303` exited 0: 42 passed, 51 deselected. `uv run --locked --extra dev python -m pytest tests/test_schema.py tests/test_mcp_server.py tests/test_review.py tests/test_export.py tests/test_migrate.py tests/test_x20_migrate.py tests/test_service_core.py -q` exited 0: 81 passed.
+- The depth-one snapshot and comparison regressions each failed on the unfixed code as described above; after fixes `tests/property/test_formal_repository.py tests/test_review.py -q` exited 0 with 24 passed during development.
+- On `7c72cea3cad97c2e61f3acb1c61a50b7fe79ce2b`, VS Code `npm ci`, `npm run typecheck`, `npm run test:unit`, and `npm run package` exited 0 (11 unit tests passed). `xvfb-run -a npm run test:integration` exited 127 because xvfb-run is not installed. The intervening production changes concern repository provenance and review, so these are not a full final-revision extension integration run.
+- On the same revision, `npx playwright test` with installed system Chromium and local configuration exited 1: 9 failures at `file://` navigation, blocked by the machine administrator. `npx playwright install chromium` exited 1 after HTTP 403. No browser test is claimed passing locally.
+- Previous macOS Intel push job 153679860284, on candidate `ffaeda625e560b770dc9c5c1b183df9603eb1db0`, failed only `test_tools_are_listed_with_read_only_hints` (2522 passed, 1 failed, 9 skipped, 6 deselected, 6 xfailed); `bfc753e9cc16dcfa05078ce91177bccf1cfbdfc1` subsequently updated that registry expectation. This does not explain every later macOS job. At inspection, current PR runs 50128266707 (CI), 50128266796 (formal) and 50128266917 (decision review) on `b8628ad` were queued, including macOS and Windows. The handoff's later macOS failure remains unverified; do not infer it was fixed from this older log.
+- Two initial full Python runs on `a614e33` and `7c72cea` were interrupted when subsequent fixes became necessary and are not passing evidence. The final full-suite result is recorded below.
+- On the clean fixed revision `b8628ad1d9c3df70f7a20b1b9034f3f324258c20`, `uv run --locked --extra dev python -m pytest -q` exited 0: 2606 passed, 9 skipped, 6 deselected, 6 xfailed in 814.50 seconds. No tracked files were edited while it ran. The skips and xfails are part of that result, not passes.
+
+## Required next steps
+
+Complete the independent adversarial checks listed above, obtain passing current-revision browser and VS Code integration jobs, investigate the outstanding later macOS failure and obtain green native macOS/Windows and combined CI evidence. Reassess the final head and owner approval before merging. PR #3 remains open and must not be merged on this report alone.
