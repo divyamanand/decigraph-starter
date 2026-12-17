@@ -55,7 +55,10 @@ def graph_payload(service: DecisionService, *, impact_id: str | None = None) -> 
     if impact_id is not None:
         subject = service._require(decisions, impact_id)
         impact = analyze_impact(decisions, edges, subject.id).to_json()
+    from decigraph.formal_reporting import graph_formal
+    formal = graph_formal(decisions, integrity_errors=bool(bad or report.errors))
     return {
+        **({"formal": formal} if formal is not None else {}),
         **({"impact": impact} if impact is not None else {}),
         "generated_at": datetime.now(timezone.utc).isoformat(),
         "repository": service.repository_root.name,
