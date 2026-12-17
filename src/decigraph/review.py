@@ -2218,7 +2218,10 @@ def review(root: str | Path, base: str, head: str | None = None, *, directory: s
             report.governed.append((name, governing))
 
     from decigraph.formal_reporting import review_formal
-    report.formal = review_formal(before, after, report.findings, shallow=report.shallow)
+    # A merge base can exist in a shallow clone even though older policy and
+    # approval history is missing. Keep the formal comparison fail-closed.
+    formal_shallow = gitio.run(root, "rev-parse", "--is-shallow-repository").strip() != "false"
+    report.formal = review_formal(before, after, report.findings, shallow=report.shallow or formal_shallow)
     report.findings = _group_info(report.findings)
     order = {"error": 0, "conflict": 1, "warning": 2, "info": 3}
     report.findings.sort(key=lambda finding: (order[finding.level], not finding.new, finding.code, finding.decision_ids))

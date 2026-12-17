@@ -302,3 +302,19 @@ def test_formal_shallow_history_is_not_reported_as_checked(git_repo, tmp_path):
     assert git(clone, "rev-parse", "--is-shallow-repository").strip() == "true"
     with pytest.raises(CompileError, match="shallow"):
         read_committed_snapshot(clone)
+
+
+def test_formal_review_reports_unknown_in_shallow_clone_with_merge_base(git_repo, tmp_path):
+    import subprocess
+    from decigraph import review
+    service = DecisionService(git_repo)
+    accepted(service, "Shallow review decision")
+    git(git_repo, "add", "-A")
+    git(git_repo, "commit", "-qm", "Decision")
+    git(git_repo, "commit", "--allow-empty", "-qm", "Later commit")
+    clone = tmp_path / "shallow"
+    subprocess.run(["git", "clone", "-q", "--depth", "1", git_repo.as_uri(), str(clone)], check=True)
+    report = review.review(clone, "HEAD", "HEAD")
+    assert not report.shallow  # A merge base exists despite truncated ancestry.
+    assert report.formal["status"] == "UNKNOWN"
+    assert report.formal["coverage"] == "incomplete"
