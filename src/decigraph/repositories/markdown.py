@@ -68,7 +68,7 @@ def render_markdown(decision: Decision) -> str:
     if decision.formalization is not None:
         formal = decision.formalization.canonical_content()
         lines.extend(["", "## Formal assertions (approval-bound)", "",
-                      f"Declared coverage: {formal[\"coverage\"]}", "", "```json",
+                      "Declared coverage: " + formal["coverage"], "", "```json",
                       json.dumps(formal, ensure_ascii=True, indent=2, sort_keys=True), "```"])
     lines.extend(["", "## Scope", ""])
     lines.append(f"- Components: {', '.join(decision.scope.components) or '—'}")
