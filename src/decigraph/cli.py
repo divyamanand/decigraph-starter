@@ -1210,17 +1210,13 @@ def cmd_verify(args: argparse.Namespace) -> None:
 def cmd_verify_constraints(args: argparse.Namespace) -> None:
     from decigraph.formal_io import read_snapshot_bytes, result_exit_code
     from decigraph.formal_worker import run_isolated
-    provenance = None
     if args.ref is not None:
-        from decigraph.formal_repository import read_committed_snapshot
-        committed = read_committed_snapshot(find_root(args.root), args.ref, DIRECTORY)
-        payload = committed.snapshot.model_dump_json()
-        provenance = committed.provenance()
+        from decigraph.formal_scenarios import verify_repository
+        result = verify_repository(find_root(args.root), args.ref, directory=DIRECTORY,
+                                   decision_id=args.decision, timeout_ms=args.timeout_ms)
     else:
-        payload = read_snapshot_bytes(args.snapshot)
-    result = run_isolated("verify", payload, decision_id=args.decision, timeout_ms=args.timeout_ms)
-    if provenance is not None:
-        result["provenance"] = provenance
+        result = run_isolated("verify", read_snapshot_bytes(args.snapshot),
+                              decision_id=args.decision, timeout_ms=args.timeout_ms)
     emit(args, result, json.dumps(result, indent=2))
     raise SystemExit(result_exit_code(result))
 
@@ -1228,9 +1224,24 @@ def cmd_verify_constraints(args: argparse.Namespace) -> None:
 def cmd_simulate_constraints(args: argparse.Namespace) -> None:
     from decigraph.formal_io import read_snapshot_bytes, result_exit_code
     from decigraph.formal_worker import run_isolated
-    result = run_isolated("simulate", read_snapshot_bytes(args.base_snapshot),
-                          proposed_json=read_snapshot_bytes(args.proposal),
-                          timeout_ms=args.timeout_ms, max_checks=args.max_checks)
+    if args.ref is not None:
+        from decigraph.formal_scenarios import simulate_repository
+        from decigraph.formal_io import parse_formalization
+        if args.proposal is not None or args.decision is None:
+            raise CliError("--ref requires --decision and cannot use --proposal")
+        formalization = (parse_formalization(read_snapshot_bytes(args.formalization))
+                         if args.formalization is not None else None)
+        result = simulate_repository(find_root(args.root), args.ref, args.decision,
+                                     operation=args.operation or "change", formalization=formalization,
+                                     replacement_id=args.replacement, directory=DIRECTORY,
+                                     timeout_ms=args.timeout_ms, max_checks=args.max_checks)
+    else:
+        if args.proposal is None or any(v is not None for v in (args.decision, args.operation,
+                                                               args.formalization, args.replacement)):
+            raise CliError("--base-snapshot requires --proposal and no repository scenario options")
+        result = run_isolated("simulate", read_snapshot_bytes(args.base_snapshot),
+                              proposed_json=read_snapshot_bytes(args.proposal),
+                              timeout_ms=args.timeout_ms, max_checks=args.max_checks)
     emit(args, result, json.dumps(result, indent=2))
     code = result_exit_code(result["proposed"])
     raise SystemExit(2 if code == 0 and not result["comparison_complete"] else code)
@@ -1700,9 +1711,15 @@ def build_parser() -> argparse.ArgumentParser:
     sub.add_argument("--decision", help="Focus report on a decision; still verify the full snapshot")
     sub.add_argument("--timeout-ms", type=int, default=5000)
 
-    sub = add("simulate-constraints", cmd_simulate_constraints, "Compare supplied formal snapshots (read-only)")
-    sub.add_argument("--base-snapshot", required=True, metavar="FILE")
-    sub.add_argument("--proposal", required=True, metavar="FILE")
+    sub = add("simulate-constraints", cmd_simulate_constraints, "Compare snapshots or simulate a repository decision (read-only)")
+    source = sub.add_mutually_exclusive_group(required=True)
+    source.add_argument("--base-snapshot", metavar="FILE")
+    source.add_argument("--ref", metavar="COMMIT")
+    sub.add_argument("--proposal", metavar="FILE")
+    sub.add_argument("--decision", metavar="ID")
+    sub.add_argument("--operation", choices=("change", "accept", "remove", "supersede"))
+    sub.add_argument("--formalization", metavar="FILE")
+    sub.add_argument("--replacement", metavar="ID")
     sub.add_argument("--timeout-ms", type=int, default=5000)
     sub.add_argument("--max-checks", type=int, default=64)
 
