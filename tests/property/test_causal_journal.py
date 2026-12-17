@@ -71,3 +71,50 @@ def test_multiple_streams_have_distinct_parents():
 def test_invalid_causal_histories_fail_closed(events, message):
     with pytest.raises(CausalHistoryError, match=message):
         CausalJournal(events)
+
+
+@given(st.lists(st.integers(-3600, 3600), min_size=3, max_size=7), st.data(), st.booleans())
+def test_serialized_writes_match_independent_byte_order(offsets, data, disable_cache):
+    """Exercise the actual service, not just the topology projection."""
+    from datetime import timedelta
+    from hashlib import sha256
+    from pathlib import Path
+    from tempfile import TemporaryDirectory
+    from types import SimpleNamespace
+    from uuid import UUID
+
+    from conftest import git
+    from decigraph import Decision, DecisionService, review
+    from decigraph.service import Actor
+    from decigraph.service import journal as journal_module
+    from .strategies import T0
+
+    order = data.draw(st.permutations(tuple(range(1, len(offsets) + 1))))
+    timestamps = [T0 + timedelta(seconds=offset) for offset in offsets]
+    numbers = iter(order)
+    clocks = iter(timestamps)
+    with TemporaryDirectory() as temp, pytest.MonkeyPatch.context() as patch:
+        root = Path(temp)
+        git(root, "init", "-q", "-b", "main")
+        patch.setenv("DECIGRAPH_CACHE_DIR", str(root / "cache"))
+        patch.setenv("DECIGRAPH_NO_CACHE", "1" if disable_cache else "0")
+        patch.setattr(journal_module, "uuid", SimpleNamespace(uuid4=lambda: UUID(int=next(numbers))))
+        svc = DecisionService(root, clock=lambda: next(clocks))
+        author = Actor.human("author@example.com")
+        approver = Actor.human("reviewer@example.com")
+        decision = Decision(title="Generated causal history", summary="Use storage")
+        events = [svc.propose(decision, actor=author).event,
+                  svc.accept(decision.id, actor=approver).event]
+        for i in range(len(offsets) - 2):
+            events.append(svc.comment(decision.id, actor=author, text=f"Comment {i}").event)
+        # The oracle is the real invocation order and exact canonical file bytes.
+        # No production ordering or graph helper supplies expected predecessors.
+        digests = ["sha256:" + sha256(svc.journal.path_for(event).read_bytes()).hexdigest()
+                   for event in events]
+        assert [event.prev_hash for event in events] == [None, *digests[:-1]]
+        assert [event.timestamp for event in events] == timestamps
+        assert [event.event_id for event in svc.journal.list_all()] == [event.event_id for event in events]
+        assert svc.journal.previous_hash(decision.id) == digests[-1]
+        assert svc.journal.scan_previous_hash(decision.id) == digests[-1]
+        verdict = review.verify_worktree(root)
+        assert verdict.ok, verdict.issues
