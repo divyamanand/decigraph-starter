@@ -92,6 +92,9 @@ def test_legacy_events_are_unverified_not_failures(repo, capsys):
         data = json.loads(path.read_text(encoding="utf-8"))
         data["schema_version"] = "1.0"
         data["prev_hash"] = None
+        # Represent actual schema 1.0 bytes, not an invalid hybrid of schemas.
+        data.pop("stream_parents", None)
+        data.pop("join_parents", None)
         for change in data["changes"]:
             change.pop("after_hash", None)
         path.write_text(json.dumps(data, indent=2, sort_keys=True) + "\n", encoding="utf-8")
