@@ -249,3 +249,54 @@ def test_forged_join_cannot_authorize_next_event(git_repo):
     with pytest.raises(InvalidAction, match="selected parent"):
         svc.journal.previous_hash(pg.id)
     assert not review.verify_worktree(git_repo).ok
+
+
+def test_two_fork_repair_rolls_back_all_joins_on_second_write_failure(git_repo, monkeypatch):
+    from decigraph import repair
+    from decigraph.service import unit_of_work
+    from decigraph.service.policy import DecisionPolicy
+
+    svc = DecisionService(git_repo)
+    (svc.base_dir / ".gitignore").write_text("graph/index/\n.lock\n", encoding="utf-8")
+    identifiers = [svc.propose(Decision(title=title, summary="S"), actor=ASHA).decisions[0].id
+                   for title in ("First fork", "Second fork")]
+    commit(git_repo, "base for batch repair")
+    git(git_repo, "checkout", "-q", "-b", "branch-a")
+    for identifier in identifiers:
+        DecisionService(git_repo).comment(identifier, actor=ASHA, text="First branch")
+    commit(git_repo, "branch A")
+    git(git_repo, "checkout", "-q", "-b", "branch-b", "main")
+    for identifier in identifiers:
+        DecisionService(git_repo).comment(identifier, actor=ASHA, text="Second branch")
+    commit(git_repo, "branch B")
+    git(git_repo, "merge", "-q", "--no-edit", "branch-a")
+    plan = repair.plan(git_repo, acknowledge=True)
+    assert {item.decision_id for item in plan} == set(identifiers)
+    assert all(item.action == "relink" for item in plan)
+    base = svc.base_dir
+    def snapshot():
+        return {p.relative_to(base): p.read_bytes()
+                for directory in ("journal", "decisions", "graph/edges")
+                for p in (base / directory).glob("*") if p.is_file()}
+    before = snapshot()
+    real_replace = unit_of_work.os.replace
+    calls = 0
+    def failing_replace(source, target):
+        nonlocal calls
+        from pathlib import Path
+        target_path = Path(target)
+        if target_path.parent == svc.journal.storage_dir and target_path.suffix == ".json":
+            calls += 1
+            if calls == 2:
+                raise OSError("injected second join failure")
+        return real_replace(source, target)
+    with monkeypatch.context() as patch:
+        patch.setattr(unit_of_work.os, "replace", failing_replace)
+        with pytest.raises(OSError, match="injected second join failure"):
+            repair.apply(git_repo, plan, ASHA, DecisionPolicy.load(base))
+    assert calls == 2
+    assert snapshot() == before
+    assert repair.plan(git_repo, acknowledge=True) == plan
+    events = repair.apply(git_repo, plan, ASHA, DecisionPolicy.load(base))
+    assert len(events) == 2
+    assert review.verify_worktree(git_repo).ok
