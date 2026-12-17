@@ -1237,9 +1237,8 @@ def cmd_repair(args: argparse.Namespace) -> None:
         data["chain_forked"] = len(forked)
         message = "Nothing to repair: every decision file matches its newest journal event."
         if forked and getattr(args, "acknowledge", False):
-            message += (f" {len(forked)} chain_forked note(s) stay (info): --acknowledge settles a merge only where the "
-                        "branches left different files to choose between; here both ended on the same file, so there "
-                        "is nothing to re-link. chain_forked is informational and does not fail review or verify.")
+            message += (f" {len(forked)} chain_forked note(s) remain open: no justified causal join could be "
+                        "planned. Inspect the journal before attempting further writes.")
         elif forked:
             message += (f" {len(forked)} chain_forked note(s) (info) are still shown; run `decigraph repair "
                         "--acknowledge` to record merges that need no repair as settled.")
@@ -1255,6 +1254,9 @@ def cmd_repair(args: argparse.Namespace) -> None:
         data["events"] = [event.event_id for event in written]
         if written:
             lines.append(f"Recorded {len(written)} relink/merge event(s). Review the result, then commit .decisions/journal.")
+            if getattr(args, "acknowledge", False):
+                lines.append("Explicit causal joins settle chain_forked notes for the joined heads, even when both "
+                             "branches ended on the same file. Unrelated open forks still require repair.")
         elif refused:
             lines.append("Nothing was recorded: every item above was refused (repair only chooses between versions the "
                          "branches wrote).")
@@ -1317,7 +1319,9 @@ def cmd_status(args: argparse.Namespace) -> None:
                       if me is not None and service.may_approve(decision, me, policy)]
     waiting_ids = {decision.id for decision in waiting_for_me}
     unconfirmed = [decision for decision in decisions if serialize.brief(decision)["needs_human_confirmation"]]
-    report = service.validate(check_files=True)
+    # All records were just read strictly by _load. Validate that same
+    # snapshot rather than reading every decision and edge a second time.
+    report = service._validate_snapshot(decisions, edges, check_files=True)
     from decigraph.graph.merge import MergeAnalyzer
     conflicts = [item for item in MergeAnalyzer().analyze(decisions, edges, overlaps=False).findings
                  if item.code == "accepted_decisions_conflict"]

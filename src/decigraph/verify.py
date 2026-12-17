@@ -46,9 +46,65 @@ class HashedEvent:
         return self.event.schema_version == "1.0"
 
 
+def causal_snapshot(events: list[HashedEvent]):
+    from decigraph.graph.causal_journal import CausalEvent, CausalJournal
+    return CausalJournal(CausalEvent(item.file_hash, item.event.event_id,
+        item.event.stream_bindings()) for item in events)
+
+
+def causal_group(group: list[HashedEvent], primary: str):
+    from decigraph.graph.causal_journal import CausalEvent, CausalJournal
+    return CausalJournal(CausalEvent(item.file_hash, item.event.event_id,
+        {primary: item.event.parents_for(primary)}) for item in group)
+
+
 def ordered(events: list[HashedEvent]) -> list[HashedEvent]:
-    """Oldest first, the order of the event file names (UTC timestamp, then event id)."""
-    return sorted(events, key=lambda item: (item.event.timestamp, item.event.event_id))
+    """Causal order for unambiguous primary chains.
+
+    Interleaving between unrelated streams is for presentation only. The
+    existing fork-specific verifier is retained during the migration; it must
+    be replaced with explicit multi-parent evidence before merge readiness.
+    Malformed groups remain available to the diagnostics below.
+    """
+    from decigraph.graph.causal_journal import CausalHistoryError
+
+    result = sorted(events, key=lambda item: (item.event.timestamp, item.event.event_id))
+    if any(item.event.stream_parents is not None for item in events):
+        try:
+            graph = causal_snapshot(events)
+            by_hash = {item.file_hash: item for item in events}
+            return [by_hash[digest] for digest in graph.ordered_hashes(
+                key=lambda digest: (by_hash[digest].event.timestamp, by_hash[digest].event.event_id))]
+        except CausalHistoryError:
+            return result  # diagnostics independently reject malformed topology
+    positions: dict[str, list[int]] = {}
+    for index, item in enumerate(result):
+        if item.primary:
+            positions.setdefault(item.primary, []).append(index)
+    for primary, slots in positions.items():
+        if len(slots) < 2:
+            continue
+        group = [result[index] for index in slots]
+        # The common case is already a complete linear chain. Prove that
+        # directly from exact hashes and unique event identities; don't build
+        # thousands of tiny graphs just to reproduce the same ordering.
+        if (all(item.event.join_parents is None for item in group)
+                and group[0].event.prev_hash is None
+                and len({item.file_hash for item in group}) == len(group)
+                and len({item.event.event_id for item in group}) == len(group)
+                and all(child.event.prev_hash == parent.file_hash
+                        for parent, child in zip(group, group[1:]))):
+            continue
+        try:
+            graph = causal_group(group, primary)
+            if len(graph.heads(primary)) != 1:
+                continue
+        except CausalHistoryError:
+            continue
+        by_hash = {item.file_hash: item for item in group}
+        for index, digest in zip(slots, graph.ordered_hashes()):
+            result[index] = by_hash[digest]
+    return result
 
 
 def decision_change(event: JournalEvent, decision_id: str) -> RecordChange | None:
@@ -98,7 +154,7 @@ DEFAULT_SKEW = timedelta(minutes=5)
 
 
 def check_chain(base_events: list[HashedEvent], new_events: list[HashedEvent],
-                skew: timedelta = DEFAULT_SKEW) -> list[Issue]:
+                skew: timedelta = DEFAULT_SKEW, *, enforce_clock: bool = False) -> list[Issue]:
     """The new events must hang off each decision's existing events: the chain is a DAG over ``prev_hash``.
 
     Each event's ``prev_hash`` is the file hash of an earlier event of its primary decision
@@ -124,9 +180,18 @@ def check_chain(base_events: list[HashedEvent], new_events: list[HashedEvent],
     seen: set[str] = set()
     by_primary: dict[str, list[HashedEvent]] = {}
     for item in ordered([*base_events, *new_events]):
-        if item.primary and item.event.event_id not in seen:
+        if item.event.event_id not in seen:
             seen.add(item.event.event_id)
-            by_primary.setdefault(item.primary, []).append(item)
+            for stream in item.event.stream_bindings():
+                by_primary.setdefault(stream, []).append(item)
+    if any(item.event.stream_parents is not None for item in [*base_events, *new_events]):
+        from decigraph.graph.causal_journal import CausalHistoryError
+        try:
+            causal_snapshot([*base_events, *new_events])
+        except CausalHistoryError as error:
+            identifier = next((item.primary for item in new_events if item.primary), "journal")
+            issues.append(Issue("chain_broken", "error", str(error), (identifier,)))
+            return issues
     new_ids = {item.event.event_id for item in new_events}
     forked_reported: set[str] = set()
     relinked = {}   # primary -> timestamp of the newest relink: a fork it joins is settled
@@ -136,6 +201,43 @@ def check_chain(base_events: list[HashedEvent], new_events: list[HashedEvent],
             relinked[primary] = max(stamps)
     for primary, group in by_primary.items():
         if not any(item.event.event_id in new_ids for item in group):
+            continue
+        # Even an unresolved fork must be inspected parent before child. The
+        # presentation order deliberately leaves forks unordered, and clocks
+        # can place a child before its parent there.
+        positions = {item.file_hash: index for index, item in enumerate(group)}
+        if any(positions.get(parent, -1) > index for index, item in enumerate(group)
+               for parent in item.event.parents_for(primary)):
+            from decigraph.graph.causal_journal import CausalHistoryError
+            try:
+                topology_graph = causal_group(group, primary)
+                by_hash = {item.file_hash: item for item in group}
+                group = [by_hash[digest] for digest in topology_graph.ordered_hashes()]
+            except CausalHistoryError:
+                pass  # Preserve the diagnostic path for malformed histories.
+        if any(item.event.join_parents is not None or item.event.stream_parents is not None for item in group):
+            # Explicit joins settle a fork by topology, not by a timestamp
+            # comparison. Keep the legacy diagnostic path for old histories.
+            from decigraph.graph.causal_journal import CausalHistoryError
+            try:
+                graph = causal_group(group, primary)
+            except CausalHistoryError as error:
+                issues.append(Issue("chain_broken", "error", str(error), (primary,)))
+                continue
+            by_hash = {item.file_hash: item for item in group}
+            for item in group:
+                if item.event.event_id not in new_ids:
+                    continue
+                for parent in item.event.parents_for(primary):
+                    difference = by_hash[parent].event.timestamp - item.event.timestamp
+                    if enforce_clock and difference > skew:
+                        issues.append(Issue("chain_broken", "error",
+                            f"Journal event {item.event.event_id} predates a causal parent beyond allowed clock skew.", (primary,)))
+                    elif difference > timedelta(0):
+                        issues.append(_skew_issue(item.event.event_id, item, primary))
+            if len(graph.heads(primary)) > 1:
+                issues.append(Issue("chain_forked", "info",
+                    "Journal has multiple causal heads; run decigraph repair to resolve the fork.", (primary,)))
             continue
         position = {item.file_hash: index for index, item in reversed(list(enumerate(group)))}
         topology = ChainTopology(group, position)
@@ -160,6 +262,11 @@ def check_chain(base_events: list[HashedEvent], new_events: list[HashedEvent],
                 detail = "its prev_hash does not name any event of this decision"
             elif index in topology.cyclic_nodes:
                 detail = "its prev_hash leads back to itself (a cyclic link)"
+            elif enforce_clock and not group[position[prev]].legacy and (
+                    group[position[prev]].event.timestamp - item.event.timestamp > skew):
+                # Preserve the review-time anti-backdating policy separately
+                # from structural ancestry. A local clock reset is not a cycle.
+                detail = "its timestamp predates its causal predecessor beyond the allowed clock skew"
             elif position[prev] > index and not group[position[prev]].legacy:
                 if group[position[prev]].event.timestamp - item.event.timestamp <= skew:
                     issues.append(_skew_issue(name, item, primary))
@@ -189,6 +296,8 @@ def check_chain(base_events: list[HashedEvent], new_events: list[HashedEvent],
                     (primary,)))
                 continue
             else:
+                if group[position[prev]].event.timestamp > item.event.timestamp:
+                    issues.append(_skew_issue(name, item, primary))
                 continue
             issues.append(Issue(
                 "chain_broken", "error",
@@ -200,8 +309,8 @@ def check_chain(base_events: list[HashedEvent], new_events: list[HashedEvent],
 def _skew_issue(name: str, item: HashedEvent, primary: str) -> Issue:
     return Issue(
         "event_clock_skew", "info",
-        f"Journal event {name} ({item.event.action}) is dated slightly before the event it follows, within the "
-        "clock-skew tolerance (policy clock_skew_tolerance_minutes). Colleagues' clocks differ; not an error.",
+        f"Journal event {name} ({item.event.action}) is dated before a causal predecessor. "
+        "Local ancestry is hash-based; PR review separately enforces the configured clock-skew policy.",
         (primary,))
 
 
@@ -227,7 +336,25 @@ def check_relinks(events: list[HashedEvent], only: set[str] | None = None) -> li
         for item in relinks:
             change = decision_change(item.event, primary)
             target = change.after_hash if change is not None else None
-            if len(leaf_hashes) < 2:
+            if item.event.join_parents is not None:
+                by_hash = {entry.file_hash: entry for entry in group}
+                lineage = HashLineage(by_hash, stream=primary)
+                versions = [_nearest_write(lineage, by_hash.get(parent), primary)
+                            for parent in item.event.join_parents]
+                selected = _nearest_write(lineage, by_hash.get(item.event.prev_hash), primary)
+                if (any(version is None for version in versions) or selected is None
+                        or target != selected.after_hash or change.after_status != selected.after_status
+                        or change.after_revision != selected.after_revision):
+                    why = "the selected parent does not prove the recorded version"
+                elif any(version.after_status != selected.after_status for version in versions) and item.event.actor.kind != "human":
+                    why = "only a human may resolve competing status outcomes"
+                elif ("rejected" in {version.after_status for version in versions}
+                      and selected.after_status in LIVE_STATUSES
+                      and not _KEPT_OVER_REJECTION.search(item.event.note or "")):
+                    why = "overruling a rejection requires an explicit recorded choice"
+                else:
+                    continue
+            elif len(leaf_hashes) < 2:
                 why = "the decision's journal chain never forked, so there was nothing to re-link"
             elif target not in leaf_hashes:
                 why = "the file it records is not the file any of the forked branches wrote"
@@ -263,17 +390,17 @@ def resolved_merge_parents(group: list[HashedEvent], decision_id: str, *, eviden
     by_id = {item.event.event_id: item for item in group}
     if len(by_hash) != len(group) or len(by_id) != len(group):
         return {}                      # ambiguous journal identities are never evidence
-    if any(item.event.prev_hash and item.event.prev_hash not in by_hash for item in group):
+    if any(item.event.content_parent(decision_id) and item.event.content_parent(decision_id) not in by_hash for item in group):
         return {}
     import networkx as nx
 
     graph = nx.DiGraph()
     graph.add_nodes_from(by_id)
-    graph.add_edges_from((item.event.event_id, by_hash[item.event.prev_hash].event.event_id)
-                         for item in group if item.event.prev_hash)
+    graph.add_edges_from((item.event.event_id, by_hash[item.event.content_parent(decision_id)].event.event_id)
+                         for item in group if item.event.content_parent(decision_id))
     if not nx.is_directed_acyclic_graph(graph):
         return {}
-    lineage = HashLineage(by_hash)
+    lineage = HashLineage(by_hash, stream=decision_id)
     writers: dict[str, list[str]] = {}
     for item in group:
         change = decision_change(item.event, decision_id)
@@ -292,7 +419,7 @@ def resolved_merge_parents(group: list[HashedEvent], decision_id: str, *, eviden
             # The named predecessor must itself descend only from established merges.
             if nx.descendants(graph, identifier) & pending.keys():
                 continue
-            predecessor = by_hash.get(item.event.prev_hash or "")
+            predecessor = by_hash.get(item.event.content_parent(decision_id) or "")
             parent = next((ancestor for ancestor in lineage.from_record(predecessor)
                            if (c := decision_change(ancestor.event, decision_id)) is not None and c.after_hash), None)
             if parent is None or parent.event.action == RELINK:
@@ -351,6 +478,25 @@ def resolved_merge_parents(group: list[HashedEvent], decision_id: str, *, eviden
                     if len(bases) != 1 or not evidence(decision_id, tuple(claimed), next(iter(bases)), change.after_hash,
                                                        item.event, change, current=identifier == local_event_id):
                         continue
+                if item.event.join_parents is not None:
+                    # Notes cannot silently supply or discard ancestry. Each
+                    # explicitly named tip must resolve to a proved input writer.
+                    actual = set()
+                    for tip in item.event.join_parents:
+                        writer = next((ancestor for ancestor in lineage.from_record(by_hash.get(tip))
+                                       if (c := decision_change(ancestor.event, decision_id)) is not None
+                                       and c.after_hash), None)
+                        if writer is None:
+                            break
+                        actual.add(writer.event.event_id)
+                    else:
+                        if actual == set(inputs) and len(actual) == len(item.event.join_parents):
+                            parents = tuple(sorted(inputs))
+                            graph.add_edges_from((identifier, writer) for writer in parents)
+                            resolved[identifier] = parents
+                            del pending[identifier]
+                            grew = True
+                    continue
                 parents = tuple(sorted(inputs))
                 graph.add_edges_from((identifier, writer) for writer in parents)
                 resolved[identifier] = parents
@@ -427,9 +573,13 @@ def fork_tips(group: list[HashedEvent], decision_id: str) -> dict[str, Tip]:
     branch does not hide that branch's file version from a merge.
     """
     ordinary = [item for item in group if item.event.action != RELINK]
-    followed = {item.event.prev_hash for item in ordinary if item.event.prev_hash}
+    # For new resolution histories the actual open ends include settled
+    # relinks; retain the old projection only for old proof records.
+    if any(item.event.join_parents is not None for item in group):
+        ordinary = group
+    followed = {parent for item in ordinary for parent in item.event.parents_for(decision_id)}
     by_hash = {item.file_hash: item for item in ordinary}
-    lineage = HashLineage(by_hash)
+    lineage = HashLineage(by_hash, stream=decision_id)
     tips: dict[str, Tip] = {}
     # Malformed duplicate hashes retain the original start-record semantics.
     nearest = None
@@ -449,13 +599,18 @@ def fork_tips(group: list[HashedEvent], decision_id: str) -> dict[str, Tip]:
 def group_by_primary(events: list[HashedEvent]) -> dict[str, list[HashedEvent]]:
     groups: dict[str, list[HashedEvent]] = {}
     for item in ordered(events):
-        if item.primary:
-            groups.setdefault(item.primary, []).append(item)
+        for stream in item.event.stream_bindings():
+            groups.setdefault(stream, []).append(item)
     return groups
 
 
-def has_fork(group: list[HashedEvent]) -> bool:
-    prevs = [item.event.prev_hash for item in group if item.event.prev_hash]
+def has_fork(group: list[HashedEvent], stream: str | None = None) -> bool:
+    if stream is None:
+        common = set.intersection(*(set(item.event.stream_bindings()) for item in group)) if group else set()
+        if not common:
+            return False
+        return any(has_fork(group, identifier) for identifier in common)
+    prevs = [parent for item in group for parent in item.event.parents_for(stream)]
     return len(set(prevs)) < len(prevs)
 
 
@@ -469,7 +624,7 @@ def stray_message(path: str) -> str:
 def leaf_hashes(events: list[HashedEvent], decision_id: str) -> dict[str, str | None]:
     """after_hash -> status of the fork tips of a decision (see ``fork_tips``)."""
     return {hash_: tip.status for hash_, tip in fork_tips(
-        [item for item in ordered(events) if item.primary == decision_id], decision_id).items()}
+        [item for item in ordered(events) if decision_id in item.event.stream_bindings()], decision_id).items()}
 
 
 def is_forked(events: list[HashedEvent], decision_id: str) -> bool:
@@ -552,12 +707,48 @@ def dropped_changes(group: list[HashedEvent], decision_id: str, current_hash: st
         return []
     # An unproved union cannot establish retention. Report unresolved branch
     # contributions rather than hiding them behind the claimed output hash.
-    keep = kept_event_ids(group, kept, by_hash, resolved) if kept else set()
+    keep = kept_event_ids(group, kept, by_hash, resolved, stream=decision_id) if kept else set()
     settled = [item.event.timestamp for item in group
                if item.event.action == RELINK or item.event.event_id in resolved]
     relinked = max((item.event.timestamp for item in group if item.event.action == RELINK), default=None)
     found = [item for item in group if item.event.event_id not in keep and item.event.action in CONTENT_ACTIONS
              and (c := decision_change(item.event, decision_id)) is not None and c.after_hash]
+    if any(item.event.join_parents is not None for item in group):
+        from decigraph.graph.causal_journal import CausalHistoryError
+        try:
+            graph = causal_group(group, decision_id)
+        except CausalHistoryError:
+            return [] if recorded else found
+        explicit_relinks = [item for item in group if item.event.action == RELINK
+                            and item.event.join_parents is not None
+                            and not check_relinks(group, only={item.event.event_id})]
+        settled_ancestors = set().union(*(graph.ancestors(decision_id, item.file_hash)
+                                          for item in explicit_relinks))
+        kept_changes = [item for item in group if item.event.event_id in keep
+                        and decision_change(item.event, decision_id) is not None]
+        # Only causal descendants can supersede or re-apply a lost branch
+        # contribution; timestamps and unrelated siblings cannot do so.
+        filtered = []
+        for item in found:
+            cleared = False
+            for later in kept_changes:
+                if item.file_hash not in graph.ancestors(decision_id, later.file_hash):
+                    continue
+                change = decision_change(later.event, decision_id)
+                if (item.event.action in STATUS_ACTIONS and item.event.action != "reject"
+                        and change.after_status != change.before_status and change.after_status is not None):
+                    cleared = True
+                    break
+                if (later.event.action == item.event.action
+                        and (item.event.action != "approve" or later.event.actor.label() == item.event.actor.label())
+                        and any(join.file_hash in graph.ancestors(decision_id, later.file_hash)
+                                and item.file_hash in graph.ancestors(decision_id, join.file_hash)
+                                for join in explicit_relinks)):
+                    cleared = True
+                    break
+            if not cleared and ((item.file_hash in settled_ancestors) == recorded):
+                filtered.append(item)
+        return filtered
     # A dropped status decision is overruled (not lost) when the kept side holds a NEWER status change.
     newest_kept_status = max((item.event.timestamp for item in group if item.event.event_id in keep
                               and (c := decision_change(item.event, decision_id)) is not None
@@ -781,15 +972,22 @@ def terminal_event(events: list[HashedEvent], decision_id: str, index: dict[str,
     decision for good, whichever branch it was on.
     """
     writers = index.get(decision_id, []) if index is not None else events_changing(events, decision_id)
-    lineage = HashLineage({item.file_hash: item for item in writers})
+    # A live record with no terminal writer cannot have regressed. Avoid
+    # allocating a repository-wide hash map per ordinary decision.
+    retired = [(item, change) for item in writers
+               if (change := decision_change(item.event, decision_id)) is not None
+               and change.after_status in TERMINAL_STATUSES]
+    if not retired:
+        return None
+    lineage = None
     tips = [item for item in writers
             if current_hash and (decision_change(item.event, decision_id) or RecordChange(
                 record_id="", kind="decision", change="updated")).after_hash == current_hash]
-    for item in writers:
-        change = decision_change(item.event, decision_id)
-        if change is None or change.after_status not in TERMINAL_STATUSES:
-            continue
+    for item, change in retired:
         if change.after_status == "rejected" and change.before_status in (None, "proposed") and current_hash is not None:
+            if tips and lineage is None:
+                lineage = HashLineage({entry.file_hash: entry for entry in events
+                                       if decision_id in entry.event.stream_bindings()}, stream=decision_id)
             if tips and (any(tip.event.action in (RELINK, MERGE) for tip in tips)
                          or not any(lineage.reaches(tip, item.file_hash) for tip in tips)):
                 continue                      # a sibling branch (or a person's relink): the accept-versus-reject contest
@@ -815,20 +1013,41 @@ def dropped_rejection(events: list[HashedEvent], decision_id: str, index: dict[s
     if current_hash is None:
         return None
     writers = index.get(decision_id, [])
+    rejected = [item for item in writers
+                if (change := decision_change(item.event, decision_id)) is not None
+                and change.after_status == "rejected" and change.before_status in (None, "proposed")
+                and item.event.actor.kind == "human"]
+    if not rejected:
+        return None
     tips = [item for item in writers if (decision_change(item.event, decision_id) or RecordChange(
         record_id="", kind="decision", change="updated")).after_hash == current_hash]
     if not tips:
         return None                         # the file matches no event: hash_mismatch already reports it
-    lineage = HashLineage({item.file_hash: item for item in writers})
-    for item in writers:
-        change = decision_change(item.event, decision_id)
-        if (change is None or change.after_status != "rejected" or change.before_status not in (None, "proposed")
-                or item.event.actor.kind != "human"):
-            continue
+    # Keep comments and other hashless events in the ancestry graph.
+    group = [item for item in events if decision_id in item.event.stream_bindings()]
+    lineage = HashLineage({item.file_hash: item for item in group}, stream=decision_id)
+    explicit = any(item.event.join_parents is not None for item in group)
+    graph = None
+    if explicit:
+        from decigraph.graph.causal_journal import CausalHistoryError
+        try:
+            graph = causal_group(group, decision_id)
+        except CausalHistoryError:
+            pass
+    for item in rejected:
         if any(lineage.reaches(tip, item.file_hash) for tip in tips):
             continue                        # the file's own history leads through the rejection
         for later in writers:
-            if later.event.timestamp <= item.event.timestamp or later.event.actor.kind != "human":
+            if later.event.actor.kind != "human":
+                continue
+            if explicit:
+                if (graph is None or later.event.join_parents is None or later.primary != decision_id
+                        or decision_id not in item.event.stream_bindings()
+                        or item.file_hash not in graph.ancestors(decision_id, later.file_hash)
+                        or not any(lineage.reaches(tip, later.file_hash) for tip in tips)
+                        or check_relinks(group, only={later.event.event_id})):
+                    continue
+            elif later.event.timestamp <= item.event.timestamp:
                 continue
             after = decision_change(later.event, decision_id)
             if after is None:

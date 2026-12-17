@@ -1,0 +1,158 @@
+name: Phase 02.1 causal journal reproduction
+on:
+  push:
+    branches: ["fix/journal-causal-ordering"]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: causal-journal-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  focused:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      HYPOTHESIS_PROFILE: ci
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12.16"
+      - name: Install locked dependencies
+        run: |
+          python -m pip install uv==0.10.0
+          uv lock --check
+          uv sync --locked --extra dev
+      - name: Independent causal topology properties
+        run: uv run --locked --extra dev pytest tests/property/test_causal_journal.py -q --hypothesis-show-statistics
+      - name: Causal journal regressions
+        if: always() && !cancelled()
+        run: uv run --locked --extra dev pytest tests/test_journal_causal_ordering.py -vv --tb=short --junitxml=causal-journal.xml
+      - name: Repair and journal integration regressions
+        if: always() && !cancelled()
+        run: uv run --locked --extra dev pytest tests/test_repair.py tests/test_service_journal.py -q --tb=short --junitxml=repair-journal.xml
+      - name: Prior regression failures and multi-stream compatibility
+        if: always() && !cancelled()
+        run: >-
+          uv run --locked --extra dev pytest
+          tests/test_aa1_merge_repair.py tests/test_approval_provenance.py
+          tests/test_authorship_events.py tests/test_journal_hash_chain.py
+          tests/test_journal_schema_11.py tests/test_review_chain.py
+          tests/test_review_journal.py tests/test_z7_clock_skew.py
+          tests/test_z8_merge_driver.py tests/test_z9_messages.py tests/test_verify_command.py
+          tests/test_y5_write_path.py
+          tests/property/test_batch_atomicity.py
+          tests/test_cli.py::test_read_only_cli_does_not_eagerly_import_review_engine
+          -q --tb=short --junitxml=remediation.xml
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: causal-journal-evidence
+          path: |
+            causal-journal.xml
+            repair-journal.xml
+            remediation.xml
+          if-no-files-found: warn
+
+  deep:
+    if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[deep]')
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    env:
+      HYPOTHESIS_PROFILE: deep
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12.16"
+      - name: Install locked dependencies
+        run: |
+          python -m pip install uv==0.10.0
+          uv lock --check
+          uv sync --locked --extra dev
+      - name: All deep property tests
+        run: |
+          set -o pipefail
+          uv run --locked --extra dev pytest tests/property -q --hypothesis-show-statistics --junitxml=deep.xml | tee deep.log
+      - name: Reproduction control
+        if: always() && !cancelled()
+        run: uv run --locked --extra dev python scripts/check_hypothesis_reproduction.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: causal-deep-evidence
+          path: |
+            deep.xml
+            deep.log
+            .hypothesis/examples
+          include-hidden-files: true
+          if-no-files-found: warn
+
+  scale:
+    if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[deep]')
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      BASELINE: bc2caaa43b37ec275e79e972f12aa4f89bdb0dbb
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12.16"
+      - name: Prepare pinned environments
+        run: |
+          python -m pip install uv==0.10.0
+          uv lock --check
+          uv sync --locked --extra dev
+          git worktree add --detach "$RUNNER_TEMP/causal-baseline" "$BASELINE"
+          cd "$RUNNER_TEMP/causal-baseline"
+          uv lock --check
+          uv sync --locked --extra dev
+      - name: Original baseline scale budgets
+        run: |
+          set -o pipefail
+          cd "$RUNNER_TEMP/causal-baseline"
+          uv run --locked --extra dev pytest -m scale tests/test_scale.py -q -s --durations=0 --junitxml="$GITHUB_WORKSPACE/scale-baseline.xml" | tee "$GITHUB_WORKSPACE/scale-baseline.log"
+      - name: Candidate scale budgets
+        if: always() && !cancelled()
+        run: |
+          set -o pipefail
+          uv run --locked --extra dev pytest -m scale tests/test_scale.py -q -s --durations=0 --junitxml=scale-candidate.xml | tee scale-candidate.log
+      - name: Profile remaining budget misses on the candidate
+        if: failure() && !cancelled()
+        run: |
+          export PYTHONPATH="$GITHUB_WORKSPACE/tests:$GITHUB_WORKSPACE/src"
+          export DECIGRAPH_CACHE_DIR="$RUNNER_TEMP/causal-profile-cache"
+          export DECIGRAPH_ACTOR=human:boss@example.com
+          export PROFILE_REPO="$RUNNER_TEMP/causal-profile-repo"
+          uv run --locked --extra dev python -c 'import os; from pathlib import Path; from scale_repo import generate; root=Path(os.environ["PROFILE_REPO"]); root.mkdir(); generate(root, 5000)'
+          uv run --locked --extra dev python -m decigraph status --root "$PROFILE_REPO" >/dev/null
+          for command in status why; do
+            args=()
+            if [ "$command" = why ]; then args+=(src/app.py); fi
+            uv run --locked --extra dev python -m cProfile -o "$command.prof" -m decigraph "$command" "${args[@]}" --root "$PROFILE_REPO" >/dev/null
+          done
+          uv run --locked --extra dev python -m decigraph propose --title "Profile write" --summary "s" --root "$PROFILE_REPO" --json > profile-proposal.json
+          decision_id="$(uv run --locked --extra dev python -c 'import json; print(json.load(open("profile-proposal.json"))["decisions"][0]["id"])')"
+          DECIGRAPH_ACTOR=human:other@example.com uv run --locked --extra dev python -m cProfile -o accept.prof -m decigraph accept "$decision_id" --root "$PROFILE_REPO" >/dev/null
+          uv run --locked --extra dev python -c 'import pstats; [pstats.Stats(name+".prof").sort_stats("cumulative").print_stats(35) for name in ("status","why","accept")]' | tee scale-profile.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: causal-scale-evidence
+          path: |
+            scale-baseline.xml
+            scale-baseline.log
+            scale-candidate.xml
+            scale-candidate.log
+            scale-profile.log
+            *.prof
+          if-no-files-found: warn

@@ -195,14 +195,22 @@ def check_accepted(decisions: dict[str, Decision], events: list[JournalEvent],
                    strict: frozenset[str] | set[str] = frozenset(),
                    only: set[str] | None = None,
                    policy_at: Callable[[datetime], DecisionPolicy | None] | None = None,
-                   approval_lookup: SnapshotLookup | None = None) -> QuorumResult:
+                   approval_lookup: SnapshotLookup | None = None,
+                   event_hashes: dict[str, str] | None = None) -> QuorumResult:
     """``only`` limits the check to those decision ids (review: the decisions this change touches).
     ``strict`` ids are never grandfathered (decisions this change accepts).
     ``policy_at`` (H60) gives the committed policy in force at a moment: an approval that counted under the rules in
     force when the decision was accepted keeps counting after allow_self_approval / approvers are tightened."""
     result = QuorumResult()
     by_decision: dict[str, list[JournalEvent]] = {}
-    for event in sorted(events, key=lambda e: (e.timestamp, e.event_id)):
+    if event_hashes is not None:
+        from decigraph.verify import HashedEvent, ordered
+        history_order = [item.event for item in ordered(
+            [HashedEvent(event, event_hashes[event.event_id]) for event in events])]
+    else:
+        # Callers without exact journal bytes cannot reconstruct hash ancestry.
+        history_order = sorted(events, key=lambda e: (e.timestamp, e.event_id))
+    for event in history_order:
         for decision_id in {c.record_id for c in event.changes if c.kind == "decision"} | set(event.decision_ids):
             by_decision.setdefault(decision_id, []).append(event)
 
@@ -210,6 +218,43 @@ def check_accepted(decisions: dict[str, Decision], events: list[JournalEvent],
         if decision.status != "accepted" or (only is not None and decision_id not in only):
             continue
         history = by_decision.get(decision_id, [])
+        if event_hashes is not None and any(event.join_parents is not None for event in history):
+            from decigraph import verify
+            from decigraph.graph.causal_journal import CausalHistoryError
+            from decigraph.graph.journal import kept_event_ids
+            from decigraph.merge_evidence import MergeEvidence
+
+            group = [verify.HashedEvent(event, event_hashes[event.event_id]) for event in history
+                     if decision_id in event.stream_bindings()]
+            by_hash = {item.file_hash: item for item in group}
+            try:
+                graph = verify.causal_group(group, decision_id)
+                head = graph.unique_head(decision_id)
+                if head is None or verify.check_relinks(group):
+                    raise CausalHistoryError("unverified resolution")
+                evidence = (MergeEvidence(approval_lookup, policy.required_approvals,
+                            historical_policy=(lambda: policy_at) if policy_at is not None else None)
+                            if approval_lookup is not None else None)
+                merges = [item for item in group if item.event.action == verify.MERGE]
+                if merges and evidence is None:
+                    raise CausalHistoryError("merge approval evidence unavailable")
+                resolved = verify.resolved_merge_parents(group, decision_id, evidence=evidence)
+                if any(item.event.event_id not in resolved for item in merges):
+                    raise CausalHistoryError("unverified merge approval provenance")
+                retained = kept_event_ids(group, [by_hash[head]], by_hash, resolved, stream=decision_id)
+                primary_ids = {item.event.event_id for item in group}
+                # A relink joins causality but deliberately discards the other
+                # content branch. Its votes cannot become the selected branch's
+                # votes merely because their timestamps sort before the relink.
+                history = [event for event in history
+                           if event.event_id not in primary_ids or event.event_id in retained]
+            except CausalHistoryError as error:
+                result.checked += 1
+                result.issues.append(Issue("approval_provenance_missing", "error",
+                    f"'{decision.title}': cannot determine retained approval history: {error}", (decision_id,)))
+                result.issues.append(Issue("accepted_without_quorum", "error",
+                    f"'{decision.title}': the accepted record has no provable retained quorum", (decision_id,)))
+                continue
         if all(event.schema_version == "1.0" for event in history):
             result.unverified += 1
             continue

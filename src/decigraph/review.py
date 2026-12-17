@@ -192,7 +192,7 @@ def worktree_state(root: str | Path, directory: str = ".decisions") -> State:
             continue
         _absorb(state, kind, f"{directory}/{relative}", text)
     index_cache.flush(root, prune=True)
-    state.events.sort(key=lambda event: (event.timestamp, event.event_id))
+    state.events = [item.event for item in verify.ordered(state.hashed_events())]
     return state
 
 
@@ -230,7 +230,7 @@ def verify_worktree(root: str | Path, directory: str = ".decisions") -> verify.V
     result.issues.extend(quorum.check_accepted(
         state.decisions, state.events, policy, required_at=quorum.required_history(root, directory),
         policy_at=quorum.policy_history(root, directory, defaults_before_first=True),
-        approval_lookup=lookup).issues)
+        approval_lookup=lookup, event_hashes=state.event_hashes).issues)
     result.issues.extend(verify.edge_issues(state.edges, state.edge_hashes, state.hashed_events(), titles))
     result.issues.extend(replay_issues(root, directory, state, policy))
     if config_problem:
@@ -304,7 +304,7 @@ def state_at(root: str | Path, ref: str, directory: str = ".decisions") -> State
             continue
         _absorb(state, kind, shown, text)
     index_cache.flush(root)
-    state.events.sort(key=lambda event: (event.timestamp, event.event_id))
+    state.events = [item.event for item in verify.ordered(state.hashed_events())]
     return state
 
 
@@ -699,7 +699,7 @@ def _quorum_findings(root: Path, base_commit: str, directory: str, policy: Decis
                                    required_at=quorum.required_history(root, directory, base_commit),
                                    policy_at=quorum.policy_history(root, directory, base_commit,
                                                                    defaults_before_first=True),
-                                   strict=newly, only=touched, approval_lookup=approval_evidence.snapshot_lookup(
+                                   strict=newly, only=touched, event_hashes=after.event_hashes, approval_lookup=approval_evidence.snapshot_lookup(
                                        root, directory, head or "HEAD", states=(before, after)))
     return [Finding(issue.code, issue.level, issue.message, issue.decision_ids) for issue in result.issues]
 
@@ -2007,7 +2007,7 @@ def review(root: str | Path, base: str, head: str | None = None, *, directory: s
     report.findings.extend(_meta_file_findings(root, base_commit, head, directory))
     report.findings.extend(_quorum_reach_findings(root, base_commit, head, directory, policy, after,
                                                   added=set(after.decisions) - set(before.decisions)))
-    for issue in verify.check_chain(before.hashed_events(), new_hashed, policy.clock_skew):
+    for issue in verify.check_chain(before.hashed_events(), new_hashed, policy.clock_skew, enforce_clock=True):
         title = report.titles.get(issue.decision_ids[0], issue.decision_ids[0])
         report.findings.append(Finding(issue.code, issue.level, f"'{title}': {issue.message}", issue.decision_ids))
     report.findings.extend(Finding(issue.code, issue.level,

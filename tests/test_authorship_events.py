@@ -180,7 +180,17 @@ def test_new_legacy_event_followed_by_a_newer_event_stays_a_warning(git_repo):
     service, pg = make_project(git_repo)
     write_event(git_repo, pg.id, after_hash=None, actor=ASHA, action="comment", schema="1.0", chain=False,
                 when=datetime.now(timezone.utc) - timedelta(hours=1))
-    service.comment(pg.id, actor=ASHA, text="newer")
+    # Exercise the review detector with a deliberately hand-written successor;
+    # the real service must refuse unbound legacy history.
+    import pytest
+    from decigraph.service.errors import InvalidAction
+    with pytest.raises(InvalidAction, match="root"):
+        service.comment(pg.id, actor=ASHA, text="newer")
+    legacy = next(e for e in service.journal.list_all() if e.schema_version == "1.0")
+    from decigraph.integrity import file_hash
+    write_event(git_repo, pg.id, after_hash=None, actor=ASHA, action="comment",
+                prev_hash=file_hash(service.journal.path_for(legacy)),
+                when=datetime.now(timezone.utc))
     commit(git_repo, "legacy then current")
     assert ("legacy_event_added", "warning") in found(review.review(git_repo, "main", "HEAD"))
 

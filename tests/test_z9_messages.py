@@ -34,8 +34,13 @@ def test_repair_acknowledge_says_what_happens_to_chain_forked(git_repo, monkeypa
     assert [c for c in verify_codes(git_repo) if c[0] == "chain_forked"] == [("chain_forked", "info")]
     assert main(["repair", "--acknowledge"]) == 0
     out = capsys.readouterr().out
-    assert [c for c in verify_codes(git_repo) if c[0] == "chain_forked"] == [("chain_forked", "info")]   # it does stay
-    assert "chain_forked" in out and "stay (info)" in out and "same file" in out and "does not fail" in out
+    assert [c for c in verify_codes(git_repo) if c[0] == "chain_forked"] == []
+    assert "chain_forked" in out and "settle" in out and "same file" in out
+    from decigraph.integrity import file_hash
+    svc = DecisionService(git_repo)
+    joins = [event for event in svc.journal.list_all() if event.action == "relink"]
+    assert len(joins) == 1 and len(joins[0].join_parents) == 2
+    assert svc.journal.previous_hash(joins[0].decision_ids[0]) == file_hash(svc.journal.path_for(joins[0]))
 
 
 def test_repair_without_acknowledge_points_at_the_open_fork(git_repo, monkeypatch, capsys):

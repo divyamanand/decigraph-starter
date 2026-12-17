@@ -13,15 +13,18 @@ a person the policy allows to approve. ``review`` and ``verify`` re-check every 
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
+from dataclasses import dataclass, replace
+from datetime import datetime, timezone
 from pathlib import Path
 
+from decigraph.integrity import content_hash
+from decigraph.graph.journal import HashLineage
 from decigraph import merge_driver
 from decigraph import review as review_module
 from decigraph import verify
 from decigraph.service.actors import Actor
-from decigraph.service.journal import JournalEvent, JournalRepository, RecordChange, serialize_event
+from decigraph.service.errors import InvalidAction
+from decigraph.service.journal import JournalEvent, JournalRepository, RecordChange, read_causal_snapshot, serialize_event
 from decigraph.service.lock import ActionLock
 from decigraph.service.policy import DecisionPolicy
 from decigraph.service.unit_of_work import UnitOfWork
@@ -57,6 +60,8 @@ class RepairItem:
     dropped: tuple[str, ...] = ()      # journal changes of the branch(es) the kept file does not contain
     dropped_refs: tuple[str, ...] = ()   # the same, short ("amend <event id> by <actor>"), recorded in the relink note
     parents: tuple[tuple[str, str], ...] = ()    # merge only: (file hash, journal event file hash) of each merged branch
+
+    frontier: tuple[str, ...] = ()   # exact journal heads observed by the planner
 
     @property
     def decides(self) -> bool:
@@ -96,10 +101,7 @@ def plan(root: str | Path, directory: str = ".decisions", *, acknowledge: bool =
     events = state.hashed_events()
     items: list[RepairItem] = []
     index = verify.changes_index(events)
-    by_primary: dict[str, list[verify.HashedEvent]] = {}
-    for item in verify.ordered(events):
-        if item.primary:
-            by_primary.setdefault(item.primary, []).append(item)
+    by_primary = verify.group_by_primary(events)
     for decision_id in sorted(state.decisions):
         current = state.decision_hashes.get(decision_id)
         if verify.check_merges(by_primary.get(decision_id, []), evidence=evidence):
@@ -126,7 +128,7 @@ def plan(root: str | Path, directory: str = ".decisions", *, acknowledge: bool =
         title = decision.title
         group = by_primary.get(decision_id, [])
         ordinary = [item for item in group if item.event.action != verify.RELINK]
-        followed = {item.event.prev_hash for item in ordinary if item.event.prev_hash}
+        followed = {parent for item in ordinary for parent in item.event.parents_for(decision_id)}
         tips = verify.fork_tips(group, decision_id)
         leaves: dict[str, str | None] = {hash_: tip.status for hash_, tip in tips.items()}
         leaf_events: dict[str, str] = {hash_: tip.event_hash for hash_, tip in tips.items()}
@@ -141,10 +143,19 @@ def plan(root: str | Path, directory: str = ".decisions", *, acknowledge: bool =
                 dropped=tuple(verify.dropped_message(title, item) for item in found),
                 dropped_refs=tuple(verify.dropped_ref(item) for item in found)), group, keep_over_rejection))
         elif status == "ok":
-            newest_leaf = max((item.event.timestamp for item in ordinary if item.file_hash not in followed),
-                              default=None)
-            settled = any(item.event.action == verify.RELINK and item.event.timestamp > newest_leaf for item in group)
-            if len(leaves) >= 2 and not settled:
+            # A completed explicit join leaves one causal head, irrespective
+            # of timestamps. Legacy proofs are retained for old histories.
+            if any(item.event.join_parents is not None for item in group):
+                settled = len(verify.causal_group(group, decision_id).heads(decision_id)) == 1
+            else:
+                newest_leaf = max((item.event.timestamp for item in ordinary if item.file_hash not in followed),
+                                  default=None)
+                settled = newest_leaf is not None and any(
+                    item.event.action == verify.RELINK and item.event.timestamp > newest_leaf for item in group)
+            # Two comment-only branches can share identical record bytes.
+            # The distinct event heads still require explicit acknowledgement.
+            open_heads = verify.causal_group(group, decision_id).heads(decision_id) if group else set()
+            if len(open_heads) >= 2 and current in leaves and not settled:
                 items.append(_guard_rejection(RepairItem(
                     decision_id, title, "relink",
                     "the merged branches both changed it and the file already matches the newest "
@@ -184,6 +195,13 @@ def plan(root: str | Path, directory: str = ".decisions", *, acknowledge: bool =
                 revision=decision.revision, dropped=dropped,
                 dropped_refs=tuple(verify.dropped_ref(item) for item in
                                    verify.dropped_changes(group, decision_id, current, evidence=evidence))), group, keep_over_rejection))
+    # Bind the plan to the actual branch frontier, including comment-only
+    # events that leave the decision file unchanged.
+    journal_dir = Path(root) / directory / "journal"
+    if any(item.action in ("relink", "merge") for item in items):
+        topology, _ = read_causal_snapshot(journal_dir)
+        items = [replace(item, frontier=tuple(sorted(topology.heads(item.decision_id))))
+                 if item.action in ("relink", "merge") else item for item in items]
     return items
 
 
@@ -233,61 +251,85 @@ def apply(root: str | Path, items: list[RepairItem], actor: Actor, policy: Decis
           directory: str = ".decisions", *, now: datetime | None = None) -> list[JournalEvent]:
     """Append one ``relink`` event per relink item. Raises PolicyViolation when the actor may not decide."""
     todo = [item for item in items if item.action in ("relink", "merge")]
-    for item in todo:
-        if item.decides:
-            policy.check("approve", actor)          # humans on the approvers list only
+    if not todo:
+        return []
+    if len({item.decision_id for item in todo}) != len(todo):
+        raise InvalidAction("duplicate decision in repair plan")
     base = Path(root) / directory
     journal = JournalRepository(base)
     written: list[JournalEvent] = []
     with ActionLock(base):
+        # Re-run the proof against the locked tree. A caller cannot turn a
+        # previously authorized repair into permission to bless edited bytes.
+        fresh = {item.decision_id: item for item in plan(
+            root, directory, acknowledge=True,
+            keep_over_rejection=tuple(item.decision_id for item in todo if item.decides))}
         for item in todo:
-            if item.action == "merge":
-                written += _record_merge(journal, item, actor, now)
-                if not item.dropped:
-                    continue
+            if fresh.get(item.decision_id) != item:
+                raise InvalidAction(f"stale repair plan for {item.decision_id}; plan again")
+            if item.decides:
+                # Reload current policy as well as checking the caller's policy.
+                DecisionPolicy.load(base).check("approve", actor)
+                policy.check("approve", actor)
+        state = review_module.worktree_state(root, directory)
+        groups = verify.group_by_primary(state.hashed_events())
+        unit = UnitOfWork()
+        for item in todo:
+            if len(item.frontier) < 2:
+                raise InvalidAction(f"repair requires multiple causal heads for {item.decision_id}")
+            group = groups.get(item.decision_id, [])
+            by_hash = {entry.file_hash: entry for entry in group}
+            lineage = HashLineage(by_hash, stream=item.decision_id)
+            # Use the exact event head, not the newest filename or the newest
+            # record writer. A comment can be the true tip of a branch.
+            candidates = {head: verify._nearest_write(lineage, by_hash.get(head), item.decision_id)
+                          for head in item.frontier}
+            if any(change is None for change in candidates.values()):
+                raise InvalidAction(f"repair cannot resolve all parent versions for {item.decision_id}")
             stamp = now or datetime.now(timezone.utc)
-            # The relink must sort after every event it joins, or the chain would point at a later event.
-            newest = max((e.timestamp for e in journal.list_all() if e.decision_ids[:1] == [item.decision_id]), default=None)
-            if newest is not None and stamp <= newest:
-                stamp = newest + timedelta(microseconds=1)
+            if item.action == "merge":
+                selected = tuple(sorted(event_hash for _, event_hash in item.parents))
+                if len(selected) < 2 or not set(selected) <= set(item.frontier):
+                    raise InvalidAction("merge parents no longer match the causal frontier")
+                event = JournalEvent(
+                    schema_version="1.2", timestamp=stamp, actor=actor, action=verify.MERGE,
+                    decision_ids=[item.decision_id], note=verify.merge_note([digest for digest, _ in item.parents]),
+                    prev_hash=selected[0], join_parents=selected,
+                    changes=[RecordChange(record_id=item.decision_id, kind="decision", change="updated",
+                                          after_revision=item.revision, after_status=item.kept_status,
+                                          after_hash=item.current_hash)])
+                unit.write(journal.path_for(event), serialize_event(event))
+                written.append(event)
+                remaining = set(item.frontier) - set(selected)
+                if not remaining:
+                    continue
+                # A merge can retain a subset of branches. Record the explicit
+                # choice of the merged version over the remaining branches.
+                selected_head = content_hash(serialize_event(event))
+                parents = tuple(sorted({selected_head, *remaining}))
+                other_statuses = {candidates[head].after_status for head in remaining}
+                if any(status != item.kept_status for status in other_statuses):
+                    raise InvalidAction("partial merge with competing status outcomes requires explicit repair")
+            else:
+                eligible = sorted(head for head, change in candidates.items()
+                                  if change.after_hash == item.current_hash
+                                  and change.after_status == item.kept_status
+                                  and change.after_revision == item.revision)
+                if not eligible:
+                    raise InvalidAction("no causal parent proves the selected repair version")
+                selected_head = eligible[0]
+                parents = item.frontier
             event = JournalEvent(
-                timestamp=stamp, actor=actor, action=verify.RELINK, decision_ids=[item.decision_id],
+                schema_version="1.2", timestamp=stamp, actor=actor, action=verify.RELINK,
+                decision_ids=[item.decision_id], join_parents=parents, prev_hash=selected_head,
                 changes=[RecordChange(record_id=item.decision_id, kind="decision", change="updated",
                                       after_revision=item.revision, after_status=item.kept_status,
                                       after_hash=item.current_hash)],
                 note=("relinked after a merge" + (f"; kept {item.kept_status} over {', '.join(item.other_statuses)}"
                                                   if item.decides else "")
                       + (f"; dropped {len(item.dropped)} change(s) of the other branch: " + "; ".join(item.dropped_refs)
-                         if item.dropped else "")),
-                prev_hash=journal.previous_hash(item.decision_id))
-            unit = UnitOfWork()
+                         if item.dropped else "")))
             unit.write(journal.path_for(event), serialize_event(event))
-            unit.commit()
             written.append(event)
-    return written
-
-
-def _record_merge(journal: JournalRepository, item: RepairItem, actor: Actor, now: datetime | None) -> list[JournalEvent]:
-    """Two ``merge`` events with the same file hash, one chained to each branch's newest event.
-
-    Both branch tips are then followed, so the chain has no open fork, and the newest event vouches for the
-    driver's merged file. The note binds the two file versions that were merged (``verify.check_merges``).
-    """
-    stamp = now or datetime.now(timezone.utc)
-    newest = max((e.timestamp for e in journal.list_all() if e.decision_ids[:1] == [item.decision_id]), default=None)
-    if newest is not None and stamp <= newest:
-        stamp = newest + timedelta(microseconds=1)
-    note = verify.merge_note([hash_ for hash_, _ in item.parents])
-    events = []
-    for position, (_, event_hash) in enumerate(item.parents):
-        event = JournalEvent(
-            timestamp=stamp + timedelta(microseconds=position), actor=actor, action=verify.MERGE,
-            decision_ids=[item.decision_id], note=note, prev_hash=event_hash,
-            changes=[RecordChange(record_id=item.decision_id, kind="decision", change="updated",
-                                  after_revision=item.revision, after_status=item.kept_status,
-                                  after_hash=item.current_hash)])
-        unit = UnitOfWork()
-        unit.write(journal.path_for(event), serialize_event(event))
         unit.commit()
-        events.append(event)
-    return events
+    return written
