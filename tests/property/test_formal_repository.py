@@ -318,3 +318,89 @@ def test_formal_review_reports_unknown_in_shallow_clone_with_merge_base(git_repo
     assert not report.shallow  # A merge base exists despite truncated ancestry.
     assert report.formal["status"] == "UNKNOWN"
     assert report.formal["coverage"] == "incomplete"
+
+
+def test_formal_bulk_import_and_agent_paths_preserve_approval_binding(git_repo):
+    from decigraph.service.errors import PolicyViolation
+
+    service = DecisionService(git_repo)
+    author = Actor.human("author@example.com")
+    reviewer = Actor.human("reviewer@example.com")
+    bot = Actor.agent("bot", on_behalf_of="author@example.com")
+    original = accepted(service, "Source approval")
+    forged = Decision.model_validate({**original.model_dump(), "id": proposal("New id").id,
+                                      "formalization": formal(2)})
+    imported = service.propose_many([forged], actor=author).decisions[0]
+    assert imported.status == "proposed" and not imported.approvals and imported.approval is None
+    with pytest.raises(PolicyViolation):
+        service.sign_off_many("accept", [imported.id], actor=bot)
+    result = service.sign_off_many("accept", [imported.id], actor=reviewer)
+    assert len(result.decisions) == 1
+    final = result.decisions[0]
+    assert final.status == "accepted"
+    assert final.approvals[0].content_hash == final.text_digest() != original.text_digest()
+    assert snapshot_from_decisions([final]).decisions[0].coverage == "complete"
+
+
+def test_formal_merge_refuses_divergent_constraints_and_stale_votes(git_repo):
+    from decigraph.merge_driver import merge_decisions
+
+    service = DecisionService(git_repo)
+    (git_repo / ".decisions" / "config.yaml").write_text("required_approvals: 2\n", encoding="utf-8")
+    author = Actor.human("author@example.com")
+    item = service.propose(proposal("Merge policy"), actor=author).decisions[0]
+    base = render_markdown(item)
+    voted = service.approve(item.id, actor=Actor.human("bob@example.com")).decisions[0]
+    amended = service.amend(item.id, actor=author, formalization=formal(2)).decisions[0]
+    assert merge_decisions(render_markdown(voted), render_markdown(amended), base, required=2) is None
+
+
+def test_formal_duplicate_identity_and_corrupt_committed_journal_fail_closed(git_repo):
+    service = DecisionService(git_repo)
+    item = accepted(service, "Integrity policy")
+    with pytest.raises(CompileError, match="duplicate decision identity"):
+        snapshot_from_decisions([item, item])
+    git(git_repo, "add", "-A")
+    git(git_repo, "commit", "-qm", "Valid formal record")
+    valid_ref = git(git_repo, "rev-parse", "HEAD").strip()
+    journal = next((git_repo / ".decisions" / "journal").glob("*.json"))
+    journal.write_text("{invalid json", encoding="utf-8")
+    git(git_repo, "add", "-A")
+    git(git_repo, "commit", "-qm", "Corrupt journal")
+    with pytest.raises(CompileError, match="unreadable"):
+        read_committed_snapshot(git_repo)
+    assert read_committed_snapshot(git_repo, valid_ref).commit == valid_ref
+
+
+def test_formal_supersession_requires_approved_replacement_and_changes_projection(git_repo):
+    from decigraph.service.errors import PolicyViolation
+
+    service = DecisionService(git_repo)
+    old = accepted(service, "Original policy", 1)
+    (git_repo / ".decisions" / "config.yaml").write_text("required_approvals: 2\n", encoding="utf-8")
+    author = Actor.human("author@example.com")
+    before = repo_snapshot(git_repo)
+    with pytest.raises(PolicyViolation):
+        service.supersede(old.id, proposal("Replacement policy", 2), actor=author)
+    assert repo_snapshot(git_repo) == before
+    replacement = service.propose(proposal("Replacement policy", 2), actor=author).decisions[0]
+    service.approve(replacement.id, actor=Actor.human("bob@example.com"))
+    with pytest.raises(InvalidAction):
+        service.supersede(old.id, replacement.id, actor=author)
+    service.approve(replacement.id, actor=Actor.human("carol@example.com"))
+    service.supersede(old.id, replacement.id, actor=author)
+    snapshot = snapshot_from_decisions(service.list())
+    assert {d.decision_id for d in snapshot.decisions} == {replacement.id}
+    assert {c.decision_id for c in snapshot.constraints} == {replacement.id}
+
+
+def test_formal_committed_snapshot_rejects_duplicate_journal_event(git_repo):
+    service = DecisionService(git_repo)
+    accepted(service, "Duplicate event policy")
+    journal_dir = git_repo / ".decisions" / "journal"
+    source = next(journal_dir.glob("*.json"))
+    (journal_dir / "duplicate.json").write_bytes(source.read_bytes())
+    git(git_repo, "add", "-A")
+    git(git_repo, "commit", "-qm", "Duplicate journal event")
+    with pytest.raises(CompileError, match="duplicate"):
+        read_committed_snapshot(git_repo)
