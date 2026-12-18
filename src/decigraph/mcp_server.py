@@ -223,6 +223,57 @@ def decision_impact(id: str, operation: Literal["change", "remove", "supersede"]
 
 
 @mcp.tool(annotations=READ_ONLY)
+def verify_formal_constraints(snapshot_json: str | None = None, decision_id: str | None = None,
+                              timeout_ms: Annotated[int, Field(ge=1, le=60000)] = 5000,
+                              ref: str | None = None) -> dict[str, Any]:
+    """Verify exactly one supplied snapshot or committed repository ref, read-only.
+    Results are advisory. A focused decision never restricts the constraint search.
+    """
+    from decigraph.formal_worker import run_isolated
+    from decigraph.formal_scenarios import verify_repository
+
+    def run():
+        if (snapshot_json is None) == (ref is None):
+            raise ValueError("supply exactly one of snapshot_json or ref")
+        if ref is not None:
+            return verify_repository(_root(), ref, decision_id=decision_id, timeout_ms=timeout_ms,
+                                     directory=DIRECTORY)
+        return run_isolated("verify", snapshot_json, decision_id=decision_id, timeout_ms=timeout_ms)
+    return _guard(run)
+
+
+@mcp.tool(annotations=READ_ONLY)
+def simulate_formal_constraints(base_snapshot_json: str | None = None, proposed_snapshot_json: str | None = None,
+                                timeout_ms: Annotated[int, Field(ge=1, le=60000)] = 5000,
+                                max_checks: Annotated[int, Field(ge=1, le=256)] = 64,
+                                ref: str | None = None, decision_id: str | None = None,
+                                operation: str | None = None, formalization_json: str | None = None,
+                                replacement_id: str | None = None) -> dict[str, Any]:
+    """Compare two supplied snapshots or a committed ref and hypothetical decision.
+    Operations: change (formalization_json), accept, remove, supersede (replacement_id).
+    No records are written or approvals granted. Incomplete search is not proof of absence.
+    """
+    from decigraph.formal_worker import run_isolated
+    from decigraph.formal_scenarios import simulate_repository
+    from decigraph.formal_io import parse_formalization
+
+    def run():
+        if ref is not None:
+            if base_snapshot_json is not None or proposed_snapshot_json is not None or decision_id is None:
+                raise ValueError("ref requires decision_id and excludes supplied snapshots")
+            formal = parse_formalization(formalization_json) if formalization_json is not None else None
+            return simulate_repository(_root(), ref, decision_id, operation=operation or "change",
+                                       formalization=formal, replacement_id=replacement_id,
+                                       timeout_ms=timeout_ms, max_checks=max_checks, directory=DIRECTORY)
+        if (base_snapshot_json is None or proposed_snapshot_json is None or
+                any(v is not None for v in (decision_id, operation, formalization_json, replacement_id))):
+            raise ValueError("provide both snapshots without repository scenario parameters")
+        return run_isolated("simulate", base_snapshot_json, proposed_json=proposed_snapshot_json,
+                            timeout_ms=timeout_ms, max_checks=max_checks)
+    return _guard(run)
+
+
+@mcp.tool(annotations=READ_ONLY)
 def decision_overview() -> dict[str, Any]:
     """Where things stand: counts, proposals waiting for a person, agent decisions awaiting confirmation, problems."""
     def run():

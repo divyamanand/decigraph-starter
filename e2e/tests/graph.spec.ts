@@ -135,3 +135,30 @@ test('impact overlay shows engine-derived affected decisions and dependency witn
   await expect(page.locator('.node.impact-affected')).toHaveCount(0);
   expect(errors).toEqual([]);
 });
+
+test('formal conflicts highlight attributed decisions safely and clear on refresh', async ({ page }) => {
+  const errors = await open(page, 'main');
+  const source = '<img src=x onerror="window.formalInjection=1"> original source';
+  await page.evaluate((sourceText) => {
+    const payload = structuredClone((window as any).DECIGRAPH_DATA);
+    const ids = payload.nodes.slice(0, 3).map((node: any) => node.id);
+    payload.formal = {
+      status: 'UNSAT', coverage: 'incomplete', decision_ids: ids,
+      core: ids.map((id: string, i: number) => ({ decision_id: id, description: 'Assertion ' + i, source_statement: sourceText }))
+    };
+    window.postMessage({ type: 'data', payload }, '*');
+  }, source);
+  await expect(page.locator('.node.formal-conflict')).toHaveCount(3);
+  await expect(page.locator('.edge')).toHaveCount(5);
+  await expect(page.locator('#panel')).toContainText('UNSAT · coverage: incomplete');
+  await expect(page.locator('#panel')).toContainText(source);
+  await expect(page.locator('#panel img')).toHaveCount(0);
+  expect(await page.evaluate(() => (window as any).formalInjection)).toBeUndefined();
+  await page.locator('.node.formal-conflict').first().click();
+  await expect(page.locator('#panel')).toContainText('Attributed assertions');
+  await expect(page.locator('#panel')).toContainText(source);
+  await page.evaluate(() => window.postMessage({ type: 'stale' }, '*'));
+  await expect(page.locator('.node.formal-conflict')).toHaveCount(0);
+  await expect(page.locator('#panel')).not.toContainText(source);
+  expect(errors).toEqual([]);
+});

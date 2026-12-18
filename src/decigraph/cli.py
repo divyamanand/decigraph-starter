@@ -1007,6 +1007,11 @@ def cmd_amend(args: argparse.Namespace) -> None:
         fields["alternatives"] = [option.model_dump() for option in parse_alternatives(args.alternative)]
     if args.consequence is not None:
         fields["consequences"] = args.consequence
+    if args.formalization is not None:
+        from decigraph.formal_io import parse_formalization, read_snapshot_bytes
+        fields["formalization"] = parse_formalization(read_snapshot_bytes(args.formalization))
+    elif args.clear_formalization:
+        fields["formalization"] = None
     extra: dict[str, Any] = {}
     extra_lines: list[str] = []
     if args.path is not None or args.add_path or args.component is not None or args.tag is not None:
@@ -1200,6 +1205,46 @@ def cmd_verify(args: argparse.Namespace) -> None:
     emit(args, result.to_dict(), "\n".join(lines))
     if not result.ok:
         raise SystemExit(1)
+
+
+def cmd_verify_constraints(args: argparse.Namespace) -> None:
+    from decigraph.formal_io import read_snapshot_bytes, result_exit_code
+    from decigraph.formal_worker import run_isolated
+    if args.ref is not None:
+        from decigraph.formal_scenarios import verify_repository
+        result = verify_repository(find_root(args.root), args.ref, directory=DIRECTORY,
+                                   decision_id=args.decision, timeout_ms=args.timeout_ms)
+    else:
+        result = run_isolated("verify", read_snapshot_bytes(args.snapshot),
+                              decision_id=args.decision, timeout_ms=args.timeout_ms)
+    emit(args, result, json.dumps(result, indent=2))
+    raise SystemExit(result_exit_code(result))
+
+
+def cmd_simulate_constraints(args: argparse.Namespace) -> None:
+    from decigraph.formal_io import read_snapshot_bytes, result_exit_code
+    from decigraph.formal_worker import run_isolated
+    if args.ref is not None:
+        from decigraph.formal_scenarios import simulate_repository
+        from decigraph.formal_io import parse_formalization
+        if args.proposal is not None or args.decision is None:
+            raise CliError("--ref requires --decision and cannot use --proposal")
+        formalization = (parse_formalization(read_snapshot_bytes(args.formalization))
+                         if args.formalization is not None else None)
+        result = simulate_repository(find_root(args.root), args.ref, args.decision,
+                                     operation=args.operation or "change", formalization=formalization,
+                                     replacement_id=args.replacement, directory=DIRECTORY,
+                                     timeout_ms=args.timeout_ms, max_checks=args.max_checks)
+    else:
+        if args.proposal is None or any(v is not None for v in (args.decision, args.operation,
+                                                               args.formalization, args.replacement)):
+            raise CliError("--base-snapshot requires --proposal and no repository scenario options")
+        result = run_isolated("simulate", read_snapshot_bytes(args.base_snapshot),
+                              proposed_json=read_snapshot_bytes(args.proposal),
+                              timeout_ms=args.timeout_ms, max_checks=args.max_checks)
+    emit(args, result, json.dumps(result, indent=2))
+    code = result_exit_code(result["proposed"])
+    raise SystemExit(2 if code == 0 and not result["comparison_complete"] else code)
 
 
 def cmd_repair(args: argparse.Namespace) -> None:
@@ -1659,6 +1704,25 @@ def build_parser() -> argparse.ArgumentParser:
 
     add("whoami", cmd_whoami, "Show who decigraph thinks you are")
 
+    sub = add("verify-constraints", cmd_verify_constraints, "Verify a supplied snapshot or committed decision records (read-only)")
+    source = sub.add_mutually_exclusive_group(required=True)
+    source.add_argument("--snapshot", metavar="FILE")
+    source.add_argument("--ref", metavar="COMMIT", help="derive a journal-checked snapshot at an immutable Git commit")
+    sub.add_argument("--decision", help="Focus report on a decision; still verify the full snapshot")
+    sub.add_argument("--timeout-ms", type=int, default=5000)
+
+    sub = add("simulate-constraints", cmd_simulate_constraints, "Compare snapshots or simulate a repository decision (read-only)")
+    source = sub.add_mutually_exclusive_group(required=True)
+    source.add_argument("--base-snapshot", metavar="FILE")
+    source.add_argument("--ref", metavar="COMMIT")
+    sub.add_argument("--proposal", metavar="FILE")
+    sub.add_argument("--decision", metavar="ID")
+    sub.add_argument("--operation", choices=("change", "accept", "remove", "supersede"))
+    sub.add_argument("--formalization", metavar="FILE")
+    sub.add_argument("--replacement", metavar="ID")
+    sub.add_argument("--timeout-ms", type=int, default=5000)
+    sub.add_argument("--max-checks", type=int, default=64)
+
     sub = add("commit", cmd_commit, "Commit uncommitted journal events one commit per person, authored by that person")
     sub.add_argument("--final-message", "-m", metavar="MSG",
                      help="also commit all other changes in one final commit (as you) with this message; without it they are left alone")
@@ -1766,6 +1830,9 @@ def build_parser() -> argparse.ArgumentParser:
     sub = add("amend", cmd_amend, "Edit a proposal (or the scope and review date of an accepted decision)")
     sub.add_argument("id")
     content_flags(sub, optional_lists=True)
+    formal = sub.add_mutually_exclusive_group()
+    formal.add_argument("--formalization", metavar="FILE", help="replace proposal formalization from JSON")
+    formal.add_argument("--clear-formalization", action="store_true", help="remove proposal formalization")
     sub.add_argument("--add-path", action="append", metavar="PATH",
                      help="add to the scope paths instead of replacing them (--path replaces)")
     sub.add_argument("--note", "-m")

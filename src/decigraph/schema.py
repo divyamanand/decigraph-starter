@@ -14,10 +14,11 @@ from typing import Annotated, Self
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from decigraph import paths as _scope_paths
+from decigraph.formal_model import DecisionFormalization
 
-SCHEMA_VERSION = "1.4"
+SCHEMA_VERSION = "1.5"
 # Older versions that can still be read; they are upgraded to SCHEMA_VERSION in memory.
-READABLE_SCHEMA_VERSIONS = frozenset({"1.1", "1.2", "1.3", "1.4"})
+READABLE_SCHEMA_VERSIONS = frozenset({"1.1", "1.2", "1.3", "1.4", "1.5"})
 
 
 def version_tuple(value: object) -> tuple[int, ...] | None:
@@ -174,6 +175,7 @@ class Decision(StrictModel):
     rationale: str = ""
     alternatives: list[Alternative] = Field(default_factory=list)
     consequences: list[str] = Field(default_factory=list)
+    formalization: DecisionFormalization | None = None
     scope: Scope = Field(default_factory=Scope)
     proposed_by: str | None = None
     # The principal of the proposer (a person's id, or the Git user an agent acted for).
@@ -190,10 +192,13 @@ class Decision(StrictModel):
 
     def text_fields(self) -> dict:
         """What was decided: the fields a person reads and approves. Never changes once accepted."""
-        return {"title": self.title, "summary": self.summary, "context": self.context,
+        data = {"title": self.title, "summary": self.summary, "context": self.context,
                 "rationale": self.rationale,
                 "alternatives": [alt.model_dump(mode="json") for alt in self.alternatives],
                 "consequences": list(self.consequences)}
+        if self.formalization is not None:
+            data["formalization"] = self.formalization.canonical_content()
+        return data
 
     def text_digest(self) -> str:
         """'sha256:<hex>' of the text fields; approvals are bound to it."""
@@ -247,7 +252,12 @@ class Decision(StrictModel):
         return self.id[:12]
 
     def to_frontmatter(self) -> dict:
-        return self.model_dump(mode="json")
+        data = self.model_dump(mode="json")
+        if self.formalization is None:
+            data.pop("formalization", None)
+        else:
+            data["formalization"] = self.formalization.canonical_content()
+        return data
 
 
 class DecisionQuery(StrictModel):

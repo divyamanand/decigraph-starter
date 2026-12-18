@@ -121,6 +121,7 @@ class ReviewReport:
     # For every decision accepted in this change: the other accepted decisions covering its scope or topic (a person reads them).
     covering: list[candidates.Covering] = field(default_factory=list)
     impact: ReviewImpact | None = None
+    formal: dict | None = None
 
     def count(self, level: str, *, new_only: bool = True) -> int:
         return sum(1 for finding in self.findings if finding.level == level and (finding.new or not new_only))
@@ -793,7 +794,7 @@ def _path_violations(policy: DecisionPolicy, events: list[JournalEvent], after: 
     return list(found.values())
 
 
-def replay_issues(root: str | Path, directory: str, state: State, current: DecisionPolicy) -> list[verify.Issue]:
+def replay_issues(root: str | Path, directory: str, state: State, current: DecisionPolicy, *, ref: str = "HEAD") -> list[verify.Issue]:
     """Whole-tree replay (``verify`` / ``validate``, no base): judge every journaled deciding event by the rules of its day.
 
     The rules are the committed ``config.yaml`` in force when the event was written (see ``quorum.policy_history``),
@@ -804,8 +805,8 @@ def replay_issues(root: str | Path, directory: str, state: State, current: Decis
     whichever config is used. Rescopes (``amend``) are not replayed: without a base there is nothing to compare.
     """
     from decigraph import quorum
-    history = quorum.policy_history(root, directory)
-    pre_config = quorum.policy_history(root, directory, defaults_before_first=True)
+    history = quorum.policy_history(root, directory, ref)
+    pre_config = quorum.policy_history(root, directory, ref, defaults_before_first=True)
     early: set[str] = set()        # events older than the first committed config (H60)
     groups: dict[int, tuple[DecisionPolicy, bool, list[JournalEvent]]] = {}
     ordered = sorted((e for e in state.events if e.schema_version != "1.0"), key=lambda e: (e.timestamp, e.event_id))
@@ -817,7 +818,7 @@ def replay_issues(root: str | Path, directory: str, state: State, current: Decis
         groups.setdefault(id(policy), (policy, found is not None, []))[2].append(event)
     # An event is also judged by the rules in force when its journal file first reached Git: a self-reported
     # timestamp in an older, looser window must not hide an accept that landed after a stricter config.
-    for event, policy in _landing_policies(root, directory, state, ordered, history):
+    for event, policy in _landing_policies(root, directory, state, ordered, history, ref=ref):
         groups.setdefault(id(policy), (policy, True, []))[2].append(event)
     empty = State()
     issues: list[verify.Issue] = []
@@ -826,7 +827,7 @@ def replay_issues(root: str | Path, directory: str, state: State, current: Decis
 
     def backdated() -> set[str]:
         if not landed:
-            landed.append(_landed_after_policy(root, directory, state, early, history))
+            landed.append(_landed_after_policy(root, directory, state, early, history, ref=ref))
         return landed[0]
     for policy, exact, events in groups.values():
         source = f"{CONFIG_FILENAME} as committed when the event was written" if exact else \
@@ -846,13 +847,13 @@ def replay_issues(root: str | Path, directory: str, state: State, current: Decis
     return issues
 
 
-def _landing_times(root: str | Path, directory: str) -> dict[str, datetime]:
+def _landing_times(root: str | Path, directory: str, *, ref: str = "HEAD") -> dict[str, datetime]:
     """Journal file name -> when it first reached Git: the LATER of the author and committer date of the oldest commit
     that added it (either date can be moved by whoever commits; the later of the two is the harder one to set early).
     One ``git log``."""
     try:
         top = gitio.run(root, "rev-parse", "--show-prefix").strip()
-        listing = gitio.run(root, "log", "--diff-filter=A", "--format=%x00%aI%x01%cI", "--name-only", "--",
+        listing = gitio.run(root, "log", "--diff-filter=A", "--format=%x00%aI%x01%cI", "--name-only", ref, "--",
                             f"{top}{directory.strip('/')}/journal")
     except gitio.GitError:
         return {}
@@ -873,7 +874,7 @@ def _landing_times(root: str | Path, directory: str) -> dict[str, datetime]:
 
 
 def _landing_policies(root: str | Path, directory: str, state: State, ordered: list[JournalEvent],
-                      history) -> list[tuple[JournalEvent, DecisionPolicy]]:
+                      history, *, ref: str = "HEAD") -> list[tuple[JournalEvent, DecisionPolicy]]:
     """(event, policy in force when its file reached Git) for deciding events whose landing policy differs from the
     one their own timestamp selects. Skipped when the committed config never changed."""
     versions = getattr(history, "versions", [])
@@ -882,7 +883,7 @@ def _landing_policies(root: str | Path, directory: str, state: State, ordered: l
     deciding = [event for event in ordered if event.action in _CHECKED_ACTIONS and event.event_id in state.event_paths]
     if not deciding:
         return []
-    landed = _landing_times(root, directory)
+    landed = _landing_times(root, directory, ref=ref)
     out: list[tuple[JournalEvent, DecisionPolicy]] = []
     for event in deciding:
         when = landed.get(state.event_paths[event.event_id].rsplit("/", 1)[-1])
@@ -896,7 +897,7 @@ def _landing_policies(root: str | Path, directory: str, state: State, ordered: l
 
 
 def _landed_after_policy(root: str | Path, directory: str, state: State, early: set[str],
-                         history: Callable[[datetime], DecisionPolicy | None]) -> set[str]:
+                         history: Callable[[datetime], DecisionPolicy | None], *, ref: str = "HEAD") -> set[str]:
     """Early events (dated before the first committed config) whose journal file reached Git in a commit that is
     dated AFTER a committed config that forbids self-approval: the event claims a time when no rules were committed,
     but the rules were committed when it landed, so it is backdated, not merely old. One ``git log`` call."""
@@ -908,7 +909,7 @@ def _landed_after_policy(root: str | Path, directory: str, state: State, early: 
         return set()
     try:
         top = gitio.run(root, "rev-parse", "--show-prefix").strip()
-        listing = gitio.run(root, "log", "--diff-filter=A", "--format=%x00%aI", "--name-only", "--",
+        listing = gitio.run(root, "log", "--diff-filter=A", "--format=%x00%aI", "--name-only", ref, "--",
                             f"{top}{directory.strip('/')}/journal")
     except gitio.GitError:
         return set()
@@ -1262,7 +1263,7 @@ def _effects(previous: Decision, current: Decision, corrected: bool = False) -> 
         if corrected and (key in correction.CORRECTABLE_FIELDS
                           or (key in _CORRECTION_SIDE_EFFECTS and (key != "status" or new[key] in ("proposed", "accepted")))):
             continue
-        if key in text_old:
+        if key in text_old or key == "formalization":
             forbidden.append(f"its {key} (text of an accepted decision cannot change; supersede it)")
         elif key == "status":
             if new[key] == "deprecated":
@@ -1299,6 +1300,8 @@ def _valid_correction(policy: DecisionPolicy, previous: Decision, current: Decis
     Each event's note binds (old digest, new digest) of the whole decision text; the events, oldest first, must chain
     from the base's digest to the head's, and only the correctable fields may differ.
     """
+    if previous.formalization != current.formalization:
+        return False
     if any(previous.text_fields()[key] != current.text_fields()[key] for key in ("alternatives", "consequences")):
         return False
     digest, target, applied = previous.text_digest(), current.text_digest(), False
@@ -2214,6 +2217,11 @@ def review(root: str | Path, base: str, head: str | None = None, *, directory: s
             governing.sort(key=lambda decision: decision.title.lower())
             report.governed.append((name, governing))
 
+    from decigraph.formal_reporting import review_formal
+    # A merge base can exist in a shallow clone even though older policy and
+    # approval history is missing. Keep the formal comparison fail-closed.
+    formal_shallow = gitio.run(root, "rev-parse", "--is-shallow-repository").strip() != "false"
+    report.formal = review_formal(before, after, report.findings, shallow=report.shallow or formal_shallow)
     report.findings = _group_info(report.findings)
     order = {"error": 0, "conflict": 1, "warning": 2, "info": 3}
     report.findings.sort(key=lambda finding: (order[finding.level], not finding.new, finding.code, finding.decision_ids))
@@ -2280,6 +2288,9 @@ def to_markdown(report: ReviewReport, *, fail_on: str = "conflicts", max_files: 
             lines += [f"**Policy tightened:** {_cell(finding.message)} This is not a failure.", ""]
             break
     body_start = len(lines)
+    if report.formal is not None:
+        from decigraph.formal_reporting import markdown_lines
+        lines.extend(markdown_lines(report.formal, row_cap=sys.maxsize if show_all else max_rows))
 
     existing = [finding for finding in report.findings
                 if not finding.new and finding.level in ("conflict", "error", "warning")]
@@ -2460,6 +2471,7 @@ def to_json(report: ReviewReport, *, fail_on: str = "conflicts") -> dict:
         "head": report.head,
         "shallow_history": report.shallow,
         "impact": report.impact.to_json() if report.impact else None,
+        **({"formal": report.formal} if report.formal is not None else {}),
         "failed": report.failed(fail_on),
         "counts": {level: report.count(level) for level in ("error", "conflict", "warning", "info")},
         "findings": [{"code": f.code, "level": f.level, "message": f.message, "decision_ids": list(f.decision_ids),

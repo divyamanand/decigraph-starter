@@ -1,0 +1,97 @@
+name: Phase 03 isolated formal verification
+on:
+  pull_request:
+    paths:
+      - 'src/decigraph/formal_*.py'
+      - 'tests/property/test_formal*.py'
+      - 'tests/test_mcp_server.py'
+      - 'src/decigraph/cli.py'
+      - 'src/decigraph/mcp_server.py'
+      - 'src/decigraph/schema.py'
+      - 'src/decigraph/service/service.py'
+      - 'src/decigraph/review.py'
+      - 'src/decigraph/approval_evidence.py'
+      - 'src/decigraph/repositories/markdown.py'
+      - 'src/decigraph/importer.py'
+      - 'src/decigraph/export.py'
+      - 'src/decigraph/assets/graph.html'
+      - 'tests/test_schema.py'
+      - 'pyproject.toml'
+      - 'uv.lock'
+      - 'scripts/benchmark_formal.py'
+      - '.github/workflows/phase3-verification.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  resolve-lock:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Resolve lock and show candidate delta
+        run: |
+          python -m pip install uv==0.10.0
+          uv lock
+          uv lock --check
+          git diff -- uv.lock
+      - uses: actions/upload-artifact@v4
+        with:
+          name: phase3-resolved-lock
+          path: uv.lock
+      - name: Require committed lock to match resolver output
+        run: git diff --exit-code -- uv.lock
+  formal:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+        python: ['3.12']
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Install locked dependencies
+        run: |
+          python -m pip install uv==0.10.0
+          uv sync --locked --extra dev
+          uv run --locked --extra dev python -c "import z3; print(z3.get_version_string())"
+      - name: Compile Python source and test modules
+        run: uv run --locked --extra dev python -m compileall -q src tests scripts
+      - name: Formal verification tests (solver required)
+        run: uv run --locked --extra dev python -m pytest tests/property -k formal -q --hypothesis-show-statistics
+      - name: Decision schema compatibility
+        run: uv run --locked --extra dev python -m pytest tests/test_schema.py -q
+      - name: MCP registry and formal client contract
+        run: uv run --locked --extra dev python -m pytest tests/test_mcp_server.py -k 'formal_mcp or tools_are_listed_with_read_only_hints' -q
+  benchmark:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: |
+          python -m pip install uv==0.10.0
+          uv sync --locked --extra dev
+      - name: Measure representative workloads
+        run: |
+          set -o pipefail
+          uv run --locked --extra dev python scripts/benchmark_formal.py | tee formal-benchmark.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: phase3-benchmark
+          path: formal-benchmark.json

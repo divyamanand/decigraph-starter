@@ -21,7 +21,7 @@ from decigraph.schema import DECISION_ID_PATTERN, Decision
 
 FIELDS_REQUIRED = ("title", "summary")
 FIELDS_OPTIONAL = ("id", "context", "rationale", "alternatives", "consequences", "scope", "review_by", "sources",
-                   "implementation")
+                   "implementation", "formalization")
 VALID_FIELDS = FIELDS_REQUIRED + FIELDS_OPTIONAL
 # Accepted but never trusted: recorded in the legacy line, then dropped.
 LEGACY_FIELDS = ("status", "approvals", "approval", "decided_by", "decided_at", "proposed_by", "proposed_for",

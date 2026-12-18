@@ -81,6 +81,8 @@ def _wording_transition(event: JournalEvent, change: RecordChange) -> tuple[str,
 
 
 def _checked_transition(event: JournalEvent, old: Decision, new: Decision) -> tuple[str, str] | None:
+    if old.formalization != new.formalization:
+        return None
     if any(old.text_fields()[k] != new.text_fields()[k] for k in ("alternatives", "consequences")):
         return None
     binding = correction.parse_binding(event.note)

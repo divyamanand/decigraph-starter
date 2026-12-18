@@ -77,7 +77,7 @@ _STOP_WORDS = frozenset(
     "a an and are as at be by for from how in is it of on or that the this to was we what when which who why with".split())
 # Fields a proposal may still change, and the subset that stays editable once accepted.
 _AMENDABLE = frozenset({"title", "summary", "context", "rationale", "alternatives", "consequences",
-                        "scope", "review_by", "sources"})
+                        "scope", "review_by", "sources", "formalization"})
 _AMENDABLE_WHEN_ACCEPTED = frozenset({"scope", "review_by"})
 _ROLE_BY_ACTION = {
     "propose": "proposer", "approve": "approver", "accept": "approver", "reject": "rejecter",

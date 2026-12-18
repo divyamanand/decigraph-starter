@@ -1,5 +1,6 @@
 """The MCP server, driven through an in-memory MCP client."""
 import asyncio
+import json
 
 import pytest
 from fastmcp import Client
@@ -31,12 +32,90 @@ def test_tools_are_listed_with_read_only_hints():
     tools = {tool.name: tool for tool in asyncio.run(go())}
     assert {"decisions_for_path", "search_decisions", "get_decision", "propose_decision", "accept_decision",
             "supersede_decision", "amend_decision", "link_decisions", "unlink_decisions",
-            "record_implementation", "comment_on_decision", "decision_overview", "review_changes", "decision_impact"} == set(tools)
+            "record_implementation", "comment_on_decision", "decision_overview", "review_changes", "decision_impact",
+            "verify_formal_constraints", "simulate_formal_constraints"} == set(tools)
+    for name in ("verify_formal_constraints", "simulate_formal_constraints"):
+        assert tools[name].annotations.read_only_hint is True
+        assert tools[name].annotations.idempotent_hint is True
+        assert tools[name].annotations.open_world_hint is False
     assert tools["decision_impact"].annotations.read_only_hint is True
     assert tools["search_decisions"].annotations.read_only_hint is True
     assert tools["propose_decision"].annotations.read_only_hint is False
     # No tool lets an agent do what only a person may do.
     assert not {"approve_decision", "reject_decision", "confirm_decision", "deprecate_decision"} & set(tools)
+
+
+
+def _formal_payload(*requirements):
+    return json.dumps({
+        "decisions": [{"decision_id": f"d{i}", "revision": 1, "coverage": "complete"}
+                      for i in range(len(requirements))],
+        "symbols": [{"name": "app.x", "sort": "int"}, {"name": "app.y", "sort": "int"}],
+        "constraints": [
+            {"id": f"c{i}", "decision_id": f"d{i}", "revision": 1,
+             "scope": "app", "kind": "requirement", "formalization": "reviewed",
+             "description": f"{symbol} equals {value}", "source_statement": f"{symbol} = {value}",
+             "expression": {"op": "eq", "args": [
+                 {"op": "var", "name": symbol}, {"op": "number", "value": value}]}}
+            for i, (symbol, value) in enumerate(requirements)
+        ],
+    })
+
+
+def test_formal_mcp_verify_full_snapshot_read_only(repo):
+    from conftest import repo_snapshot
+    from decigraph import Decision
+
+    service = DecisionService(repo)
+    service.propose(Decision(title="Existing decision", summary="Preserve this record"),
+                    actor=Actor.human("asha@example.com", name="Asha Rao"))
+    before = repo_snapshot(repo)
+    assert before  # Exercise real decision and journal bytes, not an empty checkout.
+    sat = call("verify_formal_constraints", snapshot_json=_formal_payload(("app.x", 1)))
+    assert sat["status"] == "SAT"
+    assert sat["coverage"] == "declared_complete"
+    assert sat["witness"]["app.x"]["value"] == "1"
+    assert sat["authoritative"] is False
+
+    unsat = call("verify_formal_constraints",
+                 snapshot_json=_formal_payload(("app.x", 1), ("app.x", 2)), decision_id="d0")
+    assert unsat["status"] == "UNSAT"
+    assert unsat["constraint_ids"] == ["c0", "c1"]
+    assert unsat["decision_ids"] == ["d0", "d1"]
+    assert unsat["focus_decision_id"] == "d0"
+    assert [c["id"] for c in unsat["focus_constraints"]] == ["c0"]
+    incomplete = call("verify_formal_constraints", snapshot_json=_formal_payload())
+    assert incomplete["status"] == "SAT"
+    assert incomplete["coverage"] == "incomplete"
+    with pytest.raises(ToolError, match="duplicate JSON key"):
+        call("verify_formal_constraints", snapshot_json='{"symbols": [], "symbols": []}')
+    assert repo_snapshot(repo) == before
+
+
+def test_formal_mcp_simulate_existing_and_new_conflicts_read_only(repo):
+    from conftest import repo_snapshot
+    from decigraph import Decision
+
+    service = DecisionService(repo)
+    service.propose(Decision(title="Existing decision", summary="Preserve this record"),
+                    actor=Actor.human("asha@example.com", name="Asha Rao"))
+    before = repo_snapshot(repo)
+    assert before  # Exercise real decision and journal bytes, not an empty checkout.
+    base = _formal_payload(("app.x", 0), ("app.x", 1), ("app.y", 0), ("app.y", 0))
+    proposed = _formal_payload(("app.x", 0), ("app.x", 1), ("app.y", 0), ("app.y", 1))
+    result = call("simulate_formal_constraints", base_snapshot_json=base,
+                  proposed_snapshot_json=proposed)
+    assert result["base"]["status"] == result["proposed"]["status"] == "UNSAT"
+    assert result["comparison_complete"] is True
+    assert result["authoritative"] is False
+    assert [c["constraint_ids"] for c in result["existing_conflicts"]] == [["c0", "c1"]]
+    assert [c["constraint_ids"] for c in result["new_conflicts"]] == [["c2", "c3"]]
+    assert result["resolved_conflicts"] == []
+    limited = call("simulate_formal_constraints", base_snapshot_json=base,
+                   proposed_snapshot_json=proposed, max_checks=1)
+    assert limited["comparison_complete"] is False
+    assert limited["proposed"]["status"] == "UNSAT"
+    assert repo_snapshot(repo) == before
 
 
 def test_uninitialised_repository_gives_an_actionable_error(repo):
@@ -138,3 +217,40 @@ def test_decision_impact_read_only(repo):
     assert result["explanation"]["downstream_before"] == [api, store]
     assert result["explanation"]["downstream_after"] is None
     assert call("get_decision", id=store)["decision"]["id"] == store
+
+
+def test_formal_mcp_committed_repository_and_scenario_read_only(repo):
+    from decigraph import Decision
+    from conftest import repo_snapshot
+
+    service = DecisionService(repo)
+    def make(title, value):
+        raw = json.loads(_formal_payload(("app.x", value)))
+        constraint = raw["constraints"][0]
+        constraint.pop("decision_id")
+        constraint.pop("revision")
+        return Decision(title=title, summary="Constraint",
+                        formalization={"coverage": "complete", "symbols": raw["symbols"],
+                                       "constraints": [constraint]})
+    person = Actor.human("asha@example.com")
+    current = service.propose(make("Current requirement", 1), actor=person).decisions[0]
+    current = service.accept(current.id, actor=Actor.human("bob@example.com")).decisions[0]
+    proposed = service.propose(make("Candidate requirement", 2), actor=person).decisions[0]
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "Committed formal decisions")
+    ref = git(repo, "rev-parse", "HEAD").strip()
+    before = repo_snapshot(repo)
+    report = call("verify_formal_constraints", ref=ref)
+    assert report["status"] == "SAT"
+    assert report["provenance"]["commit"] == ref
+    assert report["authoritative"] is False
+    result = call("simulate_formal_constraints", ref=ref, decision_id=proposed.id, operation="accept")
+    assert result["proposed"]["status"] == "UNSAT"
+    assert set(result["new_conflicts"][0]["decision_ids"]) == {current.id, proposed.id}
+    assert result["scenario"]["authorization_granted"] is False
+    with pytest.raises(ToolError, match="exactly one"):
+        call("verify_formal_constraints", ref=ref, snapshot_json=_formal_payload())
+    with pytest.raises(ToolError, match="excludes"):
+        call("simulate_formal_constraints", ref=ref, decision_id=proposed.id,
+             operation="accept", base_snapshot_json=_formal_payload())
+    assert repo_snapshot(repo) == before

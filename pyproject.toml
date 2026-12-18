@@ -12,6 +12,7 @@ dependencies = [
   "pydantic>=2.7,<3",
   "PyYAML>=6.0,<7",
   "networkx>=3.5,<3.7",
+  "z3-solver==5.5.0.0",
 ]
 
 [project.optional-dependencies]
