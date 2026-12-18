@@ -1,0 +1,54 @@
+name: Phase 04 search baseline
+
+on:
+  pull_request:
+    branches: [feat/z3-formal-verification, claude/happy-mccarthy-blv1kb]
+    paths:
+      - scripts/benchmark_search.py
+      - .github/workflows/phase4-search-baseline.yml
+      - src/decigraph/**
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  fts5-probe:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {os: ubuntu-latest, python: "3.11"}
+          - {os: ubuntu-latest, python: "3.12"}
+          - {os: ubuntu-latest, python: "3.13"}
+          - {os: macos-latest, python: "3.12"}
+          - {os: windows-latest, python: "3.12"}
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Probe SQLite FTS5
+        run: python -c "import sqlite3; c=sqlite3.connect(':memory:'); c.execute('CREATE VIRTUAL TABLE probe USING fts5(title)'); c.execute('INSERT INTO probe VALUES (?)', ('alpha beta',)); assert c.execute('SELECT count(*) FROM probe WHERE probe MATCH ?', ('alpha',)).fetchone()[0] == 1; print(sqlite3.sqlite_version)"
+  baseline:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install -e ".[dev]"
+      - name: Measure actual CLI and verify counts/cache parity
+        shell: bash
+        run: |
+          set -o pipefail
+          python scripts/benchmark_search.py --counts 100 1000 5000 | tee search-baseline.jsonl
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: search-baseline
+          path: search-baseline.jsonl
+          if-no-files-found: warn
